@@ -5,13 +5,15 @@ Run it from the repository root after creating or updating the environment:
     python scripts/check_environment.py
 
 Each line reports one check. The script compares the installed versions with
-the pins in environment.yml and then runs a small real task with each group of
-packages, so a pass means more than "the imports work".
+the pins in environment.yml, confirms that every conda package came from a
+channel that environment.yml names, and then runs a small real task with each
+group of packages, so a pass means more than "the imports work".
 """
 
 from contextlib import redirect_stderr, redirect_stdout
 from importlib.metadata import PackageNotFoundError, version
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -51,6 +53,46 @@ def check_versions():
     if wrong:
         raise RuntimeError("; ".join(wrong) + ". Run `conda env update -n ManifoldConda -f environment.yml --prune`.")
     return f"{len(pins)} pinned packages match environment.yml"
+
+
+def recipe_channels():
+    """Read the channel names from environment.yml."""
+    text = (REPOSITORY / "environment.yml").read_text(encoding="utf-8")
+    block = re.search(r"^channels:\n((?:[ \t]+.*\n|\n)*)", text, flags=re.MULTILINE)
+    names = re.findall(r"^[ \t]+- ([^\s#]+)", block.group(1), flags=re.MULTILINE) if block else []
+    return [name.rstrip("/").rsplit("/", 1)[-1] for name in names]
+
+
+def check_channels():
+    """Confirm from conda's own records that every package came from a channel of the recipe.
+
+    conda uses the channels of environment.yml first and then those of the
+    user's own settings, so a build can take packages from a channel that the
+    recipe does not name.
+    """
+    channels = recipe_channels()
+    if not channels:
+        raise RuntimeError("environment.yml names no channel")
+    folder = Path(sys.prefix) / "conda-meta"
+    records = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(folder.glob("*.json"))]
+    if not records:
+        raise RuntimeError(f"{folder} holds no package records, so this Python is not in a conda environment")
+    elsewhere = {}
+    for record in records:
+        source = (record.get("channel") or "an unknown source").rstrip("/")
+        subdir = record.get("subdir")
+        if subdir and source.endswith(f"/{subdir}"):
+            source = source[:-len(subdir) - 1]
+        if not set(channels) & set(source.split("/")):
+            elsewhere.setdefault(source, []).append(record.get("name", "?"))
+    if elsewhere:
+        found = "; ".join(f"{len(names)} from {source} ({', '.join(names[:5])}{', ...' if len(names) > 5 else ''})"
+                          for source, names in sorted(elsewhere.items()))
+        raise RuntimeError(
+            f"{sum(map(len, elsewhere.values()))} of {len(records)} conda packages did not come from "
+            f"{' or '.join(channels)}: {found}. conda also uses the channels of your own settings; "
+            "see `conda config --show channels channel_priority`.")
+    return f"{len(records)} conda packages, all from {' and '.join(channels)}"
 
 
 def check_package():
@@ -179,6 +221,7 @@ def main():
         scratch = Path(scratch)
         checks = (
             ("versions", check_versions),
+            ("channels", check_channels),
             ("package", check_package),
             ("catalogue files", lambda: check_catalogue_files(scratch)),
             ("remote access", check_remote_access),

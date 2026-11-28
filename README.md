@@ -25,7 +25,7 @@ conda activate ManifoldConda
 python scripts/check_environment.py
 ```
 
-The check takes about a minute. It compares the installed versions with `environment.yml` and runs a small task with each group of packages, including a RAIL self-organising map. It ends with `The environment is ready.`
+The check takes about a minute. It compares the installed versions with `environment.yml`, confirms that every conda package came from a channel that the recipe names, and runs a small task with each group of packages, including a RAIL self-organising map. It ends with `The environment is ready.`
 
 Three rules keep every copy of the environment the same:
 

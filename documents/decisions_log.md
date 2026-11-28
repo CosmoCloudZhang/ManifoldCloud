@@ -77,3 +77,10 @@
 - Flagship keeps rows where `random_index < fraction`. The raw Diffsky rows carry no random number, so Diffsky keeps rows where `uniform_from_id(gal_id) < fraction`. At a fraction of 0.01 the samples hold 154,354 Flagship rows and 87,804 Diffsky rows.
 - The identifier hash moved unchanged from `catalogue/harmonise.py` to `core/sampling.py`. The caller in the harmonisation code now imports and uses it. This is the only change to the catalogue module.
 - The sample drops the Flagship schema's `comments` metadata, which names the account holder. `--withhold` lets the command make a copy without specified columns.
+
+## 2026-11-28 The environment check reports where the packages came from
+
+- `scripts/check_environment.py` has a new line, `channels`. It reads the record that conda keeps for each installed package under `conda-meta/` and fails if a package did not come from a channel that `environment.yml` names. On the mentor's Mac it reports 339 conda packages, all from conda-forge. Packages installed by pip have no such record and are not counted.
+- The reason is that `conda env create` uses the channels of the recipe first and then the channels of the user's own conda settings. A conda that was installed with Anaconda or Miniconda normally has Anaconda's own channel in its settings, so a build there can take packages from it. The question came up on 28 November 2026, when a student's first install printed a notice from that channel.
+- Listing `nodefaults` among the channels of `environment.yml` was tried and withdrawn. With conda 26.9.4, `conda env create --dry-run` still used an extra channel from the user's settings and treated `nodefaults` as one more channel. The recipe is unchanged.
+- The check has run on the mentor's environment and on fabricated records. It has not yet run on an environment that mixes channels.
