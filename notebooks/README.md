@@ -4,7 +4,7 @@ Short tutorial notebooks for anyone who has the `ManifoldConda` environment.
 
 | Notebook | What it does | Time to run |
 |---|---|---|
-| [two_catalogues.ipynb](two_catalogues.ipynb) | Loads a 1% sample of Flagship 2 and of Diffsky and plots their sky positions, number counts and colours, and the Diffsky redshifts | A few seconds |
+| [two_catalogues.ipynb](two_catalogues.ipynb) | Loads a 1% sample of Flagship 2 and of Diffsky and plots their sky positions, number counts and five colours, a corner plot of the colours for each catalogue, and each colour against redshift | About ten seconds |
 
 ## Open a notebook
 
