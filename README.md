@@ -70,6 +70,8 @@ python scripts/make_raw_sample.py --make
 python scripts/make_raw_sample.py --verify
 ```
 
+The tutorial notebook [notebooks/two_catalogues.ipynb](notebooks/two_catalogues.ipynb) loads this sample and plots the sky positions, number counts and colours of both catalogues.
+
 ## Layout
 
 ```
@@ -79,6 +81,7 @@ manifoldcloud/        the Python package
   catalogue/          pilot harmonisation, sizes, noise and validation
 scripts/              commands; each calls a function in the package
 tests/                run offline with fabricated data
+notebooks/            tutorial notebooks, stored without outputs
 config/default.toml   catalogue names, columns, sky box, cuts and seeds
 documents/            guides, the decisions log and the archived plan of the first build
 outputs/data/         catalogue data (ignored by git)
