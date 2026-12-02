@@ -144,3 +144,7 @@ Each comparison changes one setting at a time on the full catalogues.
 
 - In the 1% probe, 27,748 Flagship 2 rows had observed i < 24.1. Of these, 21.83% were at their u-band one-sigma flux limit, 57.82% had u-band signal-to-noise below 3 and 78.21% were below 5.
 - The Diffsky shape-noise count differs by one at both faint limits. A galaxy passing the earlier cuts has shape noise 0.25999998557 before rounding and the stored value equals the float32 representation of 0.26. The strict comparison at the stored precision excludes it.
+
+## 2026-12-02 Repository layout, lock files and code conventions
+
+- Git ignores all of `outputs/`, including generated data, figures and tables. Exploratory products belong in `scratch/`. The ignore rules for the former lecture folder and Node.js dependencies were removed.

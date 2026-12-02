@@ -8,7 +8,7 @@ Sections 1 to 3 cover the acquisition, which is complete and tested. Both catalo
 
 Create and check the environment as described in the [README](../README.md), then work from the repository root with `ManifoldConda` active.
 
-Data go to `outputs/data/` in the repository, which git ignores. The folder is created on first use. To keep the data elsewhere, choose an existing folder in one of three ways; the first that is set wins:
+Git ignores all of `outputs/`, including generated figures and tables. The default data folder, `outputs/data/`, is created on first use. To keep the data elsewhere, choose an existing folder in one of three ways; the first that is set wins:
 
 1. `--data-root /path/to/folder` on a command.
 2. The environment variable `MANIFOLDCLOUD_DATA_ROOT`.

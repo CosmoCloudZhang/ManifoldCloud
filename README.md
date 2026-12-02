@@ -85,10 +85,10 @@ tests/                run offline with fabricated data
 notebooks/            tutorial notebooks, stored without outputs
 config/default.toml   catalogue names, columns, sky box, cuts and seeds
 documents/            guides and the decisions log
-outputs/data/         catalogue data (ignored by git)
-  catalogue/          combined flagship.hdf5 and diffsky.hdf5 catalogues
-outputs/figures/      figures from production runs of the scripts
-outputs/tables/       summary tables from production runs of the scripts
+outputs/              generated data, figures and tables (ignored by git)
+  data/               raw and combined catalogues, manifests and samples
+  figures/            figures from production runs of the scripts
+  tables/             summary tables from production runs of the scripts
 report/               LaTeX sources of the written reports
 scratch/              quick notes, scripts, prompts and exploratory results (ignored by git)
 environment.yml       the single environment recipe
