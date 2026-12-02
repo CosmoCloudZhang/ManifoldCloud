@@ -148,3 +148,4 @@ Each comparison changes one setting at a time on the full catalogues.
 ## 2026-12-02 Repository layout, lock files and code conventions
 
 - Git ignores all of `outputs/`, including generated data, figures and tables. Exploratory products belong in `scratch/`. The ignore rules for the former lecture folder and Node.js dependencies were removed.
+- Manifest updates take an exclusive lock on the containing directory so concurrent writers keep every entry and leave no lock file behind. Combined catalogue builds publish atomically and concurrent builds of the same catalogue write identical bytes.

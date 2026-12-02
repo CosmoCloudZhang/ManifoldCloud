@@ -112,13 +112,15 @@ def record_file(manifest_path, output, *, source, command, row_count, details=No
     }
     if details is not None:
         entry["details"] = details
-    # Keep the lock inode stable across atomic manifest replacements.
-    lock = manifest_path.with_name(f".{manifest_path.name}.lock.part")
-    with lock.open("a") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+    # Lock the folder: it outlives the replacement of the manifest and leaves no file behind.
+    folder = os.open(manifest_path.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
         manifest = load_manifest(manifest_path)
         manifest["files"][key] = entry
         write_json(manifest_path, manifest)
+    finally:
+        os.close(folder)
     if raw:
         output.chmod(output.stat().st_mode & ~0o222)
     return entry

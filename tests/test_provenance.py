@@ -1,10 +1,19 @@
 """Verify atomic publication, streaming SHA-256 and resumable manifest entries."""
 
 import hashlib
+from multiprocessing import get_context
+from pathlib import Path
 
 import pytest
 
 from manifoldcloud.core.provenance import atomic_path, command_line, load_manifest, record_file, verified_entry
+
+
+def _record_parallel_output(folder: Path, index: int) -> None:
+    """Write and record one output from a spawned process."""
+    output = folder / f"rows_{index}.txt"
+    output.write_text(str(index), encoding="utf-8")
+    record_file(folder / "manifest.json", output, source="fixture", command="test", row_count=1)
 
 
 def test_atomic_file_and_manifest(tmp_path):
@@ -57,3 +66,37 @@ def test_manifest_holds_no_machine_paths(tmp_path):
     assert entry["command"] == "python scripts/harmonise.py --steps 487"
     assert str(tmp_path) not in manifest.read_text()
     assert list(load_manifest(manifest)["files"]) == ["table.parquet"]
+
+
+def test_recording_leaves_only_the_outputs_and_the_manifest(tmp_path: Path) -> None:
+    """Recording two files leaves only the outputs and their manifest."""
+    _record_parallel_output(tmp_path, 0)
+    _record_parallel_output(tmp_path, 1)
+    assert {path.name for path in tmp_path.iterdir()} == {
+        "rows_0.txt",
+        "rows_1.txt",
+        "manifest.json",
+    }
+
+
+def test_parallel_records_keep_every_entry(tmp_path: Path) -> None:
+    """Eight spawned writers each leave an entry in the shared manifest."""
+    context = get_context("spawn")
+    processes = []
+    try:
+        for index in range(8):
+            process = context.Process(target=_record_parallel_output, args=(tmp_path, index))
+            process.start()
+            processes.append(process)
+        for process in processes:
+            process.join(timeout=30)
+            assert process.exitcode == 0
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join()
+            process.close()
+    assert set(load_manifest(tmp_path / "manifest.json")["files"]) == {
+        f"rows_{index}.txt" for index in range(8)
+    }

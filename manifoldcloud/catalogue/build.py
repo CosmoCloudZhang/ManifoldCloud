@@ -1,7 +1,6 @@
 """Build the combined Flagship and Diffsky HDF5 catalogues from local raw data."""
 
 import argparse
-import fcntl
 import json
 from pathlib import Path
 
@@ -93,12 +92,9 @@ def build_catalogue(name, root, config, command):
         "effective_density": effective_density(table.loc[table["sample"], "shape_noise"], area_arcmin2),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Keep a concurrent rebuild from replacing the file before its digest is recorded.
-    with path.with_name(f".{path.name}.lock.part").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        write_catalogue(path, table, attributes)
-        record_file(path.with_name("manifest.json"), path, source=raw_paths(name, root, config),
-                    command=command, row_count=len(table), details=attributes)
+    write_catalogue(path, table, attributes)
+    record_file(path.with_name("manifest.json"), path, source=raw_paths(name, root, config),
+                command=command, row_count=len(table), details=attributes)
     return attributes
 
 
