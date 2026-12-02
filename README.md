@@ -70,7 +70,7 @@ python scripts/make_raw_sample.py --make
 python scripts/make_raw_sample.py --verify
 ```
 
-The tutorial notebook [notebooks/two_catalogues.ipynb](notebooks/two_catalogues.ipynb) loads this sample and plots the sky positions, number counts and colours of both catalogues.
+The [two-catalogue tutorial](notebooks/two_catalogues.ipynb) loads the raw samples and plots their sky positions, number counts and colours. The full-catalogue notebooks cover [harmonisation](notebooks/catalogue_1_harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue_2_noise.ipynb), [lensing selection](notebooks/catalogue_3_selection.ipynb) and [validation](notebooks/catalogue_4_validation.ipynb).
 
 ## Layout
 
