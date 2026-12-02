@@ -50,7 +50,7 @@ def read_raw(name, root, config):
     paths = raw_paths(name, root, config)
     for path in paths:
         if verified_entry(path.with_name("manifest.json"), path) is None:
-            raise ValueError(f"Unverified raw file: {path}. Run python scripts/acquisition_status.py.")
+            raise ValueError(f"Unverified raw file: {path}. Run python scripts/acquisition/status.py.")
     if name == "flagship":
         return pd.read_parquet(paths[0])
     return pd.concat([pd.read_parquet(path) for path in paths], ignore_index=True)

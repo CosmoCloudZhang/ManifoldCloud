@@ -155,3 +155,8 @@ Each comparison changes one setting at a time on the full catalogues.
 - The two-catalogue notebook now looks for the single sample folder by default. It still accepts the earlier sample without Flagship redshift columns.
 - Removed the test cases for retired build and acquisition options. The remaining cases check invalid combinations of options the commands still define.
 - Updated the package description and dependencies to cover both acquisition and preparation.
+- Notebooks, scripts and tests mirror the package folders wherever they have content. The scripts use the names of the modules whose `main()` functions they call.
+- The notebooks now contain `acquisition/two_catalogues.ipynb` and the catalogue series `catalogue/{harmonisation,noise,selection,validation}.ipynb` in reading order.
+- The scripts now contain `acquisition/{fetch_flagship,fetch_diffsky,sample,status}.py` and `catalogue/{build,validate}.py`, with the environment check at the top level.
+- Tests of configuration, logging and provenance moved to `tests/core/`, acquisition tests to `tests/acquisition/` and preparation and validation tests to `tests/catalogue/`.
+- Raw manifests written before this date name the commands by their earlier paths; they record what was run and are not rewritten.

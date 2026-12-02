@@ -1,4 +1,4 @@
-"""Build the combined HDF5 catalogues. See manifoldcloud/catalogue/build.py."""
+"""Build the combined HDF5 catalogues with python scripts/catalogue/build.py."""
 
 from manifoldcloud.catalogue.build import main
 

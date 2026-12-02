@@ -44,15 +44,15 @@ python -m pytest
 Catalogue data are not part of the repository. They are written to `outputs/data/`, which git ignores. Both catalogues are acquired with the same three steps: a small check of the route, the fetch, and an offline check of the stored rows. The full instructions are in [documents/reproduce_data.md](documents/reproduce_data.md); the commands are:
 
 ```bash
-python scripts/fetch_flagship.py --check    # small count query through CosmoHub
-python scripts/fetch_flagship.py --fetch    # the Flagship rows, 1.5 GB
-python scripts/fetch_flagship.py --verify   # checks the stored Flagship rows
+python scripts/acquisition/fetch_flagship.py --check    # small count query through CosmoHub
+python scripts/acquisition/fetch_flagship.py --fetch    # the Flagship rows, 1.5 GB
+python scripts/acquisition/fetch_flagship.py --verify   # checks the stored Flagship rows
 
-python scripts/fetch_diffsky.py --check     # sizes of the 67 Diffsky source files
-python scripts/fetch_diffsky.py --fetch     # the Diffsky rows, 2.0 GB
-python scripts/fetch_diffsky.py --verify    # checks the stored Diffsky rows
+python scripts/acquisition/fetch_diffsky.py --check     # sizes of the 67 Diffsky source files
+python scripts/acquisition/fetch_diffsky.py --fetch     # the Diffsky rows, 2.0 GB
+python scripts/acquisition/fetch_diffsky.py --verify    # checks the stored Diffsky rows
 
-python scripts/acquisition_status.py        # both catalogues: what is present and intact
+python scripts/acquisition/status.py                   # both catalogues: what is present and intact
 ```
 
 The only difference is the sign-in. Flagship 2 needs a CosmoHub account; the script asks for the e-mail and password at a prompt and stores neither. Diffsky is read from a public HTTPS server and needs no account: the reader requests only the byte ranges that hold the needed columns, so only a small part of the 117 GB of source files is transferred.
@@ -64,11 +64,11 @@ Every stored file is listed in a `manifest.json` beside it, with its SHA-256, it
 A 1% sample of both raw catalogues is available for lessons and quick tests. It writes 154,354 Flagship rows and 87,804 Diffsky rows to `outputs/data/sample/` and takes about 40 MB in total.
 
 ```bash
-python scripts/make_raw_sample.py --make
-python scripts/make_raw_sample.py --verify
+python scripts/acquisition/sample.py --make
+python scripts/acquisition/sample.py --verify
 ```
 
-The [two-catalogue tutorial](notebooks/two_catalogues.ipynb) loads the raw samples and plots their sky positions, number counts and colours. The full-catalogue notebooks cover [harmonisation](notebooks/catalogue_1_harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue_2_noise.ipynb), [lensing selection](notebooks/catalogue_3_selection.ipynb) and [validation](notebooks/catalogue_4_validation.ipynb).
+The [two-catalogue tutorial](notebooks/acquisition/two_catalogues.ipynb) loads the raw samples and plots their sky positions, number counts and colours. The full-catalogue notebooks cover [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb), [lensing selection](notebooks/catalogue/selection.ipynb) and [validation](notebooks/catalogue/validation.ipynb).
 
 ## Layout
 
@@ -78,9 +78,17 @@ manifoldcloud/        the Python package
   acquisition/        Diffsky reader and fetch, Flagship queries, CosmoHub client, status, a sample of the raw rows
   catalogue/          mentor's reference preparation, run on the full catalogues on 2 December 2026
                       students check their own conversion against this version
-scripts/              commands; each calls a function in the package
+scripts/              command-line entry points
+  acquisition/        fetch the raw data, check acquisition and make a sample
+  catalogue/          build and validate the combined catalogues
+  check_environment.py check the installed environment
 tests/                run offline with fabricated data
+  core/               settings, logging and provenance
+  acquisition/        readers, fetch commands, status and sampling
+  catalogue/          preparation, selection and validation
 notebooks/            tutorial notebooks, stored without outputs
+  acquisition/        introduction to the two raw samples
+  catalogue/          harmonisation, noise, selection and validation
 config/default.toml   catalogue names, columns, sky box, cuts and seeds
 documents/            guides and the decisions log
 outputs/              generated data, figures and tables (ignored by git)

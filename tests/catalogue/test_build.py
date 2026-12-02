@@ -13,7 +13,7 @@ from manifoldcloud.acquisition.fetch_flagship import flagship_folder
 from manifoldcloud.catalogue import build
 from manifoldcloud.core.config import load
 from manifoldcloud.core.provenance import record_file, sha256, verified_entry
-from test_harmonise import SCHEMA_FIELDS, raw_catalogues
+from tests.catalogue.helpers import SCHEMA_FIELDS
 
 
 def _store_raw(folder, filename, table):
@@ -114,7 +114,7 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(tmp_path, raw_file
 def test_missing_shell_leaves_no_output(tmp_path, raw_files, monkeypatch, capsys):
     config, _ = raw_files
     (diffsky_folder(tmp_path, config) / "shell_487.parquet").unlink()
-    with pytest.raises(ValueError, match=r"shell_487\.parquet.*scripts/acquisition_status\.py"):
+    with pytest.raises(ValueError, match=r"shell_487\.parquet.*scripts/acquisition/status\.py"):
         build.build_catalogue("diffsky", tmp_path, config, command="test missing shell")
     assert not build.catalogue_path(tmp_path, "diffsky").exists()
     assert not (tmp_path / "catalogue" / "manifest.json").exists()

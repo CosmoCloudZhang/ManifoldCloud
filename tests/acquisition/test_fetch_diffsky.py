@@ -16,7 +16,7 @@ from manifoldcloud.core.config import load
 from manifoldcloud.core.provenance import atomic_path, load_manifest, record_file, verified_entry
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "fetch_diffsky.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "acquisition" / "fetch_diffsky.py"
 # A small catalogue for the offline check; none of its steps is a reference shell.
 CONFIG = SimpleNamespace(
     diffsky=SimpleNamespace(catalogue="c_test", steps=[97, 100, 102], area_deg2=2.0,

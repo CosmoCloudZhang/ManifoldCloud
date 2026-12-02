@@ -18,7 +18,7 @@ DEFAULT_FRACTION = 0.01
 FOLDER = "sample"
 FLAGSHIP_RULE = "random_index < fraction"
 DIFFSKY_RULE = "uniform_from_id(gal_id) < fraction"
-PROGRAM = "scripts/make_raw_sample.py"
+PROGRAM = "scripts/acquisition/sample.py"
 
 
 def sample_folder(root):
@@ -61,9 +61,9 @@ def _raw_rows(path):
     try:
         entry = verified_entry(path.parent / "manifest.json", path)
     except (OSError, ValueError) as error:
-        raise ValueError(f"Cannot verify {path.name}. Run python scripts/acquisition_status.py") from error
+        raise ValueError(f"Cannot verify {path.name}. Run python scripts/acquisition/status.py") from error
     if entry is None:
-        raise ValueError(f"Missing or changed raw file {path.name}. Run python scripts/acquisition_status.py")
+        raise ValueError(f"Missing or changed raw file {path.name}. Run python scripts/acquisition/status.py")
     return entry["row_count"]
 
 
@@ -85,14 +85,14 @@ def _write_sample(path, table, details):
 def _readme(fraction, flagship_rows, diffsky_rows):
     return f"""# A sample of the raw ManifoldCloud catalogues
 
-Made by `python scripts/make_raw_sample.py --make`. Each file keeps a fixed fraction ({fraction}) of the rows of the raw catalogue, chosen by a rule that gives the same rows on every machine.
+Made by `python scripts/acquisition/sample.py --make`. Each file keeps a fixed fraction ({fraction}) of the rows of the raw catalogue, chosen by a rule that gives the same rows on every machine.
 
 | File | Source | Rule | Rows |
 |---|---|---|---|
 | `{FLAGSHIP_NAME}` | Euclid Flagship 2, release 1.1, CosmoHub catalogue 353 | `{FLAGSHIP_RULE}` | {flagship_rows:,} |
 | `{DIFFSKY_NAME}` | Diffsky `c260710_09_02_2026`, patch 843 | `{DIFFSKY_RULE}` | {diffsky_rows:,} |
 
-Both cover the same 34.3774 deg². Check the files with `python scripts/make_raw_sample.py --verify`.
+Both cover the same 34.3774 deg². Check the files with `python scripts/acquisition/sample.py --verify`.
 
 ## Terms
 
@@ -114,7 +114,7 @@ def make(config, root, fraction, command):
     diffsky = diffsky_folder(root, config)
     steps = list(config.diffsky.steps)
     if not steps:
-        raise ValueError("No Diffsky shells are configured. Run python scripts/acquisition_status.py")
+        raise ValueError("No Diffsky shells are configured. Run python scripts/acquisition/status.py")
     flagship_rows = _raw_rows(flagship)
     diffsky_rows = sum(_raw_rows(diffsky / f"shell_{step}.parquet") for step in steps)
     flagship_sample = sample_flagship(flagship, fraction)

@@ -18,7 +18,7 @@ from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.provenance import atomic_path, command_line, record_file
 
 
-PROGRAM = "scripts/build_catalogue.py"
+PROGRAM = "scripts/catalogue/build.py"
 CHUNK_ROWS = 262_144
 
 

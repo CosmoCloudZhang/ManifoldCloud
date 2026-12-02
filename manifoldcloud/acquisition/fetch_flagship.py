@@ -25,7 +25,7 @@ from manifoldcloud.core.provenance import (
     atomic_path, command_line, record_file, verified_entry, write_json, write_text,
 )
 
-PROGRAM = "scripts/fetch_flagship.py"
+PROGRAM = "scripts/acquisition/fetch_flagship.py"
 SOURCE = "CosmoHub catalogue 353 (Euclid Flagship 2)"
 PRIVATE_KEYS = {"authorization", "cookie", "e_mail", "email", "password", "token", "x_token",
                 "access_token", "refresh_token", "user_email", "username"}

@@ -7,5 +7,5 @@ cosmohub        CosmoHub web API client
 fetch_flagship  store the Flagship query results and verify them
 status          report what has been acquired and whether it is intact
 
-The commands in scripts/ call the main() functions of these modules.
+The commands in scripts/acquisition/ call the main() functions of these modules.
 """

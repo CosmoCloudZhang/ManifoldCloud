@@ -122,7 +122,7 @@ def test_make_rejects_raw_files_that_fail_manifest_verification(tmp_path, raw_fi
         path.unlink()
     else:
         path.write_bytes(b"changed after acquisition")
-    with pytest.raises(ValueError, match=r"Run python scripts/acquisition_status\.py"):
+    with pytest.raises(ValueError, match=r"Run python scripts/acquisition/status\.py"):
         sample.make(CONFIG, tmp_path, 0.6, "test")
 
 

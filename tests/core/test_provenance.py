@@ -60,10 +60,12 @@ def test_manifest_holds_no_machine_paths(tmp_path):
         path.write_bytes(payload)
     manifest = folder / "manifest.json"
     labels = ["https://example.org/shell.hdf5", "CosmoHub catalogue 353"]
-    entry = record_file(manifest, output, source=[source, str(source), *labels],
-                        command=command_line("scripts/harmonise.py", ["--steps", "487"]), row_count=1)
+    entry = record_file(
+        manifest, output, source=[source, str(source), *labels],
+        command=command_line("scripts/catalogue/build.py", ["--catalogue", "diffsky"]), row_count=1,
+    )
     assert entry["source"] == ["../raw/shell.parquet", "../raw/shell.parquet", *labels]
-    assert entry["command"] == "python scripts/harmonise.py --steps 487"
+    assert entry["command"] == "python scripts/catalogue/build.py --catalogue diffsky"
     assert str(tmp_path) not in manifest.read_text()
     assert list(load_manifest(manifest)["files"]) == ["table.parquet"]
 

@@ -1,4 +1,4 @@
-"""Report what has been acquired. See manifoldcloud/acquisition/status.py."""
+"""Report what has been acquired with python scripts/acquisition/status.py."""
 
 from manifoldcloud.acquisition.status import main
 

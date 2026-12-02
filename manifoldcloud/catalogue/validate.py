@@ -17,7 +17,7 @@ from manifoldcloud.core.config import OUTPUTS, load, resolve_data_root
 from manifoldcloud.core.provenance import atomic_path, command_line, load_manifest, record_file, write_json
 
 
-PROGRAM = "scripts/validate.py"
+PROGRAM = "scripts/catalogue/validate.py"
 COLOURS = ("u-g", "g-r", "r-i", "i-z", "z-y")
 DEPTH_REFERENCE = {
     442: ((0.10, 0.13), (22.0, 22.5), 63.0),
@@ -246,7 +246,7 @@ def main(argv=None, outputs=OUTPUTS):
         for name in names:
             path = catalogue_path(root, name)
             if not path.is_file():
-                raise ValueError(f"Missing combined catalogue: {path}. Run python scripts/build_catalogue.py.")
+                raise ValueError(f"Missing combined catalogue: {path}. Run python scripts/catalogue/build.py.")
             inputs.append(path)
             result = summarise_catalogue(path, config.diffsky.area_deg2, config)
             summary["catalogues"][name] = result

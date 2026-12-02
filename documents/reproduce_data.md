@@ -49,7 +49,7 @@ Record the outcome in [decisions_log.md](decisions_log.md). If one differs, chan
 The count query is small and tests the whole route before the large download.
 
 ```bash
-python scripts/fetch_flagship.py --check
+python scripts/acquisition/fetch_flagship.py --check
 ```
 
 The command prints the query ID, waits for CosmoHub and stores `counts.parquet` under `outputs/data/raw/flagship2/mirror_843/`, beside the SQL it sent as `count_query.sql`. It then prints the counts, the number of rows the data query will return, and the density at i < 25.3 against the reference. Record the counts in the decisions log. If the density differs by more than 10%, review the box and the selection before going on.
@@ -57,7 +57,7 @@ The command prints the query ID, waits for CosmoHub and stores `counts.parquet` 
 ### 1.3 Fetch: run the data query
 
 ```bash
-caffeinate -i python scripts/fetch_flagship.py --fetch
+caffeinate -i python scripts/acquisition/fetch_flagship.py --fetch
 ```
 
 `caffeinate -i` keeps the Mac awake until the command ends. The result is stored as `flagship.parquet`, beside `query.sql`. On 26 November 2026 the query and the download of 1.5 GB took about eight minutes.
@@ -65,7 +65,7 @@ caffeinate -i python scripts/fetch_flagship.py --fetch
 If the run is interrupted, continue with the query ID that was printed. This waits for the same query and downloads its result without submitting again:
 
 ```bash
-python scripts/fetch_flagship.py --fetch --resume ID
+python scripts/acquisition/fetch_flagship.py --fetch --resume ID
 ```
 
 Use `--check --resume ID` for a count query. The script waits up to two hours for a query; after a timeout, continue with `--resume` in the same way.
@@ -75,7 +75,7 @@ If the result of the present query is already stored and matches its checksum, `
 ### 1.4 Verify the stored rows
 
 ```bash
-python scripts/fetch_flagship.py --verify
+python scripts/acquisition/fetch_flagship.py --verify
 ```
 
 The check is offline. It recomputes both checksums and reads the catalogue in batches to confirm that:
@@ -89,7 +89,7 @@ The check is offline. It recomputes both checksums and reads the catalogue in ba
 
 ### Checking the column names
 
-`python scripts/fetch_flagship.py --columns` signs in and compares the requested column names with the catalogue's metadata. It was tested only against fabricated replies and has not been run against CosmoHub. The script already asks CosmoHub to check each query before submitting it, so this step is optional.
+`python scripts/acquisition/fetch_flagship.py --columns` signs in and compares the requested column names with the catalogue's metadata. It was tested only against fabricated replies and has not been run against CosmoHub. The script already asks CosmoHub to check each query before submitting it, so this step is optional.
 
 ## 2. Diffsky
 
@@ -98,7 +98,7 @@ Diffsky is read from a public HTTPS server and needs no account. The 67 source f
 ### 2.1 Check: list the source files
 
 ```bash
-python scripts/fetch_diffsky.py --check
+python scripts/acquisition/fetch_diffsky.py --check
 ```
 
 This transfers no catalogue data. It asks the server for the size of each source file and confirms that the total is unchanged. It takes about half a minute.
@@ -106,7 +106,7 @@ This transfers no catalogue data. It asks the server for the size of each source
 ### 2.2 Fetch: extract the shells
 
 ```bash
-caffeinate -i python scripts/fetch_diffsky.py --fetch
+caffeinate -i python scripts/acquisition/fetch_diffsky.py --fetch
 ```
 
 What to expect:
@@ -121,7 +121,7 @@ If you hold a local copy of the Diffsky files, add `--location /path/to/folder` 
 ### 2.3 Verify the stored rows
 
 ```bash
-python scripts/fetch_diffsky.py --verify
+python scripts/acquisition/fetch_diffsky.py --verify
 ```
 
 The check is offline. It recomputes every checksum and reads each shell to confirm that:
@@ -137,7 +137,7 @@ It also prints the density at noiseless i < 25.3. No reference value is set for 
 ## 3. Check what has been acquired
 
 ```bash
-python scripts/acquisition_status.py
+python scripts/acquisition/status.py
 ```
 
 The report is offline and covers both catalogues. It recomputes the checksum of every stored file and lists what is missing or changed. It ends with `Acquisition complete.` once all 67 shells, the transmission curves and the four Flagship files are in place.
@@ -145,8 +145,8 @@ The report is offline and covers both catalogues. It recomputes the checksum of 
 ## 4. A sample of the raw catalogues
 
 ```bash
-python scripts/make_raw_sample.py --make
-python scripts/make_raw_sample.py --verify
+python scripts/acquisition/sample.py --make
+python scripts/acquisition/sample.py --verify
 ```
 
 The command works offline with verified raw files and writes the samples to `outputs/data/sample/`. At the default fraction of 0.01, Flagship keeps 154,354 rows where `random_index < fraction`. Diffsky keeps 87,804 rows where `uniform_from_id(gal_id) < fraction`.
@@ -158,8 +158,8 @@ These files are for use within the project. Do not pass them on or publish them.
 Run both commands from the repository root with the verified raw catalogues in place.
 
 ```bash
-python scripts/build_catalogue.py
-python scripts/validate.py
+python scripts/catalogue/build.py
+python scripts/catalogue/validate.py
 ```
 
 On 2 December 2026, the full build took 83.93 seconds and validation took 17.48 seconds. The build writes `flagship.hdf5`, `diffsky.hdf5` and their manifest to `outputs/data/catalogue/`. Validation writes figures to `outputs/figures/data_validation/` and its summary to `outputs/tables/data_validation_summary.json`. Both commands accept `--catalogue flagship` or `--catalogue diffsky` to process one catalogue and `--data-root` to locate the data.

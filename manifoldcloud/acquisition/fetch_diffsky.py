@@ -23,7 +23,7 @@ from manifoldcloud.acquisition.diffsky import (
 from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.provenance import atomic_path, command_line, record_file, verified_entry
 
-PROGRAM = "scripts/fetch_diffsky.py"
+PROGRAM = "scripts/acquisition/fetch_diffsky.py"
 # Rows and synthetic rows of four source shells before the selection, from the pipeline plan.
 REFERENCE_COUNTS = {487: (880, 183), 442: (14_724, 11_362), 392: (51_476, 40_019), 300: (339_890, 280_356)}
 # Rows of step 300 with i < 25.3 and p_merge < 0.5, from the same plan.

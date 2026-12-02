@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from manifoldcloud.acquisition.flagship import build_count_query, build_data_query
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 TABLE = "euclid_fs2_mock_dr_v1_1_phz"
 BOX = {"ra_min": 226.66667, "ra_max": 233.33333, "dec_min": 23.16209, "dec_max": 28.90335}
 COLUMNS = [
