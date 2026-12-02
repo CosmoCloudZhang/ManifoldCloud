@@ -163,3 +163,4 @@ Each comparison changes one setting at a time on the full catalogues.
 - Ruff applies the project's import order and checks syntax, undefined names and unused imports. EditorConfig preserves Python blank-line indentation, and markdownlint leaves long prose paragraphs intact.
 - Applied the Python conventions to the package, including argument and return annotations, documentation of scientific units and methods, and line wrapping that preserves the executable syntax trees.
 - Applied the conventions to scripts, tests and notebook code. Notebook JSON uses four-space indentation and stores every code cell without outputs or an execution count.
+- The development guide records the repository layout and the Python conventions of the mentor's LensCloud project, including the editor settings and spelling policy.

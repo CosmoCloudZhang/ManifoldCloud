@@ -98,9 +98,20 @@ outputs/              generated data, figures and tables (ignored by git)
 report/               LaTeX sources of the written reports
 scratch/              quick notes, scripts, prompts and exploratory results (ignored by git)
 environment.yml       the single environment recipe
+pyproject.toml        package metadata, pytest and Ruff settings
+.editorconfig         indentation, line endings and whitespace
+.markdownlint.jsonc   Markdown style settings
+cspell.json           project spelling dictionary
 ```
 
 To keep data elsewhere, pass `--data-root`, set `MANIFOLDCLOUD_DATA_ROOT`, or copy `config/local.example.toml` to `config/local.toml`.
+
+## Documents
+
+- [Reproduce the data](documents/reproduce_data.md)
+- [Notebook reading order](notebooks/README.md)
+- [Development guide](documents/development.md)
+- [Decisions log](documents/decisions_log.md)
 
 ## Data sources
 
