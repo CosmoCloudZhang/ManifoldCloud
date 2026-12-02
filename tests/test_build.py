@@ -1,0 +1,136 @@
+"""Check the combined catalogue files using small, verified raw inputs."""
+
+import json
+
+import h5py
+import numpy as np
+import pandas as pd
+import pytest
+import tables_io
+
+from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
+from manifoldcloud.acquisition.fetch_flagship import flagship_folder
+from manifoldcloud.catalogue import build
+from manifoldcloud.core.config import load
+from manifoldcloud.core.provenance import record_file, sha256, verified_entry
+from test_harmonise import SCHEMA_FIELDS, raw_catalogues
+
+
+def _store_raw(folder, filename, table):
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / filename
+    table.to_parquet(path, index=False)
+    record_file(folder / "manifest.json", path, source="fixture", command="test", row_count=len(table))
+    return path
+
+
+@pytest.fixture
+def raw_files(tmp_path, raw_catalogues):
+    config = load()
+    config.diffsky.steps = [487, 97]
+    flagship, diffsky = raw_catalogues
+    _store_raw(flagship_folder(tmp_path), "flagship.parquet", flagship)
+    folder = diffsky_folder(tmp_path, config)
+    for index, step in ((1, 487), (0, 97)):
+        _store_raw(folder, f"shell_{step}.parquet", diffsky.iloc[[index]].assign(step=step))
+    return config, raw_catalogues
+
+
+def test_catalogue_layout_and_round_trip(tmp_path):
+    path = build.catalogue_path(tmp_path, "flagship")
+    assert path == tmp_path / "catalogue" / "flagship.hdf5"
+    table = pd.DataFrame({
+        "id": np.array([3, 2**60], dtype=np.int64),
+        "ra": np.array([230.2, 231.1], dtype=np.float64),
+        "mag_i": np.array([23.0, np.nan], dtype=np.float32),
+        "sample": np.array([True, False], dtype=np.bool_),
+    })
+    attributes = {"catalogue": "flagship", "settings": {"seed": 42}, "bands": ["r", "i"]}
+    build.write_catalogue(path, table, attributes)
+
+    with h5py.File(path) as file:
+        assert list(file) == list(table.columns)
+        for name, dataset in file.items():
+            assert isinstance(dataset, h5py.Dataset)
+            assert dataset.compression == "gzip"
+            assert dataset.compression_opts == 4
+            assert dataset.shuffle
+            assert dataset.chunks == (262_144,)
+            np.testing.assert_array_equal(dataset[:], table[name].to_numpy())
+    pd.testing.assert_frame_equal(build.read_catalogue(path), table)
+    pd.testing.assert_frame_equal(build.read_catalogue(path, ["sample", "id"]), table[["sample", "id"]])
+    pd.testing.assert_frame_equal(pd.DataFrame(tables_io.read(str(path)))[table.columns], table)
+
+    stored = build.read_attributes(path)
+    assert stored["catalogue"] == attributes["catalogue"]
+    for key in ("settings", "bands"):
+        assert json.loads(stored[key]) == attributes[key]
+
+
+def test_cli_builds_both_catalogues_with_reproducible_digests(tmp_path, raw_files, monkeypatch, capsys):
+    config, raw = raw_files
+    monkeypatch.setattr(build, "load", lambda: config)
+    build.main(["--data-root", str(tmp_path)])
+    printed = capsys.readouterr().out
+    manifest = tmp_path / "catalogue" / "manifest.json"
+    digests = {}
+    for name, original, identifiers in zip(("flagship", "diffsky"), raw, (("halo_id", "galaxy_id"), ("gal_id",))):
+        assert name in printed
+        path = build.catalogue_path(tmp_path, name)
+        table = build.read_catalogue(path)
+        expected_types = {
+            "id": np.int64, **dict.fromkeys(identifiers, np.int64), **SCHEMA_FIELDS,
+            **{f"mag_{band}_{kind}": np.float32 for band in "ugrizy" for kind in ("obs", "err")},
+            "snr": np.float32, "resolution": np.float32, "shape_noise": np.float32, "sample": np.bool_,
+        }
+        assert table.dtypes.to_dict() == expected_types
+        np.testing.assert_array_equal(table["id"], [0, 1])
+        for column in identifiers:
+            np.testing.assert_array_equal(table[column], original[column])
+        assert set(tables_io.read(str(path))) == set(table.columns)
+
+        attrs = build.read_attributes(path)
+        assert attrs["catalogue"] == name
+        assert attrs["rows"] == len(original)
+        assert attrs["size_rule"] == "flux_weighted_quadrature"
+        assert attrs["seed"] == getattr(config.seeds, f"noise_{name}")
+        assert attrs["batch_rows"] == 250_000
+        assert attrs["area_deg2"] == pytest.approx(config.diffsky.area_deg2)
+        for attribute in ("noise_model", "seeing", "selection", "coefficients", "selection_steps"):
+            assert isinstance(json.loads(attrs[attribute]), dict)
+        selection_steps = json.loads(attrs["selection_steps"])
+        assert selection_steps["shape_noise"] == table["sample"].sum()
+        assert attrs["density"] == pytest.approx(table["sample"].sum() / (attrs["area_deg2"] * 3600))
+        assert 0.0 <= attrs["effective_density"] <= attrs["density"]
+        entry = verified_entry(manifest, path)
+        assert entry["row_count"] == len(original)
+        digests[name] = entry["sha256"]
+
+    for name, digest in digests.items():
+        build.build_catalogue(name, tmp_path, config, command="test repeat")
+        assert sha256(build.catalogue_path(tmp_path, name)) == digest
+
+
+def test_missing_shell_leaves_no_output(tmp_path, raw_files, monkeypatch, capsys):
+    config, _ = raw_files
+    (diffsky_folder(tmp_path, config) / "shell_487.parquet").unlink()
+    with pytest.raises(ValueError, match=r"shell_487\.parquet.*scripts/acquisition_status\.py"):
+        build.build_catalogue("diffsky", tmp_path, config, command="test missing shell")
+    assert not build.catalogue_path(tmp_path, "diffsky").exists()
+    assert not (tmp_path / "catalogue" / "manifest.json").exists()
+
+    monkeypatch.setattr(build, "load", lambda: config)
+    with pytest.raises(SystemExit) as failure:
+        build.main(["--data-root", str(tmp_path), "--catalogue", "diffsky"])
+    assert failure.value.code == 1
+    message = capsys.readouterr().err
+    assert len(message.splitlines()) == 1
+    assert "shell_487.parquet" in message
+
+
+@pytest.mark.parametrize("option", [["--steps", "97"], ["--student-only"]])
+def test_removed_options_are_argparse_errors(tmp_path, capsys, option):
+    with pytest.raises(SystemExit) as failure:
+        build.main(["--data-root", str(tmp_path), *option])
+    assert failure.value.code == 2
+    assert option[0] in capsys.readouterr().err
