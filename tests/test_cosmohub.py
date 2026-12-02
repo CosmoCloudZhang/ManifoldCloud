@@ -205,11 +205,8 @@ def test_a_result_that_is_not_the_requested_table_is_refused(tmp_path, flagship_
 @pytest.mark.parametrize("options", [
     [], ["--resume", "42"], ["--refresh"], ["--check", "--fetch"], ["--fetch", "--verify"],
     ["--verify", "--resume", "42"], ["--columns", "--refresh"],
-    # Options of earlier versions; --verify is offline, so nothing is requested if one were accepted.
-    ["--verify", "--count"], ["--verify", "--submit"], ["--verify", "--check-only"],
-    ["--verify", "--mode", "manual"], ["--verify", "--input", "x.parquet"],
 ])
-def test_the_command_needs_one_step_and_rejects_retired_options(tmp_path, options):
+def test_the_command_rejects_invalid_combinations_of_options(tmp_path, options):
     with pytest.raises(SystemExit) as error:
         main(["--data-root", str(tmp_path), *options], environ=ENV.copy())
     assert error.value.code == 2

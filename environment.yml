@@ -26,7 +26,6 @@ dependencies:
   - h5py=3.16            # Diffsky HDF5 shells
   - hdf5plugin=7.1       # Blosc2 filter used by the Diffsky files
   - pyarrow=26           # Parquet tables
-  - python-duckdb=2.0    # summaries of large Parquet files without loading them
   # --- remote access ---------------------------------------------------------
   - fsspec               # HTTP byte ranges for the Diffsky shells
   - aiohttp

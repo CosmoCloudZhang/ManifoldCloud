@@ -151,7 +151,7 @@ python scripts/make_raw_sample.py --verify
 
 The command works offline with verified raw files and writes the samples to `outputs/data/sample/`. At the default fraction of 0.01, Flagship keeps 154,354 rows where `random_index < fraction`. Diffsky keeps 87,804 rows where `uniform_from_id(gal_id) < fraction`.
 
-Use `--withhold` with `--make` to leave out named columns. Use `--folder` with either command to choose a different sample folder under the data root. These files are for use within the project. Do not pass them on or publish them.
+These files are for use within the project. Do not pass them on or publish them.
 
 ## 5. Catalogue preparation
 

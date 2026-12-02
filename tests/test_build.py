@@ -126,11 +126,3 @@ def test_missing_shell_leaves_no_output(tmp_path, raw_files, monkeypatch, capsys
     message = capsys.readouterr().err
     assert len(message.splitlines()) == 1
     assert "shell_487.parquet" in message
-
-
-@pytest.mark.parametrize("option", [["--steps", "97"], ["--student-only"]])
-def test_removed_options_are_argparse_errors(tmp_path, capsys, option):
-    with pytest.raises(SystemExit) as failure:
-        build.main(["--data-root", str(tmp_path), *option])
-    assert failure.value.code == 2
-    assert option[0] in capsys.readouterr().err

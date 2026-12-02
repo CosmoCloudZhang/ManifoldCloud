@@ -5,21 +5,24 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "manifoldcloud"
 version = "0.2.0"
-description = "Acquire the galaxy catalogues for the ManifoldCloud photometric-redshift project"
+description = "Acquire and prepare the two simulated galaxy catalogues of the ManifoldCloud photometric-redshift project"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
-# The acquisition code needs these. environment.yml is the full recipe and
-# installs them from conda-forge before this package.
+# What the package imports. environment.yml is the full recipe and installs all of these before this package.
 dependencies = [
     "aiohttp",
+    "astropy",
     "fsspec",
     "h5py",
     "hdf5plugin",
+    "matplotlib",
     "numpy",
     "pandas",
+    "photerr",
     "pyarrow",
     "requests",
+    "speclite",
 ]
 
 [tool.setuptools.packages.find]

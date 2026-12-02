@@ -185,11 +185,8 @@ def test_remote_shell_is_retried_and_local_shell_is_not(monkeypatch, capsys):
 @pytest.mark.parametrize("options", [
     [], ["--check", "--fetch"], ["--fetch", "--verify"], ["--check", "--refresh"],
     ["--verify", "--refresh"], ["--verify", "--location", "x"],
-    # Options of earlier versions; --verify is offline, so nothing is requested if one were accepted.
-    ["--verify", "--dry-run"], ["--verify", "--verify-full"], ["--verify", "--verify-pilot"],
-    ["--verify", "--byte-limit", "5"],
 ])
-def test_the_command_needs_one_step_and_rejects_retired_options(tmp_path, options):
+def test_the_command_rejects_invalid_combinations_of_options(tmp_path, options):
     with pytest.raises(SystemExit) as error:
         fetch_diffsky.main(["--data-root", str(tmp_path), *options])
     assert error.value.code == 2

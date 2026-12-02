@@ -149,3 +149,9 @@ Each comparison changes one setting at a time on the full catalogues.
 
 - Git ignores all of `outputs/`, including generated data, figures and tables. Exploratory products belong in `scratch/`. The ignore rules for the former lecture folder and Node.js dependencies were removed.
 - Manifest updates take an exclusive lock on the containing directory so concurrent writers keep every entry and leave no lock file behind. Combined catalogue builds publish atomically and concurrent builds of the same catalogue write identical bytes.
+- Removed `environment.lock.yml`, the hand-generated snapshot of package versions from 25 November 2026. The project uses `environment.yml` as its recipe and records the relevant package versions in each manifest. The command `conda env export -n ManifoldConda --no-builds` can write the snapshot again.
+- Removed `python-duckdb` from the recipe because the catalogue validation uses NumPy and pandas. The installed environment still has its original packages.
+- Removed `--withhold` and `--folder` from the sample command because it now makes one full-column sample. A sample written with `--withhold` no longer verifies and is replaced by the full sample.
+- The two-catalogue notebook now looks for the single sample folder by default. It still accepts the earlier sample without Flagship redshift columns.
+- Removed the test cases for retired build and acquisition options. The remaining cases check invalid combinations of options the commands still define.
+- Updated the package description and dependencies to cover both acquisition and preparation.

@@ -17,7 +17,6 @@ from manifoldcloud.core.sampling import uniform_from_id
 
 FLAGSHIP_COLUMNS = ("galaxy_id", "random_index", "true_redshift_gal", "observed_redshift_gal")
 DIFFSKY_COLUMNS = ("gal_id", "ra")
-WITHHELD = ("true_redshift_gal", "observed_redshift_gal")
 CONFIG = SimpleNamespace(
     flagship=SimpleNamespace(columns=FLAGSHIP_COLUMNS),
     diffsky=SimpleNamespace(catalogue="c_test", steps=[97, 487], columns=DIFFSKY_COLUMNS, area_deg2=34.3774),
@@ -87,27 +86,11 @@ def test_diffsky_sample_preserves_order_and_columns(tmp_path, raw_files):
     assert table["step"].to_pylist() == [97, 97, 487, 487]
 
 
-def test_student_sample_withholds_columns_and_verifies_without_raw_files(tmp_path, raw_files):
+def test_sample_verifies_without_the_raw_files(tmp_path, raw_files):
     sample.make(CONFIG, tmp_path, 0.6, "test")
-    sample.make(CONFIG, tmp_path, 0.6, "test", folder="sample_student", withhold=WITHHELD)
-    full, student = tmp_path / "sample", tmp_path / "sample_student"
-    columns = pq.read_schema(student / sample.FLAGSHIP_NAME).names
-    assert columns == [name for name in FLAGSHIP_COLUMNS if name not in WITHHELD]
-    assert pq.read_schema(full / sample.FLAGSHIP_NAME).names == list(FLAGSHIP_COLUMNS)
-    assert (full / sample.DIFFSKY_NAME).read_bytes() == (student / sample.DIFFSKY_NAME).read_bytes()
-    files = load_manifest(student / "manifest.json")["files"]
-    assert files[sample.FLAGSHIP_NAME]["details"]["withheld"] == sorted(WITHHELD)
-    assert files[sample.DIFFSKY_NAME]["details"]["withheld"] == []
-
-    student_root = tmp_path / "student_root"
-    copytree(student, student_root / "sample")
-    assert sample.verify(CONFIG, student_root) is True
-
-
-@pytest.mark.parametrize("column", ["unknown", "random_index", "gal_id"])
-def test_make_rejects_unavailable_or_required_columns(tmp_path, raw_files, column):
-    with pytest.raises(ValueError, match=column):
-        sample.make(CONFIG, tmp_path, 0.6, "test", withhold=(column,))
+    offline_root = tmp_path / "offline"
+    copytree(tmp_path / "sample", offline_root / "sample")
+    assert sample.verify(CONFIG, offline_root) is True
 
 
 def test_repeated_make_has_identical_parquet_digests(tmp_path, raw_files):
@@ -146,7 +129,6 @@ def test_make_rejects_raw_files_that_fail_manifest_verification(tmp_path, raw_fi
 @pytest.mark.parametrize("options, message", [
     (["--fraction", "0"], "fraction"),
     (["--fraction", "1.5"], "fraction"),
-    (["--folder", "raw"], "raw"),
 ])
 def test_main_rejects_invalid_options(tmp_path, capsys, options, message):
     with pytest.raises(SystemExit) as error:

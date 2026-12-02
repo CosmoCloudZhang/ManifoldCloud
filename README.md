@@ -33,8 +33,6 @@ Three rules keep every copy of the environment the same:
 - Add packages by editing `environment.yml`, then run `conda env update -n ManifoldConda -f environment.yml --prune`. Avoid a bare `conda install` or `pip install`.
 - The name `ManifoldConda` is case-sensitive.
 
-`environment.lock.yml` records the exact versions of the environment that was verified. Use it only to rebuild exactly that environment on an Apple silicon Mac.
-
 Run the tests with:
 
 ```bash
@@ -63,7 +61,7 @@ Both fetch steps skip what is already stored and intact, so the same command can
 
 Every stored file is listed in a `manifest.json` beside it, with its SHA-256, its source, the command that made it and the package versions.
 
-A 1% sample of both raw catalogues is available for lessons and quick tests. It writes 154,354 Flagship rows and 87,804 Diffsky rows to `outputs/data/sample/` and takes about 40 MB in total. Use `--withhold` when making the sample to omit named columns, and `--folder` to choose another sample folder.
+A 1% sample of both raw catalogues is available for lessons and quick tests. It writes 154,354 Flagship rows and 87,804 Diffsky rows to `outputs/data/sample/` and takes about 40 MB in total.
 
 ```bash
 python scripts/make_raw_sample.py --make
