@@ -1,0 +1,109 @@
+"""Compute lensing quantities and the Rubin Year 1 lensing selection."""
+
+import numpy as np
+
+from manifoldcloud.catalogue.noise import make_noise_model
+
+
+# Radial second moments of exponential and de Vaucouleurs profiles, respectively.
+DISK_RADIUS_FACTOR = 1.46
+BULGE_RADIUS_FACTOR = 4.66
+# Chang et al. (2013), equation 13, and the intrinsic dispersion in equation 9.
+SHAPE_COEFFICIENTS = (1.58, 5.03, 0.39)
+INTRINSIC_SHAPE_NOISE = 0.26
+LENSING_BANDS = ("r", "i")
+LENSING_COLUMNS = ("snr", "resolution", "shape_noise")
+
+
+def second_moment_radius(table):
+    """Return the flux-weighted second-moment radius in arcseconds."""
+    fraction = table["bulge_frac"].to_numpy(dtype=np.float64)
+    variance = np.zeros(len(table), dtype=np.float64)
+    for component, weight, factor in (
+        ("disk", 1 - fraction, DISK_RADIUS_FACTOR),
+        ("bulge", fraction, BULGE_RADIUS_FACTOR),
+    ):
+        major = table[f"a_{component}"].to_numpy(dtype=np.float64)
+        minor = table[f"b_{component}"].to_numpy(dtype=np.float64)
+        active = weight > 0
+        variance[active] += factor**2 * weight[active] * major[active] * minor[active]
+    return np.sqrt(variance)
+
+
+def signal_to_noise(magnitude_error):
+    """Invert photerr's magnitude-error relation for a single band."""
+    error = np.asarray(magnitude_error, dtype=np.float64)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        return 1 / (10 ** (0.4 * error) - 1)
+
+
+def seeing(model):
+    """Return the model's r and i full widths at half maximum in arcseconds."""
+    return {band: model.params.theta[f"mag_{band}"] for band in LENSING_BANDS}
+
+
+def lensing_quantities(table, model=None):
+    """Add the combined signal-to-noise, resolution and shape noise."""
+    model = make_noise_model() if model is None else model
+    radius_squared = second_moment_radius(table)**2
+    flux_weighted = np.zeros(len(table), dtype=np.float64)
+    weights = np.zeros_like(flux_weighted)
+    psf_weighted = np.zeros_like(flux_weighted)
+    shape_signal_squared = np.zeros_like(flux_weighted)
+    a, b, c = SHAPE_COEFFICIENTS
+
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore", under="ignore"):
+        for band, fwhm in seeing(model).items():
+            psf_squared = (fwhm / (2 * np.sqrt(np.log(2))))**2
+            snr = signal_to_noise(table[f"mag_{band}_err"])
+            flux = 10 ** (-0.4 * table[f"mag_{band}_obs"].to_numpy(dtype=np.float64))
+            error = flux / snr
+            weight = np.divide(1, error**2, out=np.zeros_like(error), where=flux != 0)
+            flux_weighted += flux * weight
+            weights += weight
+            psf_weighted += psf_squared * weight
+            shape_signal = snr / (1 + (b * psf_squared / radius_squared)**c)
+            shape_signal_squared += np.where(flux > 0, shape_signal**2, 0)
+
+        snr = np.divide(flux_weighted, np.sqrt(weights), out=np.zeros_like(weights), where=weights != 0)
+        resolution = np.divide(radius_squared * weights, psf_weighted,
+                               out=np.zeros_like(weights), where=psf_weighted != 0)
+        shape_noise = a / np.sqrt(shape_signal_squared)
+        shape_noise[(radius_squared == 0) | (weights == 0)] = np.inf
+        return table.assign(snr=snr.astype(np.float32), resolution=resolution.astype(np.float32),
+                            shape_noise=shape_noise.astype(np.float32))
+
+
+def _remaining(table, config):
+    limits = config.selection
+    keep = table["mag_i_obs"].between(limits.i_min, config.cuts.year1_i, inclusive="neither").to_numpy(copy=True)
+    yield "mag_i_obs", keep
+    keep &= table["z_true"].between(limits.z_min, limits.z_max, inclusive="neither").to_numpy()
+    yield "z_true", keep
+    for column, compare, limit in (
+        ("snr", np.greater, limits.snr_min),
+        ("resolution", np.greater, limits.resolution_min),
+        ("shape_noise", np.less, limits.shape_noise_max),
+    ):
+        values = table[column].to_numpy()
+        keep &= np.isfinite(values) & compare(values, limit)
+        yield column, keep
+
+
+def select(table, config):
+    """Add a flag for galaxies passing every Year 1 lensing cut."""
+    for _, keep in _remaining(table, config):
+        pass
+    return table.assign(sample=keep)
+
+
+def selection_steps(table, config):
+    """Return the cumulative count after each cut, in selection order."""
+    return {column: int(np.count_nonzero(keep)) for column, keep in _remaining(table, config)}
+
+
+def effective_density(shape_noise, area_arcmin2):
+    """Return Chang et al.'s effective number of galaxies per square arcminute."""
+    intrinsic_variance = INTRINSIC_SHAPE_NOISE**2
+    variance = np.asarray(shape_noise, dtype=np.float64)**2
+    return float(np.sum(intrinsic_variance / (intrinsic_variance + variance)) / area_arcmin2)
