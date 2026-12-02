@@ -1,8 +1,8 @@
 # Acquire and reproduce the ManifoldCloud data
 
-Catalogue A is Euclid Flagship 2, release 1.1 (CosmoHub catalogue 353). Catalogue B is Diffsky `c260710_09_02_2026`, patch 843. Both cover the same 34.3774 deg².
+The catalogues are Euclid Flagship 2, release 1.1 (CosmoHub catalogue 353), and Diffsky `c260710_09_02_2026`, patch 843. Both cover the same 34.3774 deg².
 
-Sections 1 to 3 cover the acquisition, which is complete and tested. Both catalogues were acquired this way on 26 November 2026. Section 4 makes a sample of the raw rows, and section 5 covers the pilot catalogue preparation, which the students develop further.
+Sections 1 to 3 cover the acquisition, which is complete and tested. Both catalogues were acquired this way on 26 November 2026. Section 4 makes a sample of the raw rows. Section 5 runs the mentor's reference preparation on the full catalogues. Students write their own conversion and check it against the reference.
 
 ## Before you start
 
@@ -14,7 +14,7 @@ Data go to `outputs/data/` in the repository, which git ignores. The folder is c
 2. The environment variable `MANIFOLDCLOUD_DATA_ROOT`.
 3. `data_root` in `config/local.toml` (copy `config/local.example.toml`).
 
-The acquired files take 3.5 GB: 1.5 GB for Flagship and 2.0 GB for Diffsky. The products made from the full catalogues have not been measured.
+The acquired files take 3.5 GB: 1.5 GB for Flagship and 2.0 GB for Diffsky. The combined HDF5 files take an additional 1,567,729,431 bytes for Flagship 2 and 912,379,205 bytes for Diffsky.
 
 ## The same three steps for both catalogues
 
@@ -153,26 +153,100 @@ The command works offline with verified raw files and writes the samples to `out
 
 Use `--withhold` with `--make` to leave out named columns. Use `--folder` with either command to choose a different sample folder under the data root. These files are for use within the project. Do not pass them on or publish them.
 
-## 5. Catalogue preparation (pilot version)
+## 5. Catalogue preparation
 
-These commands build the common schema, the validation figures and the Year 1 samples.
+Run both commands from the repository root with the verified raw catalogues in place.
 
 ```bash
-python scripts/harmonise.py
+python scripts/build_catalogue.py
 python scripts/validate.py
-python scripts/make_year1_sample.py
-python scripts/make_year1_sample.py --student-only
 ```
 
-They write to `outputs/data/interim/`, `outputs/data/processed/year1/`, `outputs/figures/data_validation/` and `outputs/tables/`.
+On 2 December 2026, the full build took 83.93 seconds and validation took 17.48 seconds. The build writes `flagship.hdf5`, `diffsky.hdf5` and their manifest to `outputs/data/catalogue/`. Validation writes figures to `outputs/figures/data_validation/` and its summary to `outputs/tables/data_validation_summary.json`. Both commands accept `--catalogue flagship` or `--catalogue diffsky` to process one catalogue and `--data-root` to locate the data.
 
-This stage was tested on four Diffsky shells and on fabricated Flagship rows. It has never processed the real Flagship catalogue or the full set of Diffsky shells. `outputs/` is kept for runs on the full catalogues, so the products of the four-shell test are not stored there. Five limits are known:
+| File | Total rows | Year 1 lensing rows | Size in bytes |
+|---|---:|---:|---:|
+| `flagship.hdf5` | 15,393,044 | 1,710,751 | 1,567,729,431 |
+| `diffsky.hdf5` | 8,754,707 | 1,585,555 | 912,379,205 |
 
-- Harmonisation stops at the first Flagship row with a zero or negative flux in any band, an axis ratio above 1, or a bulge fraction above 1. The catalogue acquired on 26 November 2026 has no such row.
-- The Flagship `gal_id` is copied from `galaxy_id`, which numbers the galaxies inside one halo and repeats across haloes: it takes 5,373 distinct values in 15,393,044 rows. Only the pair `halo_id` and `galaxy_id` identifies a galaxy.
-- The noise for a catalogue comes from one random stream, so processing a subset of shells gives different noise from processing all of them.
-- About 8% of the pilot Year 1 rows have no noisy u-band magnitude. No rule for these non-detections has been chosen.
-- Diffsky is incomplete for a Year 1 sample below about z = 0.25.
+### 5.1 Columns and units
+
+Each file keeps every raw row in order, with Diffsky shells arranged by ascending step. An HDF5 dataset at the root holds each column, with byte shuffling and gzip level 4 compression in chunks of 262,144 rows. File attributes record the preparation settings and the selection results. Dictionary and list attributes are JSON text.
+
+| Columns | Type | Meaning |
+|---|---|---|
+| `id` | 64-bit integer | Row number, starting at zero |
+| `halo_id`, `galaxy_id` | 64-bit integer | Flagship 2 provider identifiers, unique as a pair |
+| `gal_id` | 64-bit integer | Diffsky provider identifier |
+| `ra`, `dec` | 64-bit float | Right ascension and declination in degrees |
+| `z_true`, `z_obs` | 32-bit float | True and observed redshift |
+| `mag_u`, `mag_g`, `mag_r`, `mag_i`, `mag_z`, `mag_y` | 32-bit float | Noiseless AB magnitudes |
+| `a_disk`, `b_disk`, `a_bulge`, `b_bulge`, `a_hl`, `b_hl` | 32-bit float | Half-light axes in arcseconds |
+| `bulge_frac`, `log_mstar`, `p_merge`, `random_index` | 32-bit float | Bulge flux share, log stellar mass, merger probability and sampling index |
+| `is_central`, `is_synthetic` | Boolean | Central and synthetic galaxy flags |
+| `mag_u_obs` through `mag_y_obs` | 32-bit float | Observed AB magnitude in each band |
+| `mag_u_err` through `mag_y_err` | 32-bit float | Magnitude error in each band |
+| `snr`, `resolution`, `shape_noise` | 32-bit float | Lensing quantities from the observed r and i bands |
+| `sample` | Boolean | Membership in the Year 1 lensing sample |
+
+Harmonisation stops at a Flagship 2 row with a zero or negative flux in any band, an axis ratio above 1 for a contributing component, or a bulge fraction above 1 used for weighting. The acquired catalogue passed these checks.
+
+### 5.2 Rubin Year 1 photometry
+
+The `photerr.LsstErrorModel` uses `nYrObs=1`, `extendedType="auto"`, `majorCol="a_hl"`, `minorCol="b_hl"`, `sigLim=1`, `ndMode="sigLim"`, `absFlux=False` and `decorrelate=True`. The model's bands are renamed to `mag_u` through `mag_y`. The aperture axes use the flux-weighted quadrature of the disk and bulge half-light axes.
+
+The seed is 42 for Flagship 2 and 43 for Diffsky. Each catalogue uses one random generator over consecutive batches of 250,000 rows. The model puts measurements below one sigma, including negative fluxes, at the galaxy's own one-sigma limit for that band. Measurements above the limit are kept as measured. Both files have an observed magnitude for every row in every band.
+
+### 5.3 Lensing quantities and the sample
+
+The calculation follows the mentor's `SOMZCloud/DATASET/Y1/OBSERVE.py` (Zhang et al. 2026), expressed in terms of the co-added photometry. For an observed magnitude `m` with error `e`, the signal-to-noise is `s = 1 / (10**(0.4 * e) - 1)`. The corresponding flux and flux error in common units are `F = 10**(-0.4 * m)` and `E = F / s`. The point-spread function radius is `p = fwhm / (2 * sqrt(ln(2)))`, with full widths at half maximum of 1.02 arcsec in r and 0.99 arcsec in i from the noise model.
+
+The galaxy's second-moment radius `R` is the flux-weighted quadrature of its disk and bulge second-moment radii. These are `1.46 * sqrt(a_disk * b_disk)` for the exponential disk and `4.66 * sqrt(a_bulge * b_bulge)` for the de Vaucouleurs bulge. Components with zero flux contribute zero.
+
+Each sum below runs over r and i. The shape-noise coefficients come from Chang et al. (2013), equation 13.
+
+```text
+snr         = sum(F / E**2) / sqrt(sum(1 / E**2))
+resolution  = R**2 * sum(1 / E**2) / sum(p**2 / E**2)
+shape_noise = 1.58 / sqrt(sum((s / (1 + (5.03 * p**2 / R**2)**0.39))**2))
+```
+
+The `sample` flag requires `16 < mag_i_obs < 24.1`, `0 < z_true < 3`, `snr > 10`, `resolution > 0.1` and `shape_noise < 0.26`, with all three lensing quantities finite. The faint limit comes from `cuts.year1_i`. The other thresholds come from `selection` in `config/default.toml`. Effective number density sums `0.26**2 / (0.26**2 + shape_noise**2)` over the selected galaxies and divides by the area in square arcminutes (Chang et al. 2013, equation 9).
+
+### 5.4 Read the HDF5 files
+
+Use the package to read the columns you need as a pandas table. Use `read_attributes` for the stored settings.
+
+```python
+import json
+
+from manifoldcloud.catalogue.build import catalogue_path, read_attributes, read_catalogue
+from manifoldcloud.core.config import resolve_data_root
+
+path = catalogue_path(resolve_data_root(), "flagship")
+columns = ["id", "z_true", "mag_i_obs", "sample"]
+table = read_catalogue(path, columns=columns)
+selection_settings = json.loads(read_attributes(path)["selection"])
+```
+
+With `h5py`, use the column names directly as dataset names.
+
+```python
+import h5py
+
+with h5py.File(path, "r") as file:
+    first_i_magnitudes = file["mag_i_obs"][:5]
+```
+
+With `tables_io`, request a pandas DataFrame and choose the columns and rows to load.
+
+```python
+import tables_io
+
+first_rows = tables_io.read(
+    str(path), tType="pandasDataFrame", keys=columns, slice_dict=slice(0, 5)
+)
+```
 
 ## Data terms
 

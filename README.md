@@ -1,8 +1,8 @@
 # ManifoldCloud
 
-ManifoldCloud supports a mentored student research project on photometric-redshift calibration for the Rubin Observatory Legacy Survey of Space and Time. The project asks how a map of galaxy colours learned on one simulated sky behaves on a different simulation.
+ManifoldCloud supports a mentored student research project on photometric-redshift calibration for the Rubin Observatory Legacy Survey of Space and Time. The project asks how a map of galaxy colours learned on one simulated sky behaves on a different simulation. The mentor's reference catalogue preparation ran on the full Flagship 2 and Diffsky catalogues on 2 December 2026. Students write their own conversion and check it against this reference.
 
-This repository holds the shared software: one conda environment, the code that acquires the two simulated catalogues, and a first pilot version of the catalogue preparation. The analysis that follows is developed by the students.
+This repository holds the shared conda environment, the code that acquires the two simulated catalogues and the reference preparation. The students develop the analysis that follows.
 
 ## Status
 
@@ -10,7 +10,7 @@ This repository holds the shared software: one conda environment, the code that 
 |---|---|---|
 | `manifoldcloud.core` | Settings, logging, provenance | Complete |
 | `manifoldcloud.acquisition` | Retrieve Flagship 2 and Diffsky | Complete and tested; both catalogues were acquired on 26 November 2026 |
-| `manifoldcloud.catalogue` | Common schema, sizes, noise, validation | Pilot version, tested on four Diffsky shells; developed further by the students |
+| `manifoldcloud.catalogue` | Harmonisation, Rubin Year 1 noise, lensing selection and validation | Mentor's reference version, run on the full catalogues on 2 December 2026. Students write their own conversion and check it against this version. |
 | Map training, redshift calibration, evaluation | | Not started; developed by the students |
 
 ## Install
@@ -78,13 +78,15 @@ The tutorial notebook [notebooks/two_catalogues.ipynb](notebooks/two_catalogues.
 manifoldcloud/        the Python package
   core/               settings, logging, provenance, sampling
   acquisition/        Diffsky reader and fetch, Flagship queries, CosmoHub client, status, a sample of the raw rows
-  catalogue/          pilot harmonisation, sizes, noise and validation
+  catalogue/          mentor's reference preparation, run on the full catalogues on 2 December 2026
+                      students check their own conversion against this version
 scripts/              commands; each calls a function in the package
 tests/                run offline with fabricated data
 notebooks/            tutorial notebooks, stored without outputs
 config/default.toml   catalogue names, columns, sky box, cuts and seeds
-documents/            guides, the decisions log and the archived plan of the first build
+documents/            guides and the decisions log
 outputs/data/         catalogue data (ignored by git)
+  catalogue/          combined flagship.hdf5 and diffsky.hdf5 catalogues
 outputs/figures/      figures from production runs of the scripts
 outputs/tables/       summary tables from production runs of the scripts
 report/               LaTeX sources of the written reports
@@ -107,7 +109,7 @@ The environment includes [RAIL](https://github.com/LSSTDESC/rail) and [qp](https
 
 ## How the code was written
 
-The first version of the pipeline and this restructuring were written with AI coding assistants under the mentor's direction and review. The plan that the first build followed is kept in [documents/archive](documents/archive). The instructions given to the assistant for that build and its run report are no longer part of the repository; they remain in its git history, and the last commit that holds them is `415ebef`.
+AI coding assistants helped write the first pipeline, the restructuring and the reference version of the catalogue module under the mentor's direction and review. The first build's plan, instructions and run report remain in Git history. The last commit that holds them is `415ebef`.
 
 ## Licence
 

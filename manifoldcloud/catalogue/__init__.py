@@ -1,5 +1,7 @@
-"""First pilot version of catalogue harmonisation, noise and validation.
+"""The mentor's reference preparation for the full Flagship 2 and Diffsky catalogues.
 
-Tested on four Diffsky shells and on fabricated Flagship rows. The students
-develop this module further; documents/reproduce_data.md lists its known limits.
+harmonise.py and sizes.py convert each catalogue to common columns and units.
+noise.py models Rubin Year 1 photometry.
+selection.py computes the lensing measurements and selects the lensing sample.
+validate.py compares the combined catalogues, which build.py writes as HDF5.
 """
