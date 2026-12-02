@@ -46,5 +46,6 @@ i_min = 16.0
 z_min = 0.0
 z_max = 3.0
 snr_min = 10.0
-resolution_min = 0.1
+# The limit is on r_gal² / r_PSF² (Chang et al. 2013, equation 15). The value 0.5 matches the HSC and DES shear catalogue limits.
+resolution_min = 0.5
 shape_noise_max = 0.26

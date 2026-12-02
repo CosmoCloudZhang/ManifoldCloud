@@ -162,12 +162,12 @@ python scripts/catalogue/build.py
 python scripts/catalogue/validate.py
 ```
 
-On 2 December 2026, the full build took 83.93 seconds and validation took 17.48 seconds. The build writes `flagship.hdf5`, `diffsky.hdf5` and their manifest to `outputs/data/catalogue/`. Validation writes figures to `outputs/figures/data_validation/` and its summary to `outputs/tables/data_validation_summary.json`. Both commands accept `--catalogue flagship` or `--catalogue diffsky` to process one catalogue and `--data-root` to locate the data.
+On 3 December 2026, the full build took 78.80 seconds. Validation took 17.48 seconds on 2 December 2026. The build writes `flagship.hdf5`, `diffsky.hdf5` and their manifest to `outputs/data/catalogue/`. Validation writes figures to `outputs/figures/data_validation/` and its summary to `outputs/tables/data_validation_summary.json`. Both commands accept `--catalogue flagship` or `--catalogue diffsky` to process one catalogue and `--data-root` to locate the data.
 
 | File | Total rows | Year 1 lensing rows | Size in bytes |
 |---|---:|---:|---:|
-| `flagship.hdf5` | 15,393,044 | 1,710,751 | 1,567,729,431 |
-| `diffsky.hdf5` | 8,754,707 | 1,585,555 | 912,379,205 |
+| `flagship.hdf5` | 15,393,044 | 1,405,961 | 1,567,577,708 |
+| `diffsky.hdf5` | 8,754,707 | 1,457,760 | 912,356,226 |
 
 ### 5.1 Columns and units
 
@@ -211,7 +211,7 @@ resolution  = R**2 * sum(1 / E**2) / sum(p**2 / E**2)
 shape_noise = 1.58 / sqrt(sum((s / (1 + (5.03 * p**2 / R**2)**0.39))**2))
 ```
 
-The `sample` flag requires `16 < mag_i_obs < 24.1`, `0 < z_true < 3`, `snr > 10`, `resolution > 0.1` and `shape_noise < 0.26`, with all three lensing quantities finite. The faint limit comes from `cuts.year1_i`. The other thresholds come from `selection` in `config/default.toml`. Effective number density sums `0.26**2 / (0.26**2 + shape_noise**2)` over the selected galaxies and divides by the area in square arcminutes (Chang et al. 2013, equation 9).
+The `sample` flag requires `16 < mag_i_obs < 24.1`, `0 < z_true < 3`, `snr > 10`, `resolution > 0.5` and `shape_noise < 0.26`, with all three lensing quantities finite. The faint limit comes from `cuts.year1_i`. The other thresholds come from `selection` in `config/default.toml`. Effective number density sums `0.26**2 / (0.26**2 + shape_noise**2)` over the selected galaxies and divides by the area in square arcminutes (Chang et al. 2013, equation 9).
 
 ### 5.4 Read the HDF5 files
 

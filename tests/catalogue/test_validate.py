@@ -39,7 +39,7 @@ def catalogue_file(tmp_path: Path) -> Path:
             "mag_i_obs": [23.5, 23.6, 23.8, 24.1, 23.9, 23.1],
             "mag_i_err": [0.1, 0.9, 0.17, 0.4, 0.2, 0.15],
             "snr": [20.0, 24.0, 10.0, 20.0, 20.0, 20.0],
-            "resolution": [0.2, 0.6, 0.2, 0.2, 0.1, 0.2],
+            "resolution": [1.0, 3.0, 1.0, 1.0, 0.5, 1.0],
             "shape_noise": [0.13, 0.195, 0.1, 0.1, 0.19, 0.1],
         },
         dtype="float32",
@@ -127,7 +127,7 @@ def test_catalogue_summary_reports_lensing_sample(catalogue_file: Path) -> None:
         {"z_lo": 0.1, "count": 1},
     ]
     assert sample["medians"] == pytest.approx(
-        {"z_true": 0.12, "snr": 22.0, "resolution": 0.4, "shape_noise": 0.1625}
+        {"z_true": 0.12, "snr": 22.0, "resolution": 2.0, "shape_noise": 0.1625}
     )
     assert set(sample["histograms"]) == {"snr", "resolution", "shape_noise"}
 
