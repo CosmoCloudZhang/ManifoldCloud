@@ -23,8 +23,6 @@ import time
 import warnings
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-# Conda package names that differ from the name Python reports.
-INSTALLED_AS = {"python-duckdb": "duckdb"}
 
 
 def pinned_versions():
@@ -45,7 +43,8 @@ def check_versions():
             found = ".".join(map(str, sys.version_info[:3]))
         else:
             try:
-                found = version(INSTALLED_AS.get(name, name))
+                # Conda sometimes prefixes the name of a Python distribution.
+                found = version(name.removeprefix("python-"))
             except PackageNotFoundError:
                 found = "missing"
         if found != pin and not found.startswith(pin + "."):
@@ -105,11 +104,13 @@ def check_package():
 
 
 def check_catalogue_files(folder):
-    import duckdb
     import h5py
     import hdf5plugin
     import numpy as np
     import pandas as pd
+    import tables_io
+
+    from manifoldcloud.catalogue.build import write_catalogue
 
     if not h5py.h5z.filter_avail(32026):
         raise RuntimeError("HDF5 filter 32026 (Blosc2) is unavailable, so Diffsky shells cannot be read")
@@ -124,11 +125,13 @@ def check_catalogue_files(folder):
     with h5py.File(path) as handle:
         np.testing.assert_array_equal(handle["values"][:], values)
     table = folder / "table.parquet"
-    pd.DataFrame({"values": values}).to_parquet(table, index=False)
-    answer = duckdb.sql(f"SELECT COUNT(*) FROM read_parquet('{table}') WHERE \"values\" >= 512").fetchall()
-    if answer != [(512,)]:
-        raise RuntimeError("DuckDB read the Parquet test table incorrectly")
-    return "Blosc2 HDF5 and Parquet round trips, DuckDB query"
+    frame = pd.DataFrame({"values": values})
+    frame.to_parquet(table, index=False)
+    pd.testing.assert_frame_equal(pd.read_parquet(table), frame)
+    combined = folder / "catalogue.hdf5"
+    write_catalogue(combined, frame, {})
+    np.testing.assert_array_equal(tables_io.read(str(combined))["values"], values)
+    return "Blosc2 HDF5, Parquet and combined catalogue round trips"
 
 
 def check_remote_access():

@@ -1,15 +1,23 @@
-"""Summarise harmonised catalogues and check Diffsky's raw depth measurements."""
+"""Summarise the combined catalogues and check Diffsky's raw depth and filters."""
 
+import argparse
 from math import isfinite
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-import duckdb
 import h5py
 import numpy as np
+import pandas as pd
 from speclite.filters import load_filter
 
+from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
+from manifoldcloud.catalogue.build import catalogue_path, read_catalogue
+from manifoldcloud.catalogue.harmonise import CATALOGUES, MAG_COLUMNS
+from manifoldcloud.catalogue.selection import LENSING_COLUMNS, effective_density, selection_steps
+from manifoldcloud.core.config import OUTPUTS, load, resolve_data_root
+from manifoldcloud.core.provenance import atomic_path, command_line, load_manifest, record_file, write_json
 
+
+PROGRAM = "scripts/validate.py"
 COLOURS = ("u-g", "g-r", "r-i", "i-z", "z-y")
 DEPTH_REFERENCE = {
     442: ((0.10, 0.13), (22.0, 22.5), 63.0),
@@ -17,73 +25,98 @@ DEPTH_REFERENCE = {
     300: ((0.62, 0.66), (26.5, 27.0), 0.0),
 }
 DEPTH_TOLERANCE_PP = 2.0
+PALETTE = {"flagship": "#26669c", "diffsky": "#a6482d"}
+LABELS = {"flagship": "Flagship 2", "diffsky": "Diffsky"}
 
 
-def _records(connection, sql, parameters=()):
-    cursor = connection.execute(sql, parameters)
-    names = [field[0] for field in cursor.description]
-    return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+def _bins(values, scale):
+    # Floor at the stored precision, then use float64 for the bin edges.
+    return np.floor(values * scale).astype(np.float64) / scale
 
 
-def _summarise(connection, area_deg2, i_limit):
-    counts = _records(connection, """
-        SELECT count(*) AS rows,
-               count(*) FILTER (WHERE isfinite(mag_i) AND mag_i < cast_to_type(?, mag_i)) AS year1,
-               count(*) FILTER (WHERE isfinite(mag_i) AND mag_i < cast_to_type(25.3, mag_i)) AS depth_25_3
-        FROM catalogue
-    """, [i_limit])[0]
-    number_counts = _records(connection, """
-        SELECT floor(mag_i * 2) / 2.0 AS mag_lo, count(*) AS count
-        FROM catalogue WHERE isfinite(mag_i)
-        GROUP BY mag_lo ORDER BY mag_lo
-    """)
-    for row in number_counts:
-        row["per_deg2"] = row["count"] / area_deg2
-
-    redshifts = _records(connection, """
-        SELECT CAST(floor(z_true * 10) AS DOUBLE) / 10.0 AS z_lo, count(*) AS count
-        FROM catalogue
-        WHERE isfinite(z_true) AND isfinite(mag_i) AND mag_i < cast_to_type(?, mag_i)
-        GROUP BY z_lo ORDER BY z_lo
-    """, [i_limit])
-    colour_expressions = []
-    for name in COLOURS:
-        blue, red = (f"mag_{band}" for band in name.split("-"))
-        colour_expressions.append(
-            f'median(CASE WHEN isfinite({blue}) AND isfinite({red}) '
-            f'THEN CAST({blue} AS DOUBLE) - {red} END) AS "{name}"'
-        )
-    colours = _records(connection, f"""
-        SELECT CAST(floor(z_true * 10) AS DOUBLE) / 10.0 AS z_lo, {', '.join(colour_expressions)}
-        FROM catalogue WHERE isfinite(z_true)
-        GROUP BY z_lo ORDER BY z_lo
-    """)
-    sizes = _records(connection, """
-        SELECT floor(mag_i * 2) / 2.0 AS mag_lo, median(a_hl) AS median_a_hl
-        FROM catalogue WHERE isfinite(mag_i) AND isfinite(a_hl)
-        GROUP BY mag_lo ORDER BY mag_lo
-    """)
-    i_label = str(float(i_limit)).replace(".", "_")
-    return {"rows": counts["rows"], "totals": {
-        f"i_lt_{i_label}": counts["year1"], "i_lt_25_3": counts["depth_25_3"],
-    }, "number_counts": number_counts, "redshift_distribution": redshifts,
-        "colours": colours, "sizes": sizes}
+def _counts(bins, key):
+    edges, counts = np.unique(bins, return_counts=True)
+    return [{key: float(edge), "count": int(count)} for edge, count in zip(edges, counts)]
 
 
-def summarise_catalogue(paths, *, area_deg2, i_limit=24.1, temp_directory=None):
-    """Return counts and exact medians from local Parquet projections and aggregates."""
-    paths = [Path(path).resolve(strict=True) for path in paths]
-    if not paths:
-        raise ValueError("Supply at least one harmonised Parquet file")
+def _median(values):
+    finite = values[np.isfinite(values)]
+    return float(np.median(finite)) if len(finite) else None
+
+
+def _colour_medians(table, z_bins, finite_z):
+    bins = z_bins[finite_z]
+    result = pd.DataFrame(index=np.unique(bins))
+    for colour in COLOURS:
+        blue, red = [table[f"mag_{band}"].to_numpy()[finite_z] for band in colour.split("-")]
+        with np.errstate(invalid="ignore"):
+            difference = blue.astype(np.float64) - red
+        difference[~np.isfinite(difference)] = np.nan
+        result[colour] = pd.Series(difference).groupby(bins).median()
+    return result.rename_axis("z_lo").reset_index().astype(object).fillna(None).to_dict("records")
+
+
+def _lensing_histogram(values, *, logarithmic):
+    values = values[np.isfinite(values)].astype(np.float64, copy=False)
+    if logarithmic:
+        values = np.log10(values[values > 0])
+    if not len(values):
+        return {"edges": [], "counts": []}
+    scale = 10 if logarithmic else 100
+    lo = int(np.floor(values.min() * scale))
+    hi = int(np.floor(values.max() * scale)) + 1
+    edges = np.arange(lo, hi + 1, dtype=np.float64) / scale
+    counts, _ = np.histogram(values, bins=edges)
+    if logarithmic:
+        edges = 10 ** edges
+    return {"edges": edges.tolist(), "counts": counts.tolist()}
+
+
+def summarise_catalogue(path, area_deg2, config):
+    """Return validation counts and medians from the needed HDF5 columns."""
+    i_limit = config.cuts.year1_i
     if not isfinite(area_deg2) or area_deg2 <= 0 or not isfinite(i_limit):
         raise ValueError("The catalogue area must be positive and the magnitude limit finite")
-    parent = paths[0].parent if temp_directory is None else Path(temp_directory)
-    with TemporaryDirectory(prefix=".validation-", dir=parent) as scratch:
-        with duckdb.connect(config={"memory_limit": "1GB", "threads": "2",
-                                   "temp_directory": scratch}) as connection:
-            catalogue = connection.read_parquet([str(path) for path in paths])
-            catalogue.project("z_true, mag_u, mag_g, mag_r, mag_i, mag_z, mag_y, a_hl").create_view("catalogue")
-            return _summarise(connection, area_deg2, i_limit)
+    table = read_catalogue(path, [*MAG_COLUMNS, "a_hl", "z_true", "mag_i_obs", "mag_i_err", *LENSING_COLUMNS, "sample"])
+    magnitude = table["mag_i"].to_numpy()
+    redshift = table["z_true"].to_numpy()
+    finite_mag = np.isfinite(magnitude)
+    finite_z = np.isfinite(redshift)
+    mag_bins = _bins(magnitude, 2)
+    z_bins = _bins(redshift, 10)
+    year1 = finite_mag & (magnitude < i_limit)
+    number_counts = _counts(mag_bins[finite_mag], "mag_lo")
+    for row in number_counts:
+        row["per_deg2"] = row["count"] / area_deg2
+    size = table["a_hl"].to_numpy()
+    finite_size = finite_mag & np.isfinite(size)
+    sizes = pd.Series(size[finite_size]).groupby(mag_bins[finite_size]).median()
+
+    sample = table["sample"].to_numpy()
+    selected = {column: table[column].to_numpy()[sample] for column in ("z_true", *LENSING_COLUMNS)}
+    sample_rows = int(sample.sum())
+    area_arcmin2 = area_deg2 * 3600
+    i_label = str(float(i_limit)).replace(".", "_")
+    return {
+        "rows": len(table),
+        "totals": {f"i_lt_{i_label}": int(year1.sum()),
+                   "i_lt_25_3": int(np.count_nonzero(finite_mag & (magnitude < 25.3)))},
+        "number_counts": number_counts,
+        "redshift_distribution": _counts(z_bins[year1 & finite_z], "z_lo"),
+        "colours": _colour_medians(table, z_bins, finite_z),
+        "sizes": [{"mag_lo": float(edge), "median_a_hl": float(value)} for edge, value in sizes.items()],
+        "median_i_error": _median(table["mag_i_err"].to_numpy()[(magnitude > 24.0) & (magnitude < 24.2)]),
+        "selection_steps": selection_steps(table, config),
+        "density": sample_rows / area_arcmin2,
+        "effective_density": effective_density(selected["shape_noise"], area_arcmin2),
+        "sample": {
+            "rows": sample_rows,
+            "redshift_distribution": _counts(z_bins[sample & finite_z], "z_lo"),
+            "medians": {column: _median(values) for column, values in selected.items()},
+            "histograms": {column: _lensing_histogram(selected[column], logarithmic=column != "shape_noise")
+                           for column in LENSING_COLUMNS},
+        },
+    }
 
 
 def diffsky_depth(manifest):
@@ -133,3 +166,125 @@ def compare_filter_curves(path):
                 raise ValueError(f"Diffsky {band} filter differs from lsst2023 (max difference {deviation:.3g})")
             results[band] = {"samples": len(wave), "max_absolute_difference": deviation, "match": True}
     return results
+
+
+def plot_summary(summary):
+    """Return validation figures keyed by their output filename stem."""
+    import matplotlib.pyplot as plt
+
+    catalogues = summary["catalogues"]
+    figures = {}
+    for name, x_key, y_key, x_label, y_label, width in (
+        ("number_counts", "mag_lo", "per_deg2", "Noiseless i magnitude (AB)", "Galaxies / deg² / 0.5 mag", 0.5),
+        ("redshift_distribution", "z_lo", "count", "True redshift", "Galaxies per Δz = 0.1", 0.1),
+        ("sizes", "mag_lo", "median_a_hl", "Noiseless i magnitude (AB)", "Median major half-light axis (arcsec)", 0.5),
+        ("sample_redshift_distribution", "z_lo", "count", "True redshift", "Selected galaxies per Δz = 0.1", 0.1),
+    ):
+        figure, axis = plt.subplots(figsize=(8, 4.7), layout="constrained")
+        for key, catalogue in catalogues.items():
+            rows = catalogue["sample"]["redshift_distribution"] if name == "sample_redshift_distribution" else catalogue[name]
+            x, y = [row[x_key] for row in rows], [row[y_key] for row in rows]
+            if name == "sizes":
+                axis.plot([value + width / 2 for value in x], y, color=PALETTE[key], label=LABELS[key], marker=".")
+            else:
+                axis.bar(x, y, width=width, align="edge", facecolor="none", linewidth=1.1,
+                         edgecolor=PALETTE[key], label=LABELS[key])
+        if name == "number_counts":
+            axis.set_yscale("log")
+        if name == "redshift_distribution":
+            axis.set_title(f"Noiseless i < {summary['year1_i']}", loc="left", fontsize=11)
+        axis.set(xlabel=x_label, ylabel=y_label)
+        axis.legend()
+        axis.grid(axis="y", alpha=0.22)
+        figures[name] = figure
+
+    figure, axes = plt.subplots(3, 2, figsize=(9, 8), sharex=True, layout="constrained")
+    for axis, colour in zip(axes.flat, COLOURS):
+        for key, catalogue in catalogues.items():
+            rows = catalogue["colours"]
+            y = [np.nan if row[colour] is None else row[colour] for row in rows]
+            axis.plot([row["z_lo"] + 0.05 for row in rows], y, color=PALETTE[key],
+                      marker="o", markersize=4, linestyle="none", label=LABELS[key])
+        axis.set(ylabel=f"Median {colour} (mag)")
+        axis.grid(axis="y", alpha=0.22)
+    axes.flat[0].legend()
+    axes.flat[-1].set_visible(False)
+    figure.supxlabel("True redshift")
+    figures["colours"] = figure
+
+    for column, label in zip(LENSING_COLUMNS, ("Signal-to-noise", "Resolution", "Shape noise")):
+        figure, axis = plt.subplots(figsize=(8, 4.7), layout="constrained")
+        for key, catalogue in catalogues.items():
+            histogram = catalogue["sample"]["histograms"][column]
+            if histogram["counts"]:
+                axis.stairs(histogram["counts"], histogram["edges"], color=PALETTE[key], label=LABELS[key])
+            else:
+                axis.plot([], [], color=PALETTE[key], label=LABELS[key])
+        if column != "shape_noise":
+            axis.set_xscale("log")
+        axis.set(xlabel=label, ylabel="Selected galaxies per bin")
+        axis.legend()
+        axis.grid(axis="y", alpha=0.22)
+        figures[f"sample_{column}"] = figure
+    return figures
+
+
+def main(argv=None, outputs=OUTPUTS):
+    """Validate the combined catalogues and write summaries and figures."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-root", type=Path, help="Folder for catalogue data (default: outputs/data)")
+    parser.add_argument("--catalogue", choices=(*CATALOGUES, "both"), default="both")
+    parser.add_argument("--curve-file", type=Path, help="Local Diffsky transmission-curves HDF5 file")
+    args = parser.parse_args(argv)
+    try:
+        config = load()
+        root = resolve_data_root(args.data_root, config)
+        command = command_line(PROGRAM, argv)
+        names = CATALOGUES if args.catalogue == "both" else (args.catalogue,)
+        summary = {"catalogues": {}, "year1_i": config.cuts.year1_i}
+        inputs = []
+        for name in names:
+            path = catalogue_path(root, name)
+            if not path.is_file():
+                raise ValueError(f"Missing combined catalogue: {path}. Run python scripts/build_catalogue.py.")
+            inputs.append(path)
+            result = summarise_catalogue(path, config.diffsky.area_deg2, config)
+            summary["catalogues"][name] = result
+            print(f"{LABELS[name]}: {result['rows']:,} rows; {result['totals']}; "
+                  f"{result['sample']['rows']:,} selected", flush=True)
+        if "diffsky" in names:
+            source = diffsky_folder(root, config)
+            manifest = source / "manifest.json"
+            curve_file = args.curve_file or source / f"diffsky_{config.diffsky.catalogue}_transmission_curves.hdf5"
+            inputs.extend((manifest, curve_file))
+            summary["diffsky_depth"] = diffsky_depth(load_manifest(manifest))
+            summary["diffsky_filter_curves"] = compare_filter_curves(curve_file)
+            for row in summary["diffsky_depth"]["rows"]:
+                print(f"Diffsky depth: {row}")
+            for band, metrics in summary["diffsky_filter_curves"].items():
+                print(f"Diffsky {band} vs speclite lsst2023: maximum difference "
+                      f"{metrics['max_absolute_difference']:.3g} ({metrics['samples']:,} samples)")
+
+        import matplotlib.pyplot as plt
+
+        plt.switch_backend("Agg")
+        outputs = Path(outputs)
+        report = outputs / "tables" / "data_validation_summary.json"
+        write_json(report, summary)
+        paths = [report]
+        for name, figure in plot_summary(summary).items():
+            path = outputs / "figures" / "data_validation" / f"{name}.png"
+            try:
+                with atomic_path(path) as part:
+                    figure.savefig(part, format="png", dpi=160)
+            finally:
+                plt.close(figure)
+            paths.append(path)
+        row_count = sum(catalogue["rows"] for catalogue in summary["catalogues"].values())
+        for output in paths:
+            record_file(output.parent / "manifest.json", output, source=inputs, command=command, row_count=row_count)
+            print(output)
+        if "diffsky" in names and not summary["diffsky_depth"]["passed"]:
+            raise ValueError("Diffsky depth evidence did not meet the three-shell check")
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{' '.join(str(error).splitlines())}\n")
