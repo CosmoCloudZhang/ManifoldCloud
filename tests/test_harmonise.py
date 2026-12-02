@@ -2,27 +2,25 @@
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 from astropy.cosmology import FlatLambdaCDM
 
 from manifoldcloud.core.config import load
 from manifoldcloud.catalogue.harmonise import (
-    HARMONISED_SCHEMA, harmonise_diffsky, harmonise_flagship, validate_harmonised,
+    harmonise, harmonise_diffsky, harmonise_flagship, harmonised_columns, validate_harmonised,
 )
 
 
 CONFIG = load()
 COSMOLOGY = FlatLambdaCDM(H0=CONFIG.diffsky.h0, Om0=CONFIG.diffsky.omega_m)
 SCHEMA_FIELDS = {
-    "gal_id": pa.int64(), "ra": pa.float64(), "dec": pa.float64(),
-    **{column: pa.float32() for column in (
+    "ra": np.float64, "dec": np.float64,
+    **{column: np.float32 for column in (
         "z_true", "z_obs", "mag_u", "mag_g", "mag_r", "mag_i", "mag_z", "mag_y",
         "a_disk", "b_disk", "a_bulge", "b_bulge", "bulge_frac", "a_hl", "b_hl", "log_mstar",
     )},
-    "is_central": pa.bool_(), "is_synthetic": pa.bool_(),
-    "p_merge": pa.float32(), "random_index": pa.float32(),
+    "is_central": np.bool_, "is_synthetic": np.bool_,
+    "p_merge": np.float32, "random_index": np.float32,
 }
 
 
@@ -30,7 +28,7 @@ SCHEMA_FIELDS = {
 def raw_catalogues():
     flagship = pd.DataFrame({column: [1, 1] for column in CONFIG.flagship.columns}, index=[9, 12])
     flagship = flagship.assign(
-        galaxy_id=[120, 121], kind=[0, 1], random_index=[0.12, 0.34],
+        halo_id=[41, 2 ** 60], galaxy_id=[0, 0], kind=[0, 1], random_index=[0.12, 0.34],
         ra_gal=[230.0, 230.2], dec_gal=[25.0, 25.1], true_redshift_gal=[0.32, 0.35],
         observed_redshift_gal=[0.321, 0.351], dominant_shape=[1, 0], bulge_fraction=[0.3, 0.2],
         disk_r50=[0.5, np.nan], disk_axis_ratio=[0.8, np.nan],
@@ -55,27 +53,29 @@ def raw_catalogues():
     return flagship, diffsky
 
 
-def test_harmonised_schema_and_size_rule_survive_parquet(tmp_path, raw_catalogues):
-    flagship, diffsky = raw_catalogues
-    expected = pa.schema(list(SCHEMA_FIELDS.items()), metadata={"size_rule": "flux_weighted_quadrature"})
-    assert HARMONISED_SCHEMA.equals(expected, check_metadata=True)
-    for name, result in (
-        ("flagship", harmonise_flagship(flagship)), ("diffsky", harmonise_diffsky(diffsky, COSMOLOGY)),
-    ):
-        validate_harmonised(result)
-        path = tmp_path / f"{name}.parquet"
-        arrow = pa.Table.from_pandas(result, schema=HARMONISED_SCHEMA, preserve_index=False)
-        pq.write_table(arrow, path)
-        checked = pq.read_table(path)
-        validate_harmonised(checked)
-        assert checked.schema.equals(expected, check_metadata=False)
-        assert checked.schema.metadata[b"size_rule"] == b"flux_weighted_quadrature"
+@pytest.mark.parametrize(("name", "raw_index", "provider_ids"), [
+    ("flagship", 0, ("halo_id", "galaxy_id")),
+    ("diffsky", 1, ("gal_id",)),
+])
+def test_harmonised_schema_and_identifiers(raw_catalogues, name, raw_index, provider_ids):
+    raw = raw_catalogues[raw_index]
+    expected = {"id": np.int64, **dict.fromkeys(provider_ids, np.int64), **SCHEMA_FIELDS}
+    assert harmonised_columns(name) == expected
+
+    result = harmonise(name, raw, CONFIG)
+
+    assert result.dtypes.to_dict() == expected
+    np.testing.assert_array_equal(result["id"], [0, 1])
+    for column in provider_ids:
+        np.testing.assert_array_equal(result[column], raw[column])
+    validate_harmonised(result, name)
 
 
 def test_flagship_flux_round_trip_and_bulge_only_sizes(raw_catalogues):
     flagship, _ = raw_catalogues
     result = harmonise_flagship(flagship)
     assert list(result.index) == list(flagship.index)
+    assert "id" not in result
     for band in "ugrizy":
         round_trip = 10 ** (-0.4 * (result[f"mag_{band}"].to_numpy(dtype=np.float64) + 48.6))
         np.testing.assert_allclose(round_trip, flagship[f"lsst_{band}_el_model3_ext"], rtol=2e-6, atol=0)
@@ -92,6 +92,7 @@ def test_diffsky_sizes_flux_share_and_stable_hash(raw_catalogues):
     flagship, diffsky = raw_catalogues
     result = harmonise_diffsky(diffsky, COSMOLOGY)
     assert list(result.index) == list(diffsky.index)
+    assert "id" not in result
     np.testing.assert_array_equal(result["gal_id"], diffsky["gal_id"])
     np.testing.assert_allclose(result["a_disk"] / result["b_disk"], diffsky["alpha_disk"] / diffsky["beta_disk"])
     np.testing.assert_allclose(result["a_bulge"] / result["b_bulge"], diffsky["alpha_bulge"] / diffsky["beta_bulge"])
@@ -118,24 +119,35 @@ def test_diffsky_sizes_flux_share_and_stable_hash(raw_catalogues):
 
 def test_validation_rejects_missing_schema_nonfinite_values_and_reversed_axes(raw_catalogues):
     _, diffsky = raw_catalogues
-    result = harmonise_diffsky(diffsky, COSMOLOGY)
+    result = harmonise("diffsky", diffsky, CONFIG)
     with pytest.raises(ValueError, match="schema"):
-        validate_harmonised(result.drop(columns="random_index"))
-    arrow = pa.Table.from_pandas(result, schema=HARMONISED_SCHEMA, preserve_index=False)
-    with pytest.raises(ValueError, match="size_rule"):
-        validate_harmonised(arrow.replace_schema_metadata(None))
+        validate_harmonised(result.drop(columns="random_index"), "diffsky")
+    with pytest.raises(ValueError, match="schema"):
+        validate_harmonised(result.astype({"mag_i": np.float64}), "diffsky")
 
-    result.loc[4, "mag_i"] = np.inf
+    result.iloc[0, result.columns.get_loc("mag_i")] = np.float32(np.inf)
     with pytest.raises(ValueError, match="Nonfinite.*mag_i"):
-        validate_harmonised(result)
-    result.loc[4, "mag_i"] = np.float32(24.0)
-    result.loc[4, "b_hl"] = np.float32(2.0)
+        validate_harmonised(result, "diffsky")
+    result.iloc[0, result.columns.get_loc("mag_i")] = np.float32(24.0)
+    result.iloc[0, result.columns.get_loc("b_hl")] = np.float32(2.0)
     with pytest.raises(ValueError, match="minor axis exceeds"):
-        validate_harmonised(result)
+        validate_harmonised(result, "diffsky")
+
+
+@pytest.mark.parametrize(("name", "raw_index", "column"), [
+    ("flagship", 0, "halo_id"),
+    ("diffsky", 1, "gal_id"),
+    ("diffsky", 1, "id"),
+])
+def test_validation_rejects_repeated_identifiers(raw_catalogues, name, raw_index, column):
+    result = harmonise(name, raw_catalogues[raw_index], CONFIG)
+    result[column] = np.full(len(result), result[column].iloc[0], dtype=np.int64)
+    with pytest.raises(ValueError, match=column):
+        validate_harmonised(result, name)
 
 
 def test_empty_raw_shell_retains_harmonised_schema(raw_catalogues):
     _, diffsky = raw_catalogues
-    result = harmonise_diffsky(diffsky.iloc[0:0], COSMOLOGY)
+    result = harmonise("diffsky", diffsky.iloc[0:0], CONFIG)
     assert result.empty
-    validate_harmonised(result)
+    validate_harmonised(result, "diffsky")
