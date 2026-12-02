@@ -35,8 +35,7 @@ dec_max = 28.90335
 [cuts]
 preselection_i = 26.5
 year1_i = 24.1
-student_fraction = 0.02
 
 [seeds]
-noise_a = 42
-noise_b = 43
+noise_flagship = 42
+noise_diffsky = 43
