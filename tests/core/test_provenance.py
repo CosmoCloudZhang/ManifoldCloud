@@ -16,13 +16,28 @@ from manifoldcloud.core.provenance import (
 
 
 def _record_parallel_output(folder: Path, index: int) -> None:
-    """Write and record one output from a spawned process."""
+    """Write and record one numbered output for the manifest tests.
+
+    Arguments
+    ---------
+    folder : Path
+        Directory holding the numbered output and the shared manifest.
+    index : int
+        Number used to make the output path distinct for each writer.
+    """
     output = folder / f"rows_{index}.txt"
     output.write_text(str(index), encoding="utf-8")
-    record_file(folder / "manifest.json", output, source="fixture", command="test", row_count=1)
+    record_file(
+        folder / "manifest.json",
+        output,
+        source="fixture",
+        command="test",
+        row_count=1,
+    )
 
 
-def test_atomic_file_and_manifest(tmp_path):
+def test_atomic_file_and_manifest(tmp_path: Path) -> None:
+    """Atomic publication records a read-only raw file and detects later byte changes."""
     output = tmp_path / "rows.parquet"
     manifest = tmp_path / "manifest.json"
     payload = b"test catalogue data"
@@ -33,7 +48,16 @@ def test_atomic_file_and_manifest(tmp_path):
     assert output.read_bytes() == payload
     assert not part.exists()
     assert verified_entry(manifest, output) is None
-    record_file(manifest, output, source="fixture", command="test", row_count=7, raw=True)
+    
+    # Check the published file against its manifest entry.
+    record_file(
+        manifest,
+        output,
+        source="fixture",
+        command="test",
+        row_count=7,
+        raw=True,
+    )
     entry = load_manifest(manifest)["files"][output.name]
     assert entry["sha256"] == hashlib.sha256(payload).hexdigest()
     assert entry["row_count"] == 7
@@ -46,7 +70,8 @@ def test_atomic_file_and_manifest(tmp_path):
     assert verified_entry(manifest, output) is None
 
 
-def test_write_failure_preserves_previous_file(tmp_path):
+def test_write_failure_preserves_previous_file(tmp_path: Path) -> None:
+    """A failed write leaves the previous file and removes its temporary replacement."""
     output = tmp_path / "summary.json"
     output.write_text("original")
     with pytest.raises(RuntimeError, match="interrupted"):
@@ -57,7 +82,8 @@ def test_write_failure_preserves_previous_file(tmp_path):
     assert list(tmp_path.iterdir()) == [output]
 
 
-def test_manifest_holds_no_machine_paths(tmp_path):
+def test_manifest_holds_no_machine_paths(tmp_path: Path) -> None:
+    """The manifest stores local sources relative to its own folder."""
     folder = tmp_path / "processed"
     source = tmp_path / "raw" / "shell.parquet"
     output = folder / "table.parquet"
@@ -67,8 +93,11 @@ def test_manifest_holds_no_machine_paths(tmp_path):
     manifest = folder / "manifest.json"
     labels = ["https://example.org/shell.hdf5", "CosmoHub catalogue 353"]
     entry = record_file(
-        manifest, output, source=[source, str(source), *labels],
-        command=command_line("scripts/catalogue/build.py", ["--catalogue", "diffsky"]), row_count=1,
+        manifest,
+        output,
+        source=[source, str(source), *labels],
+        command=command_line("scripts/catalogue/build.py", ["--catalogue", "diffsky"]),
+        row_count=1,
     )
     assert entry["source"] == ["../raw/shell.parquet", "../raw/shell.parquet", *labels]
     assert entry["command"] == "python scripts/catalogue/build.py --catalogue diffsky"
@@ -93,7 +122,10 @@ def test_parallel_records_keep_every_entry(tmp_path: Path) -> None:
     processes = []
     try:
         for index in range(8):
-            process = context.Process(target=_record_parallel_output, args=(tmp_path, index))
+            process = context.Process(
+                target=_record_parallel_output,
+                args=(tmp_path, index),
+            )
             process.start()
             processes.append(process)
         for process in processes:

@@ -15,7 +15,8 @@ from manifoldcloud.core.config import (
 )
 
 
-def test_root_priority(tmp_path):
+def test_root_priority(tmp_path: Path) -> None:
+    """The command line takes precedence over the environment and local settings."""
     cli, environment, local = (tmp_path / name for name in ("cli", "env", "local"))
     for path in (cli, environment, local):
         path.mkdir()
@@ -25,11 +26,18 @@ def test_root_priority(tmp_path):
         assert resolve_data_root(config=config) == environment
     with patch.dict("os.environ", {}, clear=True):
         assert resolve_data_root(config=config) == local
-        with pytest.raises(ValueError, match="existing directory.*--data-root.*MANIFOLDCLOUD_DATA_ROOT.*config/local.toml"):
+        with pytest.raises(
+            ValueError,
+            match="existing directory.*--data-root.*MANIFOLDCLOUD_DATA_ROOT.*config/local.toml",
+        ):
             resolve_data_root(tmp_path / "missing", config)
 
 
-def test_default_root_is_outputs_data_and_is_created(tmp_path, monkeypatch):
+def test_default_root_is_outputs_data_and_is_created(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Data-root resolution creates the default folder under outputs."""
     assert (REPOSITORY / "pyproject.toml").is_file()
     assert DEFAULT_DATA_ROOT == REPOSITORY / "outputs" / "data"
     default = tmp_path / "outputs" / "data"
@@ -39,9 +47,14 @@ def test_default_root_is_outputs_data_and_is_created(tmp_path, monkeypatch):
     assert default.is_dir()
 
 
-def test_local_toml_merge(tmp_path):
-    (tmp_path / "default.toml").write_text("[diffsky]\nlocation='remote'\nsteps=[487]\n")
-    (tmp_path / "local.toml").write_text("data_root='/catalogues'\n[diffsky]\nlocation='local'\n")
+def test_local_toml_merge(tmp_path: Path) -> None:
+    """Local TOML overrides its named settings and preserves other defaults."""
+    (tmp_path / "default.toml").write_text(
+        "[diffsky]\nlocation='remote'\nsteps=[487]\n",
+    )
+    (tmp_path / "local.toml").write_text(
+        "data_root='/catalogues'\n[diffsky]\nlocation='local'\n",
+    )
     config = load(tmp_path)
     assert Path(config.data_root) == Path("/catalogues")
     assert config.diffsky.location == "local"

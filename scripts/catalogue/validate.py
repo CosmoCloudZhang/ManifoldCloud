@@ -1,4 +1,7 @@
-"""Validate the combined HDF5 catalogues with python scripts/catalogue/validate.py."""
+"""Validate the combined HDF5 catalogues with python scripts/catalogue/validate.py.
+
+The command reads the combined files and the Diffsky depth and filter inputs, then writes a JSON summary and diagnostic figures to outputs/.
+"""
 
 from manifoldcloud.catalogue.validate import main
 

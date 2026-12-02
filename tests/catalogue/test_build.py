@@ -1,6 +1,8 @@
 """Check the combined catalogue files using small, verified raw inputs."""
 
 import json
+from pathlib import Path
+from types import SimpleNamespace
 
 import h5py
 import numpy as np
@@ -16,38 +18,87 @@ from manifoldcloud.core.provenance import record_file, sha256, verified_entry
 from tests.catalogue.helpers import SCHEMA_FIELDS
 
 
-def _store_raw(folder, filename, table):
+def _store_raw(folder: Path, filename: str, table: pd.DataFrame) -> Path:
+    """Write fabricated rows and record the file in the raw manifest.
+
+    Arguments
+    ---------
+    folder : Path
+        Raw catalogue directory.
+    filename : str
+        Parquet filename expected by the reader.
+    table : pd.DataFrame
+        Fabricated rows in the provider's raw schema.
+
+    Returns
+    -------
+    Path
+        Path to the recorded Parquet file.
+    """
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / filename
     table.to_parquet(path, index=False)
-    record_file(folder / "manifest.json", path, source="fixture", command="test", row_count=len(table))
+    record_file(
+        folder / "manifest.json",
+        path,
+        source="fixture",
+        command="test",
+        row_count=len(table),
+    )
     return path
 
 
 @pytest.fixture
-def raw_files(tmp_path, raw_catalogues):
+def raw_files(
+    tmp_path: Path,
+    raw_catalogues: tuple[pd.DataFrame, pd.DataFrame],
+) -> tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]:
+    """Prepare a verified Flagship file and two verified Diffsky shells.
+
+    Arguments
+    ---------
+    raw_catalogues : tuple[pd.DataFrame, pd.DataFrame]
+        Fabricated Flagship and Diffsky rows in their raw schemas.
+
+    Returns
+    -------
+    tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings for the two Diffsky steps and the fabricated raw rows.
+    """
     config = load()
     config.diffsky.steps = [487, 97]
     flagship, diffsky = raw_catalogues
     _store_raw(flagship_folder(tmp_path), "flagship.parquet", flagship)
     folder = diffsky_folder(tmp_path, config)
     for index, step in ((1, 487), (0, 97)):
-        _store_raw(folder, f"shell_{step}.parquet", diffsky.iloc[[index]].assign(step=step))
+        _store_raw(
+            folder,
+            f"shell_{step}.parquet",
+            diffsky.iloc[[index]].assign(step=step),
+        )
     return config, raw_catalogues
 
 
-def test_catalogue_layout_and_round_trip(tmp_path):
+def test_catalogue_layout_and_round_trip(tmp_path: Path) -> None:
+    """The HDF5 layout round-trips columns, data types and attributes."""
     path = build.catalogue_path(tmp_path, "flagship")
     assert path == tmp_path / "catalogue" / "flagship.hdf5"
-    table = pd.DataFrame({
-        "id": np.array([3, 2**60], dtype=np.int64),
-        "ra": np.array([230.2, 231.1], dtype=np.float64),
-        "mag_i": np.array([23.0, np.nan], dtype=np.float32),
-        "sample": np.array([True, False], dtype=np.bool_),
-    })
-    attributes = {"catalogue": "flagship", "settings": {"seed": 42}, "bands": ["r", "i"]}
+    table = pd.DataFrame(
+        {
+            "id": np.array([3, 2**60], dtype=np.int64),
+            "ra": np.array([230.2, 231.1], dtype=np.float64),
+            "mag_i": np.array([23.0, np.nan], dtype=np.float32),
+            "sample": np.array([True, False], dtype=np.bool_),
+        }
+    )
+    attributes = {
+        "catalogue": "flagship",
+        "settings": {"seed": 42},
+        "bands": ["r", "i"],
+    }
     build.write_catalogue(path, table, attributes)
-
+    
+    # Check the on-disk columns and their HDF5 settings.
     with h5py.File(path) as file:
         assert list(file) == list(table.columns)
         for name, dataset in file.items():
@@ -57,38 +108,72 @@ def test_catalogue_layout_and_round_trip(tmp_path):
             assert dataset.shuffle
             assert dataset.chunks == (262_144,)
             np.testing.assert_array_equal(dataset[:], table[name].to_numpy())
+    
+    # Check that both readers recover the original rows.
     pd.testing.assert_frame_equal(build.read_catalogue(path), table)
-    pd.testing.assert_frame_equal(build.read_catalogue(path, ["sample", "id"]), table[["sample", "id"]])
-    pd.testing.assert_frame_equal(pd.DataFrame(tables_io.read(str(path)))[table.columns], table)
-
+    pd.testing.assert_frame_equal(
+        build.read_catalogue(path, ["sample", "id"]),
+        table[["sample", "id"]],
+    )
+    pd.testing.assert_frame_equal(
+        pd.DataFrame(tables_io.read(str(path)))[table.columns], table
+    )
+    
     stored = build.read_attributes(path)
     assert stored["catalogue"] == attributes["catalogue"]
     for key in ("settings", "bands"):
         assert json.loads(stored[key]) == attributes[key]
 
 
-def test_cli_builds_both_catalogues_with_reproducible_digests(tmp_path, raw_files, monkeypatch, capsys):
+def test_cli_builds_both_catalogues_with_reproducible_digests(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The default build prepares both catalogues with reproducible file digests.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    """
     config, raw = raw_files
     monkeypatch.setattr(build, "load", lambda: config)
     build.main(["--data-root", str(tmp_path)])
     printed = capsys.readouterr().out
     manifest = tmp_path / "catalogue" / "manifest.json"
     digests = {}
-    for name, original, identifiers in zip(("flagship", "diffsky"), raw, (("halo_id", "galaxy_id"), ("gal_id",))):
+    
+    # Check each output schema, provenance entry and recorded measurement.
+    for name, original, identifiers in zip(
+        ("flagship", "diffsky"),
+        raw,
+        (("halo_id", "galaxy_id"), ("gal_id",)),
+    ):
         assert name in printed
         path = build.catalogue_path(tmp_path, name)
         table = build.read_catalogue(path)
         expected_types = {
-            "id": np.int64, **dict.fromkeys(identifiers, np.int64), **SCHEMA_FIELDS,
-            **{f"mag_{band}_{kind}": np.float32 for band in "ugrizy" for kind in ("obs", "err")},
-            "snr": np.float32, "resolution": np.float32, "shape_noise": np.float32, "sample": np.bool_,
+            "id": np.int64,
+            **dict.fromkeys(identifiers, np.int64),
+            **SCHEMA_FIELDS,
+            **{
+                f"mag_{band}_{kind}": np.float32
+                for band in "ugrizy"
+                for kind in ("obs", "err")
+            },
+            "snr": np.float32,
+            "resolution": np.float32,
+            "shape_noise": np.float32,
+            "sample": np.bool_,
         }
         assert table.dtypes.to_dict() == expected_types
         np.testing.assert_array_equal(table["id"], [0, 1])
         for column in identifiers:
             np.testing.assert_array_equal(table[column], original[column])
         assert set(tables_io.read(str(path))) == set(table.columns)
-
+        
         attrs = build.read_attributes(path)
         assert attrs["catalogue"] == name
         assert attrs["rows"] == len(original)
@@ -96,29 +181,53 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(tmp_path, raw_file
         assert attrs["seed"] == getattr(config.seeds, f"noise_{name}")
         assert attrs["batch_rows"] == 250_000
         assert attrs["area_deg2"] == pytest.approx(config.diffsky.area_deg2)
-        for attribute in ("noise_model", "seeing", "selection", "coefficients", "selection_steps"):
+        for attribute in (
+            "noise_model",
+            "seeing",
+            "selection",
+            "coefficients",
+            "selection_steps",
+        ):
             assert isinstance(json.loads(attrs[attribute]), dict)
         selection_steps = json.loads(attrs["selection_steps"])
         assert selection_steps["shape_noise"] == table["sample"].sum()
-        assert attrs["density"] == pytest.approx(table["sample"].sum() / (attrs["area_deg2"] * 3600))
+        assert attrs["density"] == pytest.approx(
+            table["sample"].sum() / (attrs["area_deg2"] * 3600)
+        )
         assert 0.0 <= attrs["effective_density"] <= attrs["density"]
         entry = verified_entry(manifest, path)
         assert entry["row_count"] == len(original)
         digests[name] = entry["sha256"]
-
+    
+    # Rebuild both files and compare their digests.
     for name, digest in digests.items():
         build.build_catalogue(name, tmp_path, config, command="test repeat")
         assert sha256(build.catalogue_path(tmp_path, name)) == digest
 
 
-def test_missing_shell_leaves_no_output(tmp_path, raw_files, monkeypatch, capsys):
+def test_missing_shell_leaves_no_output(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A missing shell prevents publication and produces a single CLI error.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the inputs before removing a Diffsky shell.
+    """
     config, _ = raw_files
     (diffsky_folder(tmp_path, config) / "shell_487.parquet").unlink()
-    with pytest.raises(ValueError, match=r"shell_487\.parquet.*scripts/acquisition/status\.py"):
+    with pytest.raises(
+        ValueError,
+        match=r"shell_487\.parquet.*scripts/acquisition/status\.py",
+    ):
         build.build_catalogue("diffsky", tmp_path, config, command="test missing shell")
     assert not build.catalogue_path(tmp_path, "diffsky").exists()
     assert not (tmp_path / "catalogue" / "manifest.json").exists()
-
+    
     monkeypatch.setattr(build, "load", lambda: config)
     with pytest.raises(SystemExit) as failure:
         build.main(["--data-root", str(tmp_path), "--catalogue", "diffsky"])
