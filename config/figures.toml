@@ -1,0 +1,27 @@
+# These settings follow the mentor's LensCloud project and change no calculation.
+
+[font]
+    serif = ["Times New Roman", "Nimbus Roman", "STIXGeneral", "DejaVu Serif"]
+    mathtext = "stix"
+    size = 13
+    label_size = 14
+    title_size = 14
+    tick_size = 12
+    legend_size = 11
+    figure_title_size = 16
+    # LensCloud renders text with LaTeX on its own hosts. The Macs of this project have no LaTeX, so text uses the serif fonts above with STIX mathematics.
+    use_tex = false
+
+[figure]
+    format = "pdf"
+    panel_width = 5.6
+    panel_height = 4.4
+    corner_panel = 2.4
+    change_panel_width = 4.2
+    change_panel_height = 3.6
+    dpi = 256
+    save_dpi = 512
+
+[axes]
+    line_width = 1.0
+    grid_alpha = 0.2
