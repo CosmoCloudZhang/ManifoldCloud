@@ -1,10 +1,17 @@
-"""Make and verify deterministic samples of the two stored raw catalogues."""
+"""Make and verify deterministic samples of the two stored raw catalogues.
+
+Run python scripts/acquisition/sample.py with --make to write two sample Parquet files, their manifest and a README from the verified raw catalogues. Run the same command with --verify to check the stored sample files offline.
+"""
 
 import argparse
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+from numpy.typing import NDArray
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
@@ -27,23 +34,72 @@ DIFFSKY_RULE = "uniform_from_id(gal_id) < fraction"
 PROGRAM = "scripts/acquisition/sample.py"
 
 
-def sample_folder(root):
-    """Return the sample folder directly under the data root."""
+def sample_folder(root: str | Path) -> Path:
+    """Return the sample folder directly under the data root.
+
+    Arguments
+    ---------
+    root : str | pathlib.Path
+        Catalogue data root.
+
+    Returns
+    -------
+    pathlib.Path
+        Folder for the sample Parquet files, manifest and README.
+
+    Raises
+    ------
+    ValueError
+        The sample folder is a symbolic link.
+    """
     folder = Path(root) / FOLDER
     if folder.is_symlink():
         raise ValueError(f"Sample folder must not be a symbolic link: {FOLDER!r}")
     return folder
 
 
-def _selected(rows, column, fraction):
+def _selected(
+    rows: pa.RecordBatch | pa.Table,
+    column: str,
+    fraction: float,
+) -> NDArray[np.bool_]:
+    """Mark the rows whose sampling value falls below the requested fraction.
+
+    Arguments
+    ---------
+    rows : pyarrow.RecordBatch | pyarrow.Table
+        Galaxy rows containing the sampling column.
+    column : str
+        Name of the sampling column. A Diffsky gal_id is hashed to a value in [0, 1), and a Flagship random_index is used directly.
+    fraction : float
+        Dimensionless upper bound on the sampling value.
+
+    Returns
+    -------
+    numpy.typing.NDArray[numpy.bool_]
+        Selection mask of shape (rows,).
+    """
     values = rows[column].to_numpy()
     if column == "gal_id":
         values = uniform_from_id(values)
     return values < fraction
 
 
-def sample_flagship(path, fraction):
-    """Select Flagship rows by random_index, retaining their order and column types."""
+def sample_flagship(path: str | Path, fraction: float) -> pa.Table:
+    """Select Flagship rows by random_index.
+
+    Arguments
+    ---------
+    path : str | pathlib.Path
+        Raw Flagship Parquet file.
+    fraction : float
+        Dimensionless upper bound on the stored random_index.
+
+    Returns
+    -------
+    pyarrow.Table
+        Selected galaxies in input row and column order, with the original column types and no schema metadata.
+    """
     with pq.ParquetFile(path) as source:
         schema = source.schema_arrow.remove_metadata()
         batches = [
@@ -53,33 +109,108 @@ def sample_flagship(path, fraction):
     return pa.Table.from_batches(batches, schema=schema)
 
 
-def sample_diffsky(folder, steps, fraction):
-    """Select Diffsky rows by the identifier hash, in the given shell order."""
+def sample_diffsky(
+    folder: str | Path,
+    steps: Iterable[int],
+    fraction: float,
+) -> pa.Table:
+    """Select Diffsky rows by the identifier hash.
+
+    Arguments
+    ---------
+    folder : str | pathlib.Path
+        Folder containing the raw Diffsky Parquet files.
+    steps : collections.abc.Iterable[int]
+        Simulation steps in the order to read their shells.
+    fraction : float
+        Dimensionless upper bound on the uniform value derived from each gal_id.
+
+    Returns
+    -------
+    pyarrow.Table
+        Selected galaxies in the requested shell order and their original row order within each shell.
+    """
     samples = []
     for step in steps:
         with pq.ParquetFile(Path(folder) / f"shell_{step}.parquet") as source:
-            table = source.read(columns=source.schema_arrow.names).replace_schema_metadata()
+            table = (
+                source.read(columns=source.schema_arrow.names)
+                .replace_schema_metadata()
+            )
         samples.append(table.filter(_selected(table, "gal_id", fraction)))
     return pa.concat_tables(samples)
 
 
-def _raw_rows(path):
+def _raw_rows(path: Path) -> int:
+    """Read the recorded row count of a raw file whose checksum matches.
+
+    Arguments
+    ---------
+    path : pathlib.Path
+        Raw catalogue Parquet file with a manifest beside it.
+
+    Returns
+    -------
+    int
+        Row count recorded for the raw file.
+
+    Raises
+    ------
+    ValueError
+        The manifest cannot be verified or the input file is missing or changed.
+    """
     try:
         entry = verified_entry(path.parent / "manifest.json", path)
     except (OSError, ValueError) as error:
-        raise ValueError(f"Cannot verify {path.name}. Run python scripts/acquisition/status.py") from error
+        raise ValueError(
+            f"Cannot verify {path.name}. Run python scripts/acquisition/status.py"
+        ) from error
     if entry is None:
-        raise ValueError(f"Missing or changed raw file {path.name}. Run python scripts/acquisition/status.py")
+        raise ValueError(
+            f"Missing or changed raw file {path.name}. Run python scripts/acquisition/status.py"
+        )
     return entry["row_count"]
 
 
-def _fraction(value):
+def _fraction(value: float) -> float:
+    """Validate a sampling fraction.
+
+    Arguments
+    ---------
+    value : float
+        Requested dimensionless sampling fraction in (0, 1].
+
+    Returns
+    -------
+    float
+        The validated fraction.
+
+    Raises
+    ------
+    ValueError
+        The value lies outside the allowed interval.
+    """
     if not 0 < value <= 1:
         raise ValueError("Sample fraction must be greater than 0 and at most 1")
     return value
 
 
-def _write_sample(path, table, details):
+def _write_sample(
+    path: Path,
+    table: pa.Table,
+    details: dict[str, str | int | float],
+) -> None:
+    """Write the sample as Zstandard-compressed Parquet with sampling metadata.
+
+    Arguments
+    ---------
+    path : pathlib.Path
+        Destination path for the Parquet file.
+    table : pyarrow.Table
+        Selected galaxies with one row per galaxy.
+    details : dict[str, str | int | float]
+        Sampling rule, dimensionless fraction and number of rows before sampling.
+    """
     metadata = {
         "sample_rule": details["rule"],
         "sample_fraction": str(details["fraction"]),
@@ -88,7 +219,23 @@ def _write_sample(path, table, details):
     pq.write_table(table.replace_schema_metadata(metadata), path, compression="zstd")
 
 
-def _readme(fraction, flagship_rows, diffsky_rows):
+def _readme(fraction: float, flagship_rows: int, diffsky_rows: int) -> str:
+    """Describe the two sample files and their terms of use in Markdown.
+
+    Arguments
+    ---------
+    fraction : float
+        Dimensionless sampling fraction for both catalogues.
+    flagship_rows : int
+        Number of rows selected from Flagship.
+    diffsky_rows : int
+        Number of rows selected from Diffsky.
+
+    Returns
+    -------
+    str
+        Sample README text with the catalogue sources, sampling rules and row counts.
+    """
     return f"""# A sample of the raw ManifoldCloud catalogues
 
 Made by `python scripts/acquisition/sample.py --make`. Each file keeps a fixed fraction ({fraction}) of the rows of the raw catalogue, chosen by a rule that gives the same rows on every machine.
@@ -112,42 +259,113 @@ The Flagship catalogue has its own reference papers, listed on its CosmoHub page
 """
 
 
-def make(config, root, fraction, command):
-    """Verify the raw sources and write both samples with checksums and provenance."""
+def make(
+    config: SimpleNamespace,
+    root: str | Path,
+    fraction: float,
+    command: str,
+) -> None:
+    """Verify the raw sources and write both sample files with provenance.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Project settings containing the Diffsky catalogue name and simulation steps.
+    root : str | pathlib.Path
+        Data root containing the raw inputs and the sample output folder.
+    fraction : float
+        Dimensionless sampling fraction in (0, 1].
+    command : str
+        Command line to record in the sample manifest.
+
+    Raises
+    ------
+    ValueError
+        The fraction is invalid, the destination is a symbolic link, no Diffsky steps are configured, or a raw input fails verification.
+    """
     fraction = _fraction(fraction)
     destination = sample_folder(root)
     flagship = flagship_folder(root) / "flagship.parquet"
     diffsky = diffsky_folder(root, config)
     steps = list(config.diffsky.steps)
     if not steps:
-        raise ValueError("No Diffsky shells are configured. Run python scripts/acquisition/status.py")
+        raise ValueError(
+            "No Diffsky shells are configured. Run python scripts/acquisition/status.py"
+        )
     flagship_rows = _raw_rows(flagship)
     diffsky_rows = sum(_raw_rows(diffsky / f"shell_{step}.parquet") for step in steps)
+    
+    # Select rows from both verified sources.
     flagship_sample = sample_flagship(flagship, fraction)
     diffsky_sample = sample_diffsky(diffsky, steps, fraction)
     flagship_details = {
-        "fraction": fraction, "rule": FLAGSHIP_RULE, "source_rows": flagship_rows,
+        "fraction": fraction,
+        "rule": FLAGSHIP_RULE,
+        "source_rows": flagship_rows,
     }
     diffsky_details = {
-        "fraction": fraction, "rule": DIFFSKY_RULE, "source_rows": diffsky_rows,
+        "fraction": fraction,
+        "rule": DIFFSKY_RULE,
+        "source_rows": diffsky_rows,
     }
-    flagship_output, diffsky_output = destination / FLAGSHIP_NAME, destination / DIFFSKY_NAME
-    with atomic_path(flagship_output) as flagship_part, atomic_path(diffsky_output) as diffsky_part:
+    
+    # Prepare both files before publishing either one.
+    flagship_output, diffsky_output = (
+        destination / FLAGSHIP_NAME,
+        destination / DIFFSKY_NAME,
+    )
+    with (
+        atomic_path(flagship_output) as flagship_part,
+        atomic_path(diffsky_output) as diffsky_part,
+    ):
         _write_sample(flagship_part, flagship_sample, flagship_details)
         _write_sample(diffsky_part, diffsky_sample, diffsky_details)
+    
+    # Record the published files and describe the sample.
     manifest = destination / "manifest.json"
     for output, source, sample, details in (
         (flagship_output, flagship, flagship_sample, flagship_details),
         (diffsky_output, diffsky, diffsky_sample, diffsky_details),
     ):
-        record_file(manifest, output, source=source, command=command, row_count=sample.num_rows, details=details)
+        record_file(
+            manifest,
+            output,
+            source=source,
+            command=command,
+            row_count=sample.num_rows,
+            details=details,
+        )
         print(f"{output.name}: {sample.num_rows:,} rows")
-    write_text(destination / "README.md", _readme(
-        fraction, flagship_sample.num_rows, diffsky_sample.num_rows,
-    ))
+    write_text(
+        destination / "README.md",
+        _readme(fraction, flagship_sample.num_rows, diffsky_sample.num_rows),
+    )
 
 
-def _verify_file(path, columns, column, rule):
+def _verify_file(path: Path, columns: Iterable[str], column: str, rule: str) -> int:
+    """Verify the metadata and sampled rows of one Parquet file.
+
+    Arguments
+    ---------
+    path : pathlib.Path
+        Sample Parquet file with a manifest beside it.
+    columns : collections.abc.Iterable[str]
+        Expected columns in file order.
+    column : str
+        Column used to compute each row's sampling value.
+    rule : str
+        Sampling rule expected in the manifest details.
+
+    Returns
+    -------
+    int
+        Verified row count.
+
+    Raises
+    ------
+    ValueError
+        The checksum, schema, row count or sampling rule fails verification.
+    """
     entry = verified_entry(path.parent / "manifest.json", path)
     if entry is None:
         raise ValueError("missing or changed since sampling")
@@ -155,6 +373,8 @@ def _verify_file(path, columns, column, rule):
     fraction = _fraction(details["fraction"])
     if details["rule"] != rule:
         raise ValueError("sampling rule differs from the expected rule")
+    
+    # Verify the schema and selections against the recorded rule.
     with pq.ParquetFile(path) as source:
         schema = source.schema_arrow
         if source.metadata.num_rows != entry["row_count"]:
@@ -168,13 +388,36 @@ def _verify_file(path, columns, column, rule):
     return entry["row_count"]
 
 
-def verify(config, root):
-    """Check both output files against their manifest and configured sampling rules."""
+def verify(config: SimpleNamespace, root: str | Path) -> bool:
+    """Check both sample files against their manifest and sampling rules.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Project settings containing the required raw columns for both catalogues.
+    root : str | pathlib.Path
+        Data root containing the sample folder.
+
+    Returns
+    -------
+    bool
+        True when both files pass their checks.
+
+    Raises
+    ------
+    ValueError
+        The sample folder is a symbolic link.
+    """
     directory = sample_folder(root)
     complete = True
     for name, columns, column, rule in (
         (FLAGSHIP_NAME, config.flagship.columns, "random_index", FLAGSHIP_RULE),
-        (DIFFSKY_NAME, [*config.diffsky.columns, "is_synthetic", "step"], "gal_id", DIFFSKY_RULE),
+        (
+            DIFFSKY_NAME,
+            [*config.diffsky.columns, "is_synthetic", "step"],
+            "gal_id",
+            DIFFSKY_RULE,
+        ),
     ):
         try:
             rows = _verify_file(directory / name, columns, column, rule)
@@ -188,14 +431,42 @@ def verify(config, root):
     return complete
 
 
-def main(argv=None):
-    """Run the offline sample command."""
+def main(argv: Sequence[str] | None = None) -> None:
+    """Run the offline sample command.
+
+    Arguments
+    ---------
+    argv : collections.abc.Sequence[str] | None, default None
+        Command-line arguments without the script name. None reads the process arguments.
+
+    Raises
+    ------
+    SystemExit
+        Making or verifying the sample fails or argparse handles a help or usage request.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", type=Path, help="Folder for catalogue data (default: outputs/data)")
-    parser.add_argument("--fraction", type=float, default=DEFAULT_FRACTION, help="Sample fraction (default: 0.01)")
+    parser.add_argument(
+        "--data-root",
+        type=Path,
+        help="Folder for catalogue data (default: outputs/data)",
+    )
+    parser.add_argument(
+        "--fraction",
+        type=float,
+        default=DEFAULT_FRACTION,
+        help="Sample fraction (default: 0.01)",
+    )
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--make", action="store_true", help="Make a sample from verified local raw files")
-    action.add_argument("--verify", action="store_true", help="Verify the sample offline")
+    action.add_argument(
+        "--make",
+        action="store_true",
+        help="Make a sample from verified local raw files",
+    )
+    action.add_argument(
+        "--verify",
+        action="store_true",
+        help="Verify the sample offline",
+    )
     args = parser.parse_args(argv)
     try:
         fraction = _fraction(args.fraction)
