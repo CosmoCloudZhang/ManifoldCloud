@@ -1,21 +1,20 @@
 """Exercise the CosmoHub client and Flagship CLI with fabricated HTTP replies."""
 
-from base64 import b64encode
 import json
 import logging
 import traceback
+from base64 import b64encode
 from urllib.parse import parse_qs, urlsplit
 
 import pandas as pd
 import pytest
 import responses
 
-from manifoldcloud.core.config import load
-from manifoldcloud.acquisition.cosmohub import CosmoHubClient, CosmoHubError
-from manifoldcloud.core.provenance import verified_entry
 from manifoldcloud.acquisition import fetch_flagship
+from manifoldcloud.acquisition.cosmohub import CosmoHubClient, CosmoHubError
 from manifoldcloud.acquisition.fetch_flagship import main
-
+from manifoldcloud.core.config import load
+from manifoldcloud.core.provenance import verified_entry
 
 API = "https://api.cosmohub.pic.es"
 EMAIL = "fake-reviewer@example.invalid"

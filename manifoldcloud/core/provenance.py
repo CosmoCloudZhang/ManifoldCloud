@@ -1,17 +1,17 @@
 """Publish complete files atomically and record their provenance and SHA-256."""
 
-from contextlib import contextmanager
-from datetime import UTC, datetime
 import fcntl
-from functools import cache
-from hashlib import file_digest
-from importlib.metadata import PackageNotFoundError, version
 import json
 import os
-from pathlib import Path
 import platform
 import shlex
 import sys
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from functools import cache
+from hashlib import file_digest
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 

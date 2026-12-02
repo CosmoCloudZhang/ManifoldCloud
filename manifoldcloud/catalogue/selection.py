@@ -4,7 +4,6 @@ import numpy as np
 
 from manifoldcloud.catalogue.noise import make_noise_model
 
-
 # Radial second moments of exponential and de Vaucouleurs profiles, respectively.
 DISK_RADIUS_FACTOR = 1.46
 BULGE_RADIUS_FACTOR = 4.66

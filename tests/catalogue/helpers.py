@@ -2,7 +2,6 @@
 
 import numpy as np
 
-
 SCHEMA_FIELDS = {
     "ra": np.float64, "dec": np.float64,
     **{column: np.float32 for column in (

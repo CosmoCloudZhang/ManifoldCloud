@@ -10,17 +10,17 @@ channel that environment.yml names, and then runs a small real task with each
 group of packages, so a pass means more than "the imports work".
 """
 
-from contextlib import redirect_stderr, redirect_stdout
-from importlib.metadata import PackageNotFoundError, version
 import io
 import json
 import os
-from pathlib import Path
 import re
 import sys
-from tempfile import TemporaryDirectory
 import time
 import warnings
+from contextlib import redirect_stderr, redirect_stdout
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 
@@ -95,7 +95,8 @@ def check_channels():
 
 
 def check_package():
-    from manifoldcloud.core.config import REPOSITORY as installed, load
+    from manifoldcloud.core.config import REPOSITORY as installed
+    from manifoldcloud.core.config import load
 
     if installed != REPOSITORY:
         raise RuntimeError(f"manifoldcloud is installed from {installed}, not from this folder")
@@ -138,7 +139,7 @@ def check_remote_access():
     import aiohttp
     import fsspec
     import requests
-    import responses
+    import responses  # noqa: F401  Confirm the test dependency is installed.
 
     return f"fsspec {fsspec.__version__}, aiohttp {aiohttp.__version__}, requests {requests.__version__} (no network used)"
 
@@ -173,10 +174,10 @@ def _colour_sample(rows, seed):
 
 def check_manifold_learning():
     import numpy as np
+    import umap
     from minisom import MiniSom
     from openTSNE import TSNE
     from sklearn.decomposition import PCA
-    import umap
 
     sample = _colour_sample(600, seed=2)
     features = np.column_stack([sample[f"mag_{band}_lsst"] for band in "ugrizy"])

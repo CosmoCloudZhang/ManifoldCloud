@@ -1,15 +1,14 @@
 """Verify Flagship SQL against the approved columns, footprint and cuts."""
 
-from contextlib import closing
-from math import log10
-from pathlib import Path
 import re
 import sqlite3
 import tomllib
+from contextlib import closing
+from math import log10
+from pathlib import Path
 from types import SimpleNamespace
 
 from manifoldcloud.acquisition.flagship import build_count_query, build_data_query
-
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = "euclid_fs2_mock_dr_v1_1_phz"

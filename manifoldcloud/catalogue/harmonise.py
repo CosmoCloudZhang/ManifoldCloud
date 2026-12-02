@@ -1,15 +1,18 @@
 """Read and convert raw Flagship and Diffsky galaxies to common columns and units."""
 
-from astropy.cosmology import FlatLambdaCDM
 import numpy as np
 import pandas as pd
+from astropy.cosmology import FlatLambdaCDM
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
-from manifoldcloud.catalogue.sizes import bulge_flux_fraction, combine_axes, diffsky_axes
+from manifoldcloud.catalogue.sizes import (
+    bulge_flux_fraction,
+    combine_axes,
+    diffsky_axes,
+)
 from manifoldcloud.core.provenance import verified_entry
 from manifoldcloud.core.sampling import uniform_from_id
-
 
 CATALOGUES = ("flagship", "diffsky")
 BANDS = tuple("ugrizy")

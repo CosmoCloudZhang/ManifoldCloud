@@ -14,7 +14,6 @@ from manifoldcloud.acquisition.fetch_flagship import flagship_folder
 from manifoldcloud.core.provenance import load_manifest, record_file
 from manifoldcloud.core.sampling import uniform_from_id
 
-
 FLAGSHIP_COLUMNS = ("galaxy_id", "random_index", "true_redshift_gal", "observed_redshift_gal")
 DIFFSKY_COLUMNS = ("gal_id", "ra")
 CONFIG = SimpleNamespace(

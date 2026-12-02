@@ -12,10 +12,19 @@ from speclite.filters import load_filter
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.catalogue.build import catalogue_path, read_catalogue
 from manifoldcloud.catalogue.harmonise import CATALOGUES, MAG_COLUMNS
-from manifoldcloud.catalogue.selection import LENSING_COLUMNS, effective_density, selection_steps
+from manifoldcloud.catalogue.selection import (
+    LENSING_COLUMNS,
+    effective_density,
+    selection_steps,
+)
 from manifoldcloud.core.config import OUTPUTS, load, resolve_data_root
-from manifoldcloud.core.provenance import atomic_path, command_line, load_manifest, record_file, write_json
-
+from manifoldcloud.core.provenance import (
+    atomic_path,
+    command_line,
+    load_manifest,
+    record_file,
+    write_json,
+)
 
 PROGRAM = "scripts/catalogue/validate.py"
 COLOURS = ("u-g", "g-r", "r-i", "i-z", "z-y")

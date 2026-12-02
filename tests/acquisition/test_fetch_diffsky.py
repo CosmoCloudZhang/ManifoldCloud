@@ -1,8 +1,8 @@
 """Exercise the Diffsky fetch command using an entirely local shell."""
 
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import h5py
@@ -13,8 +13,12 @@ import pytest
 
 from manifoldcloud.acquisition import diffsky, fetch_diffsky
 from manifoldcloud.core.config import load
-from manifoldcloud.core.provenance import atomic_path, load_manifest, record_file, verified_entry
-
+from manifoldcloud.core.provenance import (
+    atomic_path,
+    load_manifest,
+    record_file,
+    verified_entry,
+)
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "acquisition" / "fetch_diffsky.py"
 # A small catalogue for the offline check; none of its steps is a reference shell.

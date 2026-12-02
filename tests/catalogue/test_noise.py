@@ -5,7 +5,6 @@ import pandas as pd
 
 from manifoldcloud.catalogue.noise import add_noise, make_noise_model, observe
 
-
 BANDS = "ugrizy"
 
 

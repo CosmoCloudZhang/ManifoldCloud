@@ -17,11 +17,22 @@ import numpy as np
 import pyarrow.parquet as pq
 
 from manifoldcloud.acquisition.diffsky import (
-    TransferBudget, copy_resource, curves_location, open_shell, read_columns, resource_sizes, shell_info,
+    TransferBudget,
+    copy_resource,
+    curves_location,
+    open_shell,
+    read_columns,
+    resource_sizes,
+    shell_info,
     shell_location,
 )
 from manifoldcloud.core.config import load, resolve_data_root
-from manifoldcloud.core.provenance import atomic_path, command_line, record_file, verified_entry
+from manifoldcloud.core.provenance import (
+    atomic_path,
+    command_line,
+    record_file,
+    verified_entry,
+)
 
 PROGRAM = "scripts/acquisition/fetch_diffsky.py"
 # Rows and synthetic rows of four source shells before the selection, from the pipeline plan.

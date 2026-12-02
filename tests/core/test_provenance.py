@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from manifoldcloud.core.provenance import atomic_path, command_line, load_manifest, record_file, verified_entry
+from manifoldcloud.core.provenance import (
+    atomic_path,
+    command_line,
+    load_manifest,
+    record_file,
+    verified_entry,
+)
 
 
 def _record_parallel_output(folder: Path, index: int) -> None:

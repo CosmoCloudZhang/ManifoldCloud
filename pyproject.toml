@@ -28,6 +28,17 @@ dependencies = [
 [tool.setuptools.packages.find]
 include = ["manifoldcloud*"]
 
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+# Syntax, undefined and unused names, and import order. E501 is left out because a prose paragraph stays on one source line, and W293 because a blank line inside a function keeps its indentation.
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["manifoldcloud"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["network: optional live Diffsky checks"]

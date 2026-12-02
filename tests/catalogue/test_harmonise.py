@@ -5,12 +5,15 @@ import pandas as pd
 import pytest
 from astropy.cosmology import FlatLambdaCDM
 
-from manifoldcloud.core.config import load
 from manifoldcloud.catalogue.harmonise import (
-    harmonise, harmonise_diffsky, harmonise_flagship, harmonised_columns, validate_harmonised,
+    harmonise,
+    harmonise_diffsky,
+    harmonise_flagship,
+    harmonised_columns,
+    validate_harmonised,
 )
+from manifoldcloud.core.config import load
 from tests.catalogue.helpers import SCHEMA_FIELDS
-
 
 CONFIG = load()
 COSMOLOGY = FlatLambdaCDM(H0=CONFIG.diffsky.h0, Om0=CONFIG.diffsky.omega_m)

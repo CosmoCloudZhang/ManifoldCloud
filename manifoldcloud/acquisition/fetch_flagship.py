@@ -8,21 +8,31 @@ e-mail and password are asked for at a prompt and are never stored.
 """
 
 import argparse
+import os
 from datetime import datetime
 from getpass import getpass
 from math import isfinite
-import os
 from pathlib import Path
 
 import numpy as np
 import pyarrow.parquet as pq
 
 from manifoldcloud.acquisition.cosmohub import CosmoHubClient, CosmoHubError
-from manifoldcloud.acquisition.flagship import COUNT_CUTS, I_FLUX, build_count_query, build_data_query
+from manifoldcloud.acquisition.flagship import (
+    COUNT_CUTS,
+    I_FLUX,
+    build_count_query,
+    build_data_query,
+)
 from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.logs import setup_logging
 from manifoldcloud.core.provenance import (
-    atomic_path, command_line, record_file, verified_entry, write_json, write_text,
+    atomic_path,
+    command_line,
+    record_file,
+    verified_entry,
+    write_json,
+    write_text,
 )
 
 PROGRAM = "scripts/acquisition/fetch_flagship.py"

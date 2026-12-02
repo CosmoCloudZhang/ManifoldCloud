@@ -6,7 +6,6 @@ from photerr import LsstErrorModel
 
 from manifoldcloud.catalogue.harmonise import BANDS, MAG_COLUMNS
 
-
 BATCH_ROWS = 250_000
 OBSERVED_COLUMNS = [f"{column}_{suffix}" for column in MAG_COLUMNS for suffix in ("obs", "err")]
 

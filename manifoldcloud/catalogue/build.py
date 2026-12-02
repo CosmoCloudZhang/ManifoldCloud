@@ -7,16 +7,29 @@ from pathlib import Path
 import h5py
 import pandas as pd
 
-from manifoldcloud.catalogue.harmonise import BANDS, CATALOGUES, harmonise, raw_paths, read_raw, validate_harmonised
+from manifoldcloud.catalogue.harmonise import (
+    BANDS,
+    CATALOGUES,
+    harmonise,
+    raw_paths,
+    read_raw,
+    validate_harmonised,
+)
 from manifoldcloud.catalogue.noise import BATCH_ROWS, make_noise_model, observe
 from manifoldcloud.catalogue.selection import (
-    BULGE_RADIUS_FACTOR, DISK_RADIUS_FACTOR, INTRINSIC_SHAPE_NOISE, SHAPE_COEFFICIENTS,
-    effective_density, lensing_quantities, seeing, select, selection_steps,
+    BULGE_RADIUS_FACTOR,
+    DISK_RADIUS_FACTOR,
+    INTRINSIC_SHAPE_NOISE,
+    SHAPE_COEFFICIENTS,
+    effective_density,
+    lensing_quantities,
+    seeing,
+    select,
+    selection_steps,
 )
 from manifoldcloud.catalogue.sizes import SIZE_RULE
 from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.provenance import atomic_path, command_line, record_file
-
 
 PROGRAM = "scripts/catalogue/build.py"
 CHUNK_ROWS = 262_144

@@ -7,7 +7,11 @@ import pandas as pd
 import pytest
 
 from manifoldcloud.catalogue.selection import (
-    effective_density, lensing_quantities, second_moment_radius, select, selection_steps,
+    effective_density,
+    lensing_quantities,
+    second_moment_radius,
+    select,
+    selection_steps,
 )
 from manifoldcloud.core.config import load
 

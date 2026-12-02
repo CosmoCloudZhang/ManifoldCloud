@@ -6,7 +6,13 @@ from unittest.mock import patch
 
 import pytest
 
-from manifoldcloud.core.config import DATA_ROOT_ENV, DEFAULT_DATA_ROOT, REPOSITORY, load, resolve_data_root
+from manifoldcloud.core.config import (
+    DATA_ROOT_ENV,
+    DEFAULT_DATA_ROOT,
+    REPOSITORY,
+    load,
+    resolve_data_root,
+)
 
 
 def test_root_priority(tmp_path):

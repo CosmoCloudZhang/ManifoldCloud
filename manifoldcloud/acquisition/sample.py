@@ -9,7 +9,13 @@ import pyarrow.parquet as pq
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
 from manifoldcloud.core.config import load, resolve_data_root
-from manifoldcloud.core.provenance import atomic_path, command_line, record_file, verified_entry, write_text
+from manifoldcloud.core.provenance import (
+    atomic_path,
+    command_line,
+    record_file,
+    verified_entry,
+    write_text,
+)
 from manifoldcloud.core.sampling import uniform_from_id
 
 FLAGSHIP_NAME = "flagship_sample.parquet"

@@ -14,11 +14,11 @@ from shutil import copyfile
 from urllib.parse import urlsplit
 
 import aiohttp
+import h5py
+import hdf5plugin  # noqa: F401  Registers the Blosc2 filter with h5py.
+import pandas as pd
 from fsspec.asyn import sync
 from fsspec.implementations.http import HTTPFile, HTTPFileSystem
-import h5py
-import hdf5plugin  # Registers the Blosc2 filter with h5py.
-import pandas as pd
 
 GROUPS = ("cores", "synth_cores")
 BLOCK_BYTES = 128 * 1024

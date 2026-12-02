@@ -6,7 +6,6 @@ import pytest
 
 from manifoldcloud.core.config import load
 
-
 CONFIG = load()
 
 

@@ -160,3 +160,4 @@ Each comparison changes one setting at a time on the full catalogues.
 - The scripts now contain `acquisition/{fetch_flagship,fetch_diffsky,sample,status}.py` and `catalogue/{build,validate}.py`, with the environment check at the top level.
 - Tests of configuration, logging and provenance moved to `tests/core/`, acquisition tests to `tests/acquisition/` and preparation and validation tests to `tests/catalogue/`.
 - Raw manifests written before this date name the commands by their earlier paths; they record what was run and are not rewritten.
+- Ruff applies the project's import order and checks syntax, undefined names and unused imports. EditorConfig preserves Python blank-line indentation, and markdownlint leaves long prose paragraphs intact.

@@ -6,7 +6,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from manifoldcloud.catalogue.build import catalogue_path, read_catalogue, write_catalogue
+from manifoldcloud.catalogue.build import (
+    catalogue_path,
+    read_catalogue,
+    write_catalogue,
+)
 from manifoldcloud.catalogue.validate import diffsky_depth, main, summarise_catalogue
 from manifoldcloud.core.config import OUTPUTS, load
 from manifoldcloud.core.provenance import verified_entry

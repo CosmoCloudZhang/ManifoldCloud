@@ -5,7 +5,6 @@ import json
 import logging
 import re
 
-
 _QUOTED_HEADER = re.compile(
     r"(?P<label>['\"](?:authorization|x-token)['\"]\s*:\s*)"
     r"(?P<quote>['\"])(?:\\.|(?!(?P=quote))[^\\])*(?P=quote)",

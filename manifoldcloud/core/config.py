@@ -1,8 +1,8 @@
 """Locate the repository folders, load the catalogue settings and resolve the data root."""
 
 import os
-from pathlib import Path
 import tomllib
+from pathlib import Path
 from types import SimpleNamespace
 
 # The package is installed in editable mode, so these folders sit beside it.

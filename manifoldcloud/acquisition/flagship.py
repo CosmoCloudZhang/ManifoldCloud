@@ -1,8 +1,8 @@
 """Build Flagship extraction and count SQL in the CosmoHub Expert Mode syntax."""
 
+import re
 from collections.abc import Mapping
 from math import isfinite
-import re
 
 I_FLUX = "lsst_i_el_model3_ext"
 I_MAG = f"-2.5 * log10({I_FLUX}) - 48.6"
