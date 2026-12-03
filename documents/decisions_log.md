@@ -612,13 +612,13 @@ Diffsky without synthetic galaxies has 1,249,793 rows, 10.098632 galaxies and 8.
 
 The full test suite passed 155 cases with two deselected. Three cases are new and cover the symbols in the labels, the wrapping of change figures and the stage colours. Two fixtures no longer depend on the default size limit. Ruff reported no finding and the style report kept its 53 long code lines.
 
-The rebuild was made in a scratch folder that links the raw catalogues, and the production files in `outputs/` are rebuilt when the change reaches the main folder. Of the 81 stored columns, 79 have the byte digests of the previous build, and the two `sample` arrays are the only ones that differ. Validation passed, including the Diffsky depth check with shares of 63.3134%, 1.3783% and 0.0000%.
+The rebuild was first made in a scratch folder that links the raw catalogues, and then in `outputs/` once the change had reached the main folder. The two builds gave byte-identical files. Of the 81 stored columns, 79 have the byte digests of the previous build, and the two `sample` arrays are the only ones that differ. Validation passed both times, including the Diffsky depth check with shares of 63.3134%, 1.3783% and 0.0000%.
 
-| Catalogue | Stored rows | Sample rows | File size (bytes) |
-|---|---:|---:|---:|
-| Flagship 2 | 15,393,044 | 1,710,751 | 1,567,729,431 |
-| Diffsky | 8,754,707 | 1,585,555 | 912,379,205 |
+| Catalogue | Stored rows | Sample rows | File size (bytes) | SHA-256 |
+|---|---:|---:|---:|---|
+| Flagship 2 | 15,393,044 | 1,710,751 | 1,567,729,431 | `9ab2edcead0dd7d5e52d2a9e228abd48c692341eacef278924a946b8892527b0` |
+| Diffsky | 8,754,707 | 1,585,555 | 912,379,205 | `97733a46f7dd5ba0d0a859db6acee242563b9267c7acdd18fd0820aa835102c4` |
 
-All five notebooks ran to the end on the rebuilt catalogues, and every figure was looked at. Six sentences that read the figures were rewritten for the new limit. Their run times were not measured again. The Mac was using 7 of its 8 GB of swap space during the runs, and the unchanged dataset notebook took 21.7 s against 11.6 s earlier in the day. The notebooks do the same work as before, apart from one cell in the selection notebook that counts the galaxies on each side of the boundary.
+All five notebooks ran to the end on the rebuilt catalogues, and every figure was looked at. Six sentences that read the figures were rewritten for the new limit. Their run times were not measured again. The Mac was using 7 of its 8 GB of swap space during the runs, and the unchanged dataset notebook took 21.7 s against 11.6 s earlier in the day. The notebooks do the same work as before, apart from one cell in the selection notebook that counts the galaxies on each side of the boundary. Run from the main folder on the production files in the same state, they took 22.88, 30.38, 102.13, 49.64 and 44.71 s and printed the same 1,126 lines as the scratch runs.
 
 The cSpell and markdownlint checks need Node.js, so they remain for the editor. Three colour names were added to `cspell.json`.
