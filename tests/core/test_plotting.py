@@ -108,7 +108,7 @@ def test_stage_colours_follow_the_pipeline_and_avoid_the_catalogues() -> None:
     """The three stages have their own colours, in pipeline order."""
     assert STAGE_COLOURS == {
         "original": "darkblue",
-        "observed": "darkmagenta",
+        "observed": "olive",
         "sample": "darkred",
     }
     assert not set(STAGE_COLOURS.values()) & set(CATALOGUE_COLOURS.values())

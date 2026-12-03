@@ -18,7 +18,7 @@ CATALOGUE_COLOURS = {"flagship": "darkcyan", "diffsky": "darkorange"}
 # The stages in pipeline order. Their colours belong to neither catalogue.
 STAGE_COLOURS = {
     "original": "darkblue",
-    "observed": "darkmagenta",
+    "observed": "olive",
     "sample": "darkred",
 }
 

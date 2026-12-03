@@ -430,7 +430,7 @@ def test_plot_mismatch_draws_one_bar_per_quantity_and_stage() -> None:
     assert len(axis.patches) == 27
     assert all(bar.get_facecolor()[3] == 0.0 for bar in axis.patches)
     # The bars of a stage share its colour, and the stages come in pipeline order.
-    for index, colour in enumerate(("darkblue", "darkmagenta", "darkred")):
+    for index, colour in enumerate(("darkblue", "olive", "darkred")):
         for bar in axis.patches[9 * index:9 * (index + 1)]:
             assert bar.get_edgecolor() == pytest.approx(to_rgba(colour))
     labels = [text.get_text() for text in axis.get_legend().get_texts()]
