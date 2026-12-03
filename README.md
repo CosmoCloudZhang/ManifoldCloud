@@ -68,13 +68,13 @@ python scripts/acquisition/sample.py --make
 python scripts/acquisition/sample.py --verify
 ```
 
-The [dataset notebook](notebooks/acquisition/dataset.ipynb) reads the full raw catalogues, describes their rows and compares redshift, magnitude and colour inside a common window. The full-catalogue notebooks cover [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb), [lensing selection](notebooks/catalogue/selection.ipynb) and [validation](notebooks/catalogue/validation.ipynb).
+The [dataset notebook](notebooks/acquisition/dataset.ipynb) describes the rows of the full raw catalogues and compares redshift, magnitude and colour inside a common window. The following notebooks measure what changes during [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb) and [lensing selection](notebooks/catalogue/selection.ipynb), then [compare the stages and check the samples against Rubin Year 1](notebooks/catalogue/validation.ipynb).
 
 ## Layout
 
 ```
 manifoldcloud/        the Python package
-  core/               settings, logging, provenance, sampling
+  core/               settings, logging, provenance, sampling, figure style and catalogue comparisons
   acquisition/        Diffsky reader and fetch, Flagship queries, CosmoHub client, status, a sample of the raw rows
   catalogue/          mentor's reference preparation, run on the full catalogues on 2 December 2026
                       students check their own conversion against this version
@@ -83,13 +83,14 @@ scripts/              command-line entry points
   catalogue/          build and validate the combined catalogues
   check_environment.py check the installed environment
 tests/                run offline with fabricated data
-  core/               settings, logging and provenance
+  core/               settings, logging, provenance, figure style and comparisons
   acquisition/        readers, fetch commands, status and sampling
   catalogue/          preparation, selection and validation
 notebooks/            tutorial notebooks, stored without outputs
   acquisition/        comparison of the two full raw catalogues
   catalogue/          harmonisation, noise, selection and validation
 config/default.toml   catalogue names, columns, sky box, cuts and seeds
+config/figures.toml   shared settings for figures
 documents/            guides and the decisions log
 outputs/              generated data, figures and tables (ignored by git)
   data/               raw and combined catalogues, manifests and samples

@@ -14,7 +14,7 @@ Git ignores all of `outputs/`, including generated figures and tables. The defau
 2. The environment variable `MANIFOLDCLOUD_DATA_ROOT`.
 3. `data_root` in `config/local.toml` (copy `config/local.example.toml`).
 
-The acquired files take 3.5 GB: 1.5 GB for Flagship and 2.0 GB for Diffsky. The combined HDF5 files take an additional 1,567,729,431 bytes for Flagship 2 and 912,379,205 bytes for Diffsky.
+The acquired files take 3.5 GB: 1.5 GB for Flagship and 2.0 GB for Diffsky. The combined HDF5 files take an additional 1,567,577,708 bytes for Flagship 2 and 912,356,226 bytes for Diffsky.
 
 ## The same three steps for both catalogues
 
@@ -30,7 +30,7 @@ Both fetch steps skip what is already stored and intact, so the same command can
 
 ## 1. Flagship 2
 
-Flagship needs a CosmoHub account, so the mentor runs this section. The script signs in through CosmoHub's web API and asks for the e-mail and password at a prompt. The password is not shown, and neither is stored. Keep the password out of commands and files.
+Use your CosmoHub account to acquire Flagship 2. The script signs in through CosmoHub's web API and asks for the e-mail and password at a prompt. The password is not shown, and neither is stored. Keep the password out of commands and files.
 
 CosmoHub publishes no documentation for this API. The script makes the same calls as the CosmoHub website, and both queries ran this way on 26 November 2026. If CosmoHub changes the API, the script stops and names the step that failed.
 
@@ -142,6 +142,22 @@ python scripts/acquisition/status.py
 
 The report is offline and covers both catalogues. It recomputes the checksum of every stored file and lists what is missing or changed. It ends with `Acquisition complete.` once all 67 shells, the transmission curves and the four Flagship files are in place.
 
+### What the rows are
+
+In Flagship 2, `kind` 0 marks the central galaxy of a dark-matter halo and `kind` 1 marks a satellite orbiting inside it. The query keeps both kinds and removes no row by this rule in the mirror box. According to the Euclid data product description, higher values in its True Universe catalogues include 2 for quasars, 3 for high-redshift galaxies, 4 for strong lenses and 5 for globular clusters. The harmonised `is_central` flag is true for `kind == 0`. [Castander et al. (2025), A&A 697, A5](https://arxiv.org/abs/2405.13495)
+
+In Diffsky, `is_synthetic` marks a central galaxy added to a halo below the Last Journey simulation's mass resolution. The simulation resolves haloes above about 10^11.6 solar masses, and Diffsky adds haloes drawn from the halo mass function down to about 10^10.5 solar masses. The synthetic galaxies have modelled photometry, redshifts, sizes and lensing shear, with random positions inside the patch. Keeping them makes the sample complete to fainter magnitudes. Korytov et al. (2019), ApJS 245, 26, section 5.1.3, describes the corresponding approach in cosmoDC2. [Diffsky magnitude completeness](https://github.com/ArgonneCPAC/diffsky/pull/486)
+
+Diffsky stores the drawn merger outcome in `p_merge`. A value of 0 marks an existing galaxy, and a value near 1 marks a merged satellite whose light and mass have moved to its central. The merged row is about 15 magnitudes fainter, so the noiseless i < 26.5 pre-selection removed these rows. Every stored Diffsky row has `p_merge` equal to 0, and a cut on it would keep the same rows. The Diffsky demonstration `docs/source/demo_diffsky_recompute_from_mock_opencosmo.ipynb` uses `p_merge < 0.5` on its input. Flagship 2 stores `NaN` for this column. [Diffsky source repository](https://github.com/ArgonneCPAC/diffsky)
+
+| Measure | Flagship 2 | Diffsky |
+|---|---:|---:|
+| Stored rows | 15,393,044 | 8,754,707 |
+| Centrals | 9,922,045 | 7,879,821 |
+| Satellites | 5,470,999 (35.54%) | 874,886 (9.99%) |
+| Synthetic galaxies | 0 | 4,276,878 (48.85%), all centrals |
+| Largest `p_merge` | — | 0 |
+
 ## 4. A sample of the raw catalogues
 
 ```bash
@@ -162,12 +178,26 @@ python scripts/catalogue/build.py
 python scripts/catalogue/validate.py
 ```
 
-On 3 December 2026, the full build took 78.80 seconds. Validation took 17.48 seconds on 2 December 2026. The build writes `flagship.hdf5`, `diffsky.hdf5` and their manifest to `outputs/data/catalogue/`. Validation writes figures to `outputs/figures/data_validation/` and its summary to `outputs/tables/data_validation_summary.json`. Both commands accept `--catalogue flagship` or `--catalogue diffsky` to process one catalogue and `--data-root` to locate the data.
+On 3 December 2026, the full build took 78.80 seconds. The build writes `flagship.hdf5`, `diffsky.hdf5` and their manifest to `outputs/data/catalogue/`. Both commands accept `--catalogue flagship` or `--catalogue diffsky` to process one catalogue and `--data-root` to locate the data.
 
 | File | Total rows | Year 1 lensing rows | Size in bytes |
 |---|---:|---:|---:|
 | `flagship.hdf5` | 15,393,044 | 1,405,961 | 1,567,577,708 |
 | `diffsky.hdf5` | 8,754,707 | 1,457,760 | 912,356,226 |
+
+Validation writes its summary to `outputs/tables/data_validation_summary.json`. For both catalogues, it includes `comparison` for counts, densities, mean redshifts and distances at each stage, `composition` for the kinds of galaxy, `sensitivity` for changes to the resolution limit and the synthetic galaxy population, and `reference` for the comparison with Rubin Year 1. With one catalogue, validation writes the summary for that catalogue alone and reports that the comparison requires both catalogues.
+
+With both catalogues, validation writes ten PDFs and their manifest to `outputs/figures/data_validation/`.
+
+| Comparison | Figure files |
+|---|---|
+| Noiseless window | `noiseless_numbers.pdf`, `noiseless_corner.pdf`, `noiseless_structure.pdf` |
+| Observed window | `observed_numbers.pdf`, `observed_corner.pdf` |
+| Lensing sample | `sample_numbers.pdf`, `sample_corner.pdf`, `sample_structure.pdf` |
+| All three stages | `mismatch.pdf` |
+| Lensing samples and Rubin Year 1 | `sample_redshift_reference.pdf` |
+
+The window uses the strict inequalities `selection.i_min < i < cuts.year1_i` and `selection.z_min < z_true < selection.z_max`. The defaults are 16 < i < 24.1 and 0 < z < 3. The noiseless and observed stages use their own i magnitudes and colours. The lensing sample uses observed photometry and the `sample` flag, which applies the observed window and the lensing cuts. [Default settings](../config/default.toml)
 
 ### 5.1 Columns and units
 
@@ -182,7 +212,7 @@ Each file keeps every raw row in order, with Diffsky shells arranged by ascendin
 | `z_true`, `z_obs` | 32-bit float | True and observed redshift |
 | `mag_u`, `mag_g`, `mag_r`, `mag_i`, `mag_z`, `mag_y` | 32-bit float | Noiseless AB magnitudes |
 | `a_disk`, `b_disk`, `a_bulge`, `b_bulge`, `a_hl`, `b_hl` | 32-bit float | Half-light axes in arcseconds |
-| `bulge_frac`, `log_mstar`, `p_merge`, `random_index` | 32-bit float | Bulge flux share, log stellar mass, merger probability and sampling index |
+| `bulge_frac`, `log_mstar`, `p_merge`, `random_index` | 32-bit float | Bulge flux share, log stellar mass, drawn merger outcome and sampling index |
 | `is_central`, `is_synthetic` | Boolean | Central and synthetic galaxy flags |
 | `mag_u_obs` through `mag_y_obs` | 32-bit float | Observed AB magnitude in each band |
 | `mag_u_err` through `mag_y_err` | 32-bit float | Magnitude error in each band |
@@ -203,6 +233,8 @@ The calculation follows the mentor's `SOMZCloud/DATASET/Y1/OBSERVE.py` (Zhang et
 
 The galaxy's second-moment radius `R` is the flux-weighted quadrature of its disk and bulge second-moment radii. These are `1.46 * sqrt(a_disk * b_disk)` for the exponential disk and `4.66 * sqrt(a_bulge * b_bulge)` for the de Vaucouleurs bulge. Components with zero flux contribute zero.
 
+The resolution is `r_gal**2 / r_PSF**2`, the square of the galaxy's second-moment radius before seeing divided by the square of the point-spread function's second-moment radius. A second-moment radius is the root of the mean squared distance from the centre weighted by light. The r and i calculation uses an inverse flux-error variance weighted mean of the squared point-spread function radii. [Chang et al. (2013), equation 15](https://arxiv.org/abs/1305.0793)
+
 Each sum below runs over r and i. The shape-noise coefficients come from Chang et al. (2013), equation 13.
 
 ```text
@@ -212,6 +244,10 @@ shape_noise = 1.58 / sqrt(sum((s / (1 + (5.03 * p**2 / R**2)**0.39))**2))
 ```
 
 The `sample` flag requires `16 < mag_i_obs < 24.1`, `0 < z_true < 3`, `snr > 10`, `resolution > 0.5` and `shape_noise < 0.26`, with all three lensing quantities finite. The faint limit comes from `cuts.year1_i`. The other thresholds come from `selection` in `config/default.toml`. Effective number density sums `0.26**2 / (0.26**2 + shape_noise**2)` over the selected galaxies and divides by the area in square arcminutes (Chang et al. 2013, equation 9).
+
+The limit of 0.5 is close to the converted HSC limit of 0.43 and matches the DES threshold, with an approximate correspondence because those surveys use weighted size measurements (Mandelbaum et al. 2018, Zuntz et al. 2018 and Gatti et al. 2021). It lies within the fitted range of 0.2 to 43 for the shape-noise formula and removes a tail of very small Flagship 2 galaxies. The effective densities of 9.200 and 9.352 per square arcminute are close to the Rubin Year 1 target of 10. [LSST DESC Science Requirements Document](https://arxiv.org/abs/1809.01669)
+
+The resolution depends on the bulge fraction. For the same half-light radius, a pure bulge has a second-moment radius 3.2 times that of a pure disc, which gives about ten times the resolution. Resolution also varies as the inverse square of the seeing. The same galaxy has a resolution 1.53 times as large under the 0.80 arcsec seeing of `OBSERVE.py` as under the 0.99 arcsec i-band seeing used here.
 
 ### 5.4 Read the HDF5 files
 
@@ -250,4 +286,4 @@ first_rows = tables_io.read(
 
 ## Data terms
 
-The project notes record that Flagship is distributed under CC BY-NC 3.0 IGO and asks users to cite the Flagship papers and CosmoHub. No redistribution licence has been identified for Diffsky. Check the providers' current terms before sharing any file derived from either catalogue, including the student subsets.
+The project notes record that Flagship is distributed under CC BY-NC 3.0 IGO and asks users to cite the Flagship papers and CosmoHub. No redistribution licence has been identified for Diffsky. Check the providers' current terms before sharing any file derived from either catalogue.

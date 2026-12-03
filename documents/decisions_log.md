@@ -165,3 +165,278 @@ Each comparison changes one setting at a time on the full catalogues.
 - Applied the conventions to scripts, tests and notebook code. Notebook JSON uses four-space indentation and stores every code cell without outputs or an execution count.
 - The development guide records the repository layout and the Python conventions of the mentor's LensCloud project, including the editor settings and spelling policy.
 - The spelling dictionary records reviewed project terms and file-specific tokens. It uses both US and UK English.
+
+## 2026-12-03 Catalogue stage comparisons and the lensing resolution cut
+
+### Resolution and the lensing sample
+
+The sole change to the preparation settings is `selection.resolution_min = 0.5`. The selection sets `sample` for galaxies with finite lensing measurements satisfying `16 < mag_i_obs < 24.1`, `0 < z_true < 3`, `snr > 10`, `resolution > 0.5` and `shape_noise < 0.26`. [Catalogue settings](../config/default.toml)
+
+The resolution is R = r_gal² / r_PSF², the squared galaxy radius before seeing divided by the squared point-spread-function radius, as in equation 15 of Chang et al. (2013, MNRAS 434, 2121). Both radii are light-weighted second moments without an additional weight function. The radius is 1.46 times the half-light radius for an exponential disc and 4.66 times it for a de Vaucouleurs bulge. For a Gaussian point-spread function it is about 0.60 times the seeing full width at half maximum. The noise model gives 1.02 arcsec in r and 0.99 arcsec in i.
+
+Chang et al. use a shape-noise cut of 0.26 as their fiducial case in equation 19 and fit the shape-noise formula over 0.2 ≤ R ≤ 43. The earlier floor of 0.1 came from the mentor's `OBSERVE.py`. At R = 0.1, the shape-noise cut requires a signal-to-noise above 34. Among rows in the observed window passing the signal-to-noise cut, 6.5% of Flagship 2 and 0.2% of Diffsky have R below 0.1. The HSC cut corresponds approximately to R ≥ 0.43 and the DES cut to R > 0.5, with those surveys using weighted sizes. The chosen floor of 0.5 lies inside the fitted range, removes the larger Flagship 2 tail of very small galaxies, and keeps both effective densities near the Rubin Year 1 reference of 10 per square arcminute. A floor of 1.0 takes the effective densities down to about 7.5 and 7.8. The comparisons use Mandelbaum et al. (2018, PASJ 70, S25), Zuntz et al. (2018, MNRAS 481, 1149), Gatti et al. (2021, MNRAS 504, 4312) and the LSST DESC Science Requirements Document (2018, arXiv:1809.01669).
+
+For the same half-light radius, a pure bulge has 3.2 times the second-moment radius of a pure disc and roughly ten times its resolution. In the observed Flagship 2 window, median R is 0.9 for bulge fractions below 0.25 and 4.0 for pure bulges. Resolution scales with the inverse square of seeing, so changing the seeing from 0.99 to 0.80 arcsec would multiply R by 1.53 for the same galaxy.
+
+| Resolution limit | Pure disc half-light radius in i (arcsec) | Signal-to-noise needed at the shape-noise limit | Flagship 2 removed by this cut alone | Diffsky removed by this cut alone |
+|---:|---:|---:|---:|---:|
+| 0.1 | 0.13 | 34 | 52,470 | 847 |
+| 0.5 | 0.29 | 21 | 357,260 | 128,642 |
+| 1.0 | 0.41 | 17.5 | 630,020 | 383,294 |
+
+### Catalogue composition
+
+Flagship 2 stores centrals as `kind = 0` and satellites as `kind = 1`. Its query retains both, and the 31,872,074 rows in the source box already satisfy the rule. The combined column `is_central` records this distinction. According to the Euclid data product description, the higher codes in the broader True Universe catalogues include quasars, high-redshift galaxies, strong lenses and globular clusters. The Flagship 2 paper describes how centrals and satellites populate their haloes (Euclid Collaboration, Castander et al. 2025, A&A 697, A5).
+
+Diffsky's `is_synthetic` flags centrals added in haloes drawn down to about 10^10.5 solar masses, below Last Journey's resolution of about 10^11.6 solar masses. These rows have modelled photometry, sizes and lensing shear, with random positions inside the patch. Keeping them maintains completeness at faint magnitudes for the colour and redshift study. This follows the Diffsky documentation and the use of added faint galaxies in cosmoDC2 (Korytov et al. 2019, ApJS 245, 26, section 5.1.3).
+
+Diffsky stores `p_merge` as zero for satellites that still exist and near one for satellites merged into their central. The central receives the merged light and mass, and the satellite row becomes about 15 magnitudes fainter. The noiseless i < 26.5 acquisition limit leaves every stored Diffsky `p_merge` at zero, so a separate cut would keep the same rows. Flagship 2 has no synthetic rows and its combined `p_merge` is missing.
+
+### The comparison window and standard figures
+
+Every comparison uses the strict window `selection.i_min < i < cuts.year1_i` and `selection.z_min < z_true < selection.z_max`, or 16 < i < 24.1 and 0 < z < 3. The noiseless comparison applies it to noiseless i and draws noiseless photometry. The observed comparison applies it to observed i and draws observed photometry. The sample uses the stored `sample` flag and observed photometry. Both catalogues cover 34.3774 square degrees, or 123,758.64 square arcminutes.
+
+The mentor confirmed the bright limit of 16, which also appears in `OBSERVE.py`. Below it, Diffsky can have over twenty times as many galaxies in a magnitude bin. From i = 16 through the bins shown below, Flagship 2 has about 1.2 to 1.6 times as many. Moving the bright limit to 18 would remove another 0.5% and 0.4% of the lensing samples and shift their mean redshifts by about 0.003. The acquisition continues to keep the bright rows.
+
+| Noiseless i interval | Flagship 2 | Diffsky | Flagship 2 / Diffsky |
+|---|---:|---:|---:|
+| 12 to 13 | 2 | 41 | 0.05 |
+| 13 to 14 | 9 | 118 | 0.08 |
+| 14 to 15 | 93 | 270 | 0.34 |
+| 15 to 16 | 457 | 594 | 0.77 |
+| 16 to 17 | 1,909 | 1,560 | 1.22 |
+| 17 to 18 | 6,830 | 4,626 | 1.48 |
+| 18 to 19 | 20,737 | 13,037 | 1.59 |
+| 19 to 20 | 56,770 | 37,139 | 1.53 |
+
+Shared figures use the same plotting functions at each stage. The numbers figure shows galaxies per square arcminute per unit redshift over bins of 0.05, and galaxies per square degree per magnitude over i bins of 0.25 on a log scale. Corners use unit-area 60-bin diagonals and 60 by 60 density grids smoothed by a one-cell Gaussian below the diagonal. Each catalogue's contours enclose 25%, 50% and 75% of the density within range, with line widths 1.6, 1.1 and 0.7. Up to 8,000 galaxies of each catalogue are sampled without replacement with random seed 0. Each panel draws points inside both ranges and outside their own catalogue's 75% contour. The two sets of points are shuffled together and drawn under the contours.
+
+Comparisons cover true redshift, i magnitude, five adjacent colours, logarithmic major half-light radius in arcseconds, and axis ratio. Bulge fraction and stellar mass are excluded from comparisons. Tables give the median of each catalogue, Flagship 2 minus Diffsky, and the Kolmogorov–Smirnov distance. The latter is the largest separation between the two cumulative distributions. Later stages also give the previous distances and the changes. Stage-change plots show normalised before-and-after distributions in 40 bins. Share-kept plots divide the after count by the before count and leave bins with fewer than 50 before empty.
+
+| Quantity | Final plotting range |
+|---|---|
+| True redshift | 0 to 3 |
+| i | 16 to 24.1 |
+| u − g | −1.5 to 3.0 |
+| g − r | −0.5 to 2.5 |
+| r − i | −0.5 to 1.8 |
+| i − z | −0.5 to 1.3 |
+| z − y | −1.0 to 1.25 |
+| log₁₀ major half-light radius in arcsec | −1.3 to 0.6 |
+| Axis ratio | 0 to 1 |
+
+All three stages fit these ranges under the 2% exclusion threshold. The largest exclusions for i − z, z − y, size and u − g were 1.558382%, 1.152990%, 0.731962% and 0.428752% respectively.
+
+### Notebook structure and figure style
+
+The acquisition notebook is now `notebooks/acquisition/dataset.ipynb`. It reads the full raw catalogues, explains the rows, converts their photometry to a common form, applies the window, and compares the catalogues in one and two dimensions. The old 1% input, the `SAMPLE_FOLDER` and `FLAGSHIP_REDSHIFT` settings, the sky map and the separate single-catalogue figures were removed. [Dataset notebook](../notebooks/acquisition/dataset.ipynb)
+
+Harmonisation, noise and selection use six sections in order. **Aim** gives the inputs, rule and elapsed time. **What the stage does** moves from worked examples to measurements on both catalogues. **What it changes in each catalogue** gives before-and-after tables and figures where the values or membership change. **The two catalogues after the stage** uses the shared figures and comparison statistics. **In numbers** gathers the main measurements. **Try it yourself** gives exercises. Validation sets the three stages side by side, measures the samples against Rubin Year 1, and varies the resolution limit and the synthetic-galaxy membership. [Notebook guide](../notebooks/README.md)
+
+The figure settings follow the mentor's LensCloud project. They specify Times-like serif text and STIX mathematics, with body text at 13 pt, axis labels and titles at 14 pt, ticks at 12 pt, legends at 11 pt and figure titles at 16 pt. Standard panels are 5.6 by 4.4 inches, corners use 2.4-inch square panels and change panels are 4.2 by 3.6 inches. Display resolution is 256 dpi. Inward ticks appear on four sides with minor ticks, axes have width 1.0, legends are frameless, and the grid is off. Histograms and bars are unfilled, and maps use log-scaled viridis with empty cells left white. Flagship 2 is `#0072B2`, Diffsky is `#D55E00`, stage comparisons use `#7F7F7F`, `#56B4E9` and `#009E73`, and external reference curves use black. LaTeX, dvipng and Ghostscript were absent on this host, so the settings use `use_tex = false`. [Figure settings](../config/figures.toml)
+
+Commands draw inside `plot_style()` and use `save_pdf()`, with data layers rasterised at 512 dpi and text and axes retained as vectors. The notebooks apply the same style to inline figures. The validation command replaces the eight PNG figures with ten PDFs. The files are `noiseless_numbers`, `noiseless_corner`, `noiseless_structure`, `observed_numbers`, `observed_corner`, `sample_numbers`, `sample_corner`, `sample_structure`, `mismatch` and `sample_redshift_reference`. The summary gains `comparison`, `composition`, `sensitivity` and `reference`. A single-catalogue run writes its own summary only. [Development guide](development.md)
+
+### Build files and execution measurements
+
+The full build took 78.80 seconds. Both files retained their row counts, and the 79 non-sample column digests matched the baseline. The two `sample` arrays are the only changed columns.
+
+| Catalogue | Stored rows | Sample rows | File size (bytes) | SHA-256 |
+|---|---:|---:|---:|---|
+| Flagship 2 | 15,393,044 | 1,405,961 | 1,567,577,708 | `f35e9a1062798c61136f765c299882c2ee0f419ddf5d2eb95a91277e336ab584` |
+| Diffsky | 8,754,707 | 1,457,760 | 912,356,226 | `361eb8c080b0e86190d9688a5927a744c8cad6a7f49fe8469ec6852845aa0f9e` |
+
+| Notebook | Elapsed (s) | Peak kernel resident memory (MiB) | Distinct figures |
+|---|---:|---:|---:|
+| Dataset | 14.58 | 2,868.3 | 2 |
+| Harmonisation | 15.55 | 3,093.5 | 5 |
+| Noise | 51.57 | 2,751.3 | 7 |
+| Selection | 27.02 | 2,791.5 | 9 |
+| Validation | 21.23 | 2,189.8 | 4 |
+
+The full test suite passed 146 cases with two deselected after adding eight figure-style cases, twelve comparison cases and seven validation cases. The new validation cases cover stage windows, a worked KS distance, catalogue composition, sensitivity without file mutation, the Rubin reference integral, ten verified PDFs, and the single-catalogue invocation for Diffsky. The existing single-catalogue Flagship 2 case now checks summary-only output.
+
+### Measured comparisons and catalogue composition
+
+| Stage and catalogue | Rows | Galaxies per arcmin² | Mean redshift |
+|---|---:|---:|---:|
+| Noiseless Flagship 2 | 2,735,936 | 22.107030 | 0.761520 |
+| Noiseless Diffsky | 2,207,558 | 17.837607 | 0.900909 |
+| Observed Flagship 2 | 2,780,383 | 22.466173 | 0.767589 |
+| Observed Diffsky | 2,234,624 | 18.056307 | 0.908303 |
+| Sample Flagship 2 | 1,405,961 | 11.360508 | 0.666985 |
+| Sample Diffsky | 1,457,760 | 11.779056 | 0.863803 |
+
+Each stage gives the two medians in Flagship 2 and Diffsky order, their difference, and the KS distance.
+
+| Quantity | Noiseless | Observed | Sample |
+|---|---:|---:|---:|
+| True redshift | 0.694539, 0.818505, -0.123966, 0.117349 | 0.698215, 0.823065, -0.124850, 0.116607 | 0.600822, 0.760856, -0.160034, 0.161041 |
+| i magnitude | 23.211403, 23.226265, -0.014862, 0.022406 | 23.226366, 23.235806, -0.009439, 0.021251 | 22.582296, 22.797652, -0.215356, 0.083510 |
+| u − g | 0.398615, 0.278488, 0.120127, 0.129984 | 0.311329, 0.225552, 0.085777, 0.081240 | 0.434038, 0.289957, 0.144081, 0.123640 |
+| g − r | 0.619925, 0.458332, 0.161592, 0.169035 | 0.615103, 0.454456, 0.160646, 0.149458 | 0.725100, 0.489342, 0.235758, 0.220596 |
+| r − i | 0.460541, 0.431541, 0.028999, 0.097808 | 0.483267, 0.444576, 0.038691, 0.084842 | 0.477100, 0.425232, 0.051868, 0.114335 |
+| i − z | 0.239073, 0.284454, -0.045382, 0.115433 | 0.252598, 0.279819, -0.027222, 0.048085 | 0.255440, 0.282503, -0.027063, 0.052915 |
+| z − y | 0.163607, 0.208601, -0.044994, 0.147839 | 0.197968, 0.206793, -0.008825, 0.038335 | 0.192434, 0.202806, -0.010372, 0.050496 |
+| log₁₀ major half-light radius | -0.350805, -0.330830, -0.019975, 0.100430 | -0.349635, -0.330846, -0.018788, 0.099021 | -0.276171, -0.316035, 0.039864, 0.074667 |
+| Axis ratio | 0.571675, 0.566422, 0.005253, 0.064455 | 0.572406, 0.566585, 0.005821, 0.065408 | 0.601590, 0.584563, 0.017027, 0.070943 |
+
+| Stage and catalogue | Centrals | Satellites | Synthetic | Satellites (%) | Synthetic (%) | Largest p_merge |
+|---|---:|---:|---:|---:|---:|---:|
+| All rows Flagship 2 | 9,922,045 | 5,470,999 | 0 | 35.542021 | 0.000000 | — |
+| All rows Diffsky | 7,879,821 | 874,886 | 4,276,878 | 9.993321 | 48.852326 | 0.000000 |
+| Noiseless Flagship 2 | 1,760,055 | 975,881 | 0 | 35.669000 | 0.000000 | — |
+| Noiseless Diffsky | 1,880,056 | 327,502 | 566,137 | 14.835488 | 25.645396 | 0.000000 |
+| Observed Flagship 2 | 1,788,843 | 991,540 | 0 | 35.661993 | 0.000000 | — |
+| Observed Diffsky | 1,904,188 | 330,436 | 576,465 | 14.787096 | 25.796957 | 0.000000 |
+| Sample Flagship 2 | 898,282 | 507,679 | 0 | 36.109039 | 0.000000 | — |
+| Sample Diffsky | 1,244,568 | 213,192 | 287,938 | 14.624630 | 19.752085 | 0.000000 |
+
+The noiseless Diffsky window has the following synthetic-galaxy shares.
+
+| Redshift bin | Synthetic (%) |
+|---|---:|
+| 0.00–0.25 | 71.172220 |
+| 0.25–0.50 | 49.533976 |
+| 0.50–0.75 | 35.379621 |
+| 0.75–1.00 | 21.081045 |
+| 1.00–1.25 | 8.333333 |
+| 1.25–1.50 | 2.624482 |
+| 1.50–1.75 | 0.514612 |
+| 1.75–2.00 | 0.068848 |
+| 2.00–2.25 | 0.011156 |
+| 2.25–2.50 | 0.008319 |
+| 2.50–2.75 | 0.017396 |
+| 2.75–3.00 | 0.000000 |
+
+### Measurements in the full dataset and harmonisation notebooks
+
+| Cumulative noiseless cut | Flagship 2 | Diffsky |
+|---|---:|---:|
+| All rows | 15,393,044 | 8,754,707 |
+| i > 16 | 15,392,483 | 8,753,674 |
+| i < 24.1 | 2,735,936 | 2,227,504 |
+| 0 < z < 3 | 2,735,936 | 2,207,558 |
+
+Harmonisation kept all rows. The strict noiseless window and its seven photometric medians agree between the raw-derived and harmonised tables when both use the stored precision. The largest raw-to-stored magnitude differences were `1.90492e-6` mag for Flagship 2 and `1.90734e-6` mag for Diffsky. The per-band Diffsky comparison at original provider precision counted 8,754,707 rounded values per band.
+
+| Band | Flagship 2 largest formula difference (mag) | Diffsky values different at provider precision |
+|---|---:|---:|
+| u | 1.90491593e-06 | 8,754,707 |
+| g | 9.53674267e-07 | 8,754,707 |
+| r | 9.53674295e-07 | 8,754,707 |
+| i | 9.53674153e-07 | 8,754,707 |
+| z | 9.53674153e-07 | 8,754,707 |
+| y | 9.53674252e-07 | 8,754,707 |
+
+| Harmonisation measurement in the noiseless window | Flagship 2 | Diffsky |
+|---|---:|---:|
+| Median a_hl at 22 ≤ i < 23 (arcsec) | 0.471157 | 0.495812 |
+| Median a_hl at 0.9 ≤ z < 1.1 (arcsec) | 0.422303 | 0.440290 |
+| Pure bulges (%) | 11.287289 | 0.000000 |
+| Median ratio to the flux-weighted size | 1.003891 | 1.022596 |
+| Difference above 10% (%) | 0.640878 | 17.295854 |
+
+### Measured noise and changes to the window
+
+| Band | Point-source 5σ limiting magnitude | Flagship 2 residual half-range | Diffsky residual half-range |
+|---|---:|---:|---:|
+| u | 24.447360 | 0.442278 | 0.410396 |
+| g | 25.665862 | 0.122408 | 0.110086 |
+| r | 25.811506 | 0.063781 | 0.064077 |
+| i | 25.257963 | 0.069165 | 0.071482 |
+| z | 24.524916 | 0.097830 | 0.102182 |
+| y | 23.605643 | 0.188391 | 0.198082 |
+
+The residual half-range is half the distance from the 16th to the 84th percentile in the observed window.
+
+| Window measurement | Flagship 2 | Diffsky |
+|---|---:|---:|
+| Rows in the noiseless window | 2,735,936 | 2,207,558 |
+| Rows in the observed window | 2,780,383 | 2,234,624 |
+| Rows in both windows | 2,623,776 | 2,118,838 |
+| Scattered in | 156,607 | 115,786 |
+| Scattered out | 112,160 | 88,720 |
+| Net change (%) | 1.624563 | 1.226061 |
+| Observed window with noiseless i above 24.1 (%) | 5.632318 | 5.181319 |
+| Mean redshift before noise | 0.761520 | 0.900909 |
+| Mean redshift after noise | 0.767589 | 0.908303 |
+| Median i error for 23.9 < noiseless i < 24.1 | 0.119396 | 0.123071 |
+
+| Colour | Flagship 2 noiseless, observed half-range | Diffsky noiseless, observed half-range |
+|---|---:|---:|
+| u − g | 0.420603, 0.543618 | 0.343389, 0.470091 |
+| g − r | 0.403288, 0.446406 | 0.411231, 0.429825 |
+| r − i | 0.335397, 0.357302 | 0.290522, 0.310462 |
+| i − z | 0.230295, 0.269092 | 0.206211, 0.253372 |
+| z − y | 0.131475, 0.277405 | 0.171138, 0.301066 |
+
+The detection shares use the observed window.
+
+| Catalogue and band | At the 1σ limit (%) | Signal-to-noise < 3 (%) | Signal-to-noise < 5 (%) |
+|---|---:|---:|---:|
+| Flagship 2 u | 21.930899 | 58.133178 | 78.455882 |
+| Flagship 2 g | 1.606901 | 9.205171 | 21.918419 |
+| Flagship 2 r | 0.132751 | 1.083268 | 4.314370 |
+| Flagship 2 i | 0.021220 | 0.352218 | 3.147696 |
+| Flagship 2 z | 0.526438 | 4.325303 | 13.975808 |
+| Flagship 2 y | 3.812173 | 20.846337 | 41.717922 |
+| Diffsky u | 18.885772 | 50.094647 | 71.574771 |
+| Diffsky g | 2.323165 | 9.093655 | 18.781191 |
+| Diffsky r | 0.130671 | 1.088192 | 4.021348 |
+| Diffsky i | 0.000134 | 0.158505 | 2.226325 |
+| Diffsky z | 0.286491 | 3.115423 | 12.436678 |
+| Diffsky y | 2.933335 | 19.723497 | 43.576324 |
+
+### Measured selection and Rubin Year 1 comparison
+
+| Cut measurement | Flagship 2 | Diffsky |
+|---|---:|---:|
+| After 16 < observed i < 24.1 | 2,780,383 | 2,256,302 |
+| After 0 < true redshift < 3 | 2,780,383 | 2,234,624 |
+| After Signal-to-noise > 10 | 2,486,690 | 2,025,588 |
+| After Resolution > 0.5 | 1,759,308 | 1,778,301 |
+| After Shape noise < 0.26 | 1,405,961 | 1,457,760 |
+| Passing signal-to-noise alone | 2,486,690 | 2,025,588 |
+| Passing resolution alone | 2,050,336 | 1,986,669 |
+| Passing shape noise alone | 1,773,438 | 1,592,311 |
+| Removed by signal-to-noise only | 10,217 | 5,909 |
+| Removed by resolution only | 357,260 | 128,642 |
+| Removed by shape noise only | 353,347 | 320,541 |
+
+| Selection change | Flagship 2 | Diffsky |
+|---|---:|---:|
+| Share kept (%) | 50.567170 | 65.235136 |
+| Share kept with z < 1 (%) | 55.668970 | 68.550945 |
+| Share kept with z ≥ 1 (%) | 34.664114 | 59.111102 |
+| Share kept with observed i < 22 (%) | 87.735791 | 98.318752 |
+| Share kept with 23.5 < observed i < 24.1 (%) | 14.517027 | 29.231615 |
+| Sample mean redshift | 0.666985 | 0.863803 |
+| Sample median redshift | 0.600822 | 0.760856 |
+| Median observed i before | 23.226366 | 23.235806 |
+| Median observed i after | 22.582296 | 22.797652 |
+| Median a_hl before (arcsec) | 0.447059 | 0.466824 |
+| Median a_hl after (arcsec) | 0.529455 | 0.483020 |
+| Median axis ratio before | 0.572406 | 0.566585 |
+| Median axis ratio after | 0.601590 | 0.584563 |
+| Median g−r before | 0.615103 | 0.454456 |
+| Median g−r after | 0.725100 | 0.489342 |
+
+The Rubin reference has redshift density proportional to z² exp[−(z / 0.13)^0.78], normalised to 10 per square arcminute over 0 ≤ z ≤ 3. The sample curves weight each galaxy by 0.26² / (0.26² + shape_noise²), using equation 9 of Chang et al. (2013).
+
+| Weighted distribution | Effective density per arcmin² | Mean redshift | Median redshift |
+|---|---:|---:|---:|
+| Flagship 2 | 9.199765 | 0.637117 | 0.576919 |
+| Diffsky | 9.351711 | 0.825427 | 0.722721 |
+| Rubin Year 1 reference | 10.000000 | 0.757024 | 0.650775 |
+
+| Resolution limit and catalogue | Rows | Density per arcmin² | Effective density per arcmin² | Mean redshift | Median redshift |
+|---|---:|---:|---:|---:|---:|
+| 0.1 Flagship 2 | 1,710,751 | 13.823285 | 11.041021 | 0.675660 | 0.605558 |
+| 0.1 Diffsky | 1,585,555 | 12.811671 | 10.076182 | 0.861761 | 0.759774 |
+| 0.5 Flagship 2 | 1,405,961 | 11.360508 | 9.199765 | 0.666985 | 0.600822 |
+| 0.5 Diffsky | 1,457,760 | 11.779056 | 9.351711 | 0.863803 | 0.760856 |
+| 1.0 Flagship 2 | 1,133,201 | 9.156541 | 7.513658 | 0.655209 | 0.592873 |
+| 1.0 Diffsky | 1,203,108 | 9.721406 | 7.843973 | 0.862164 | 0.756180 |
+
+At the configured limit, Diffsky without synthetic galaxies has 1,169,822 rows, 9.452447 galaxies and 7.611812 effective galaxies per square arcminute. Its mean redshift is 0.962124 and its median is 0.861337.

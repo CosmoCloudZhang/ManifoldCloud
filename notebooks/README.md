@@ -4,13 +4,21 @@ Short tutorial notebooks for anyone who has the `ManifoldConda` environment.
 
 Read the notebooks in the order shown. All five notebooks use the full catalogues. Have about 8 GB of free memory before you run them.
 
-| Notebook | What it does | Time to run |
-|---|---|---|
-| [acquisition/dataset.ipynb](acquisition/dataset.ipynb) | Reads the full raw Flagship 2 and Diffsky catalogues, describes their rows and compares redshift, magnitude and colour inside a common window | About 15 seconds |
-| [catalogue/harmonisation.ipynb](catalogue/harmonisation.ipynb) | Converts the full raw catalogues to common columns and units, with examples of flux, identifiers and galaxy size | About 18 seconds |
-| [catalogue/noise.ipynb](catalogue/noise.ipynb) | Repeats the Rubin Year 1 noise calculation and explores magnitude errors, detection limits and colours | About 19 seconds |
-| [catalogue/selection.ipynb](catalogue/selection.ipynb) | Calculates lensing quantities and compares how the cuts select galaxies in each catalogue | About 12 seconds |
-| [catalogue/validation.ipynb](catalogue/validation.ipynb) | Compares the combined catalogues and their Year 1 lensing samples | About 8 seconds |
+| Notebook | Inputs | What it shows and measures | Measured run time |
+|---|---|---|---:|
+| [acquisition/dataset.ipynb](acquisition/dataset.ipynb) | Full raw Parquet catalogues | Describes the kinds of galaxies in each catalogue. Compares redshift, magnitude and colour inside a common window. | 14.58 s |
+| [catalogue/harmonisation.ipynb](catalogue/harmonisation.ipynb) | Full raw Parquet and combined HDF5 catalogues | Works through flux, identifiers and galaxy sizes. Checks the row counts and photometry and compares sizes and shapes. | 15.55 s |
+| [catalogue/noise.ipynb](catalogue/noise.ipynb) | Combined HDF5 catalogues | Replays the measurements and compares magnitude errors and detection limits. Counts which galaxies enter or leave the window and measures how their colours change. | 51.57 s |
+| [catalogue/selection.ipynb](catalogue/selection.ipynb) | Combined HDF5 catalogues | Explains the signal, resolution and shape-noise cuts. Measures how many galaxies each cut removes and compares the resulting samples. | 27.02 s |
+| [catalogue/validation.ipynb](catalogue/validation.ipynb) | Combined HDF5 catalogues | Measures the differences at each stage and compares the samples with Rubin Year 1. Shows how the resolution limit and synthetic galaxies change the samples. | 21.23 s |
+
+## The full catalogue files
+
+Check that the raw catalogues are present with `python scripts/acquisition/status.py` before running the dataset and harmonisation notebooks. Run `python scripts/catalogue/build.py` to prepare the combined files for harmonisation, noise, selection and validation.
+
+## The sample files
+
+For lessons and quick tests, `python scripts/acquisition/sample.py --make` writes `flagship_sample.parquet` and `diffsky_sample.parquet` from the full catalogues to `outputs/data/sample/`.
 
 ## Open a notebook
 
@@ -22,14 +30,6 @@ jupyter lab notebooks/acquisition/dataset.ipynb
 ```
 
 Then run the cells from top to bottom with Shift + Enter.
-
-## The sample files
-
-For lessons and quick tests, `python scripts/acquisition/sample.py --make` writes `flagship_sample.parquet` and `diffsky_sample.parquet` from the full catalogues to `outputs/data/sample/`.
-
-## The full catalogue files
-
-Check that the raw catalogues are present with `python scripts/acquisition/status.py` before running the dataset and harmonisation notebooks. Run `python scripts/catalogue/build.py` to prepare the combined files for the noise, selection and validation notebooks.
 
 ## Stored without outputs
 

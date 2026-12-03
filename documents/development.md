@@ -55,6 +55,34 @@ def effective_density(shape_noise: ArrayLike, area_arcmin2: float) -> float:
     )
 ```
 
+## Figures
+
+The settings in `config/figures.toml` follow the LensCloud project. Draw and save command figures inside `plot_style()` so the fonts and settings apply during rendering. [Figure settings](../config/figures.toml) · [Plotting module](../manifoldcloud/core/plotting.py)
+
+- Use a Times-like serif with STIX mathematics. Body text is 13 pt, axis labels and titles 14 pt, ticks 12 pt, legends 11 pt and figure titles 16 pt.
+- Use `figure_size()` for panels of 5.6 by 4.4 inches, `corner_size()` for square panels of 2.4 inches and `change_size()` for panels of 4.2 by 3.6 inches in change and share-kept figures. The display resolution is 256 dpi.
+- Use unfilled histograms and unfilled bars with a 1.4 pt edge. Keep the 1.0 pt axis lines, inward ticks on all four sides, minor ticks and frameless legends. Leave the grid off.
+- Use `viridis` with a logarithmic scale for a density map. Leave empty cells white and share one scale and colour bar along a row.
+- Use `#0072B2` for Flagship 2 and `#D55E00` for Diffsky. Where the stages are compared, use `#7F7F7F` for noiseless, `#56B4E9` for observed and `#009E73` for sample. Use black for a reference that belongs to neither catalogue.
+- Use mathematical italics for quantities. Label a count axis with “Number of galaxies” or give its units.
+
+A persistent figure is a PDF written by `save_pdf()`. It rasterises the data layers at 512 dpi and keeps the text and axes as vectors.
+
+Draw a figure with a counterpart at another stage using the same function so the ranges, bins and styles agree. [Shared comparison module](../manifoldcloud/core/comparison.py)
+
+In a notebook, select the inline backend and call `apply_style()` once in the set-up cell. End a cell that draws with a shared function with `display(figure)`, and a cell that draws with `pyplot` with `plt.show()`.
+
+## Notebooks of a stage
+
+The harmonisation, noise and selection notebooks follow this outline.
+
+1. **Aim.** In the first Markdown cell, give the title, explain the stage in two sentences, and state its inputs, sections and run time.
+2. **What the stage does.** Work through the rule or formula on one example, then measure it on every row of both catalogues.
+3. **What it changes in each catalogue.** Compare before and after within each catalogue using the relevant change figures and table.
+4. **The two catalogues after the stage.** Use the standard figures and mismatch table. Include the distances from the previous stage for quantities compared there.
+5. **In numbers.** Collect what the stage did to each catalogue in one table.
+6. **Try it yourself.** Set tasks for the reader to work through.
+
 ## Editor settings
 
 - [`pyproject.toml`](../pyproject.toml) sets Ruff's Python target, width and checks for syntax, undefined and unused names, and import order.
