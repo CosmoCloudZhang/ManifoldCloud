@@ -1,6 +1,6 @@
 """Acquire the Diffsky shells from the public server and verify the stored rows.
 
-The script reads the needed columns of each shell and keeps the rows below the noiseless i-band limit. Each shell becomes one Parquet file under raw/diffsky/<catalogue>/ in the data root, with its checksum and source in manifest.json. A shell whose file already matches its recorded checksum is skipped, so an interrupted run can be restarted with the same command. The server needs no account.
+The script reads the needed columns of each shell and keeps the rows below the acquisition limit in the i band. Each shell becomes one Parquet file under raw/diffsky/<catalogue>/ in the data root, with its checksum and source in manifest.json. A shell whose file already matches its recorded checksum is skipped, so an interrupted run can be restarted with the same command. The server needs no account.
 
 Run python scripts/acquisition/fetch_diffsky.py with --check, --fetch or --verify. The fetch reads HDF5 shells and saves the filter transmission curves alongside the Parquet files. Verification uses the local copies.
 """
@@ -46,8 +46,10 @@ REFERENCE_COUNTS = {
 # Rows of step 300 with i < 25.3 and p_merge < 0.5, from the same plan.
 REFERENCE_STEP_300_BRIGHT = 124_057
 FULL_SOURCE_BYTES = 116_531_444_695
-# The noiseless i-band limit at which the Flagship density is checked, used here for comparison.
+# The original i-band limit at which the Flagship density is checked, used here for comparison.
 DENSITY_CUT = 25.3
+# The original i-band magnitude below which the depth check counts floor-halo galaxies. The reference shares of the validation were measured at this value, so it does not follow the gold-sample setting.
+DEPTH_CUT = 24.1
 # Seconds to wait before the second and third attempts at a remote shell.
 RETRY_WAITS = (30, 120)
 
@@ -144,12 +146,12 @@ def extract_shell(
     step: int,
     budget: TransferBudget | None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Read one shell and keep galaxies that pass the noiseless i-band cut.
+    """Read one shell and keep galaxies within the acquisition limit in the i band.
 
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings supplying the Diffsky columns and the i-band cuts in mag.
+        Project settings supplying the Diffsky columns and the acquisition limit in mag.
     location : str | pathlib.Path
         Local folder path or HTTPS URL containing the HDF5 shells.
     step : int
@@ -178,7 +180,7 @@ def extract_shell(
         "bright_and_unmerged": int(
             (table["lsst_i_unlensed"].lt(25.3) & table["p_merge"].lt(0.5)).sum()
         ),
-        "depth": depth_statistics(table, config.cuts.year1_i),
+        "depth": depth_statistics(table, DEPTH_CUT),
     }
 
 
@@ -195,7 +197,7 @@ def extract_with_retries(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings supplying the Diffsky columns and i-band cuts in mag.
+        Project settings supplying the Diffsky columns and the acquisition limit in mag.
     location : str | pathlib.Path
         Local folder path or HTTPS URL containing the HDF5 shells.
     step : int
@@ -542,7 +544,8 @@ def verify(
             )
         if not np.all(magnitudes < limit):
             raise ValueError(
-                f"Diffsky shell {step} has rows that fail noiseless i < {limit}."
+                f"Diffsky shell {step} has rows that fail the acquisition limit "
+                f"i < {limit}."
             )
         if step in REFERENCE_COUNTS:
             check_reference_counts(step, details)
@@ -556,7 +559,7 @@ def verify(
     
     # Report the checked rows and stop here when only a subset was requested.
     print(
-        f"Shells: {len(steps)} of {len(config.diffsky.steps)}, {rows:,} rows, all with noiseless i < {limit}, "
+        f"Shells: {len(steps)} of {len(config.diffsky.steps)}, {rows:,} rows, all within the acquisition limit i < {limit}, "
         f"faintest i = {faintest:.4f}"
     )
     if reference_steps:

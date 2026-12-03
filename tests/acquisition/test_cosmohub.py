@@ -576,7 +576,7 @@ def test_verify_compares_rows_with_the_count_query_offline(
         ({"count": 5}, "count query found 5"),
         ({"ra_gal": 240.0}, "outside the mirror box"),
         ({"kind": 2}, "not galaxies"),
-        ({"lsst_i_el_model3_ext": 1e-31}, "fail noiseless i < 26.5"),
+        ({"lsst_i_el_model3_ext": 1e-31}, "fail the acquisition limit i < 26.5"),
         ({"lsst_i_el_model3_ext": 0.0}, "without a positive i-band flux"),
     ],
 )

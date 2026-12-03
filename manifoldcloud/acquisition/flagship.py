@@ -112,7 +112,7 @@ def build_data_query(
     boxes : Iterable[Mapping[str, float] | SimpleNamespace]
         Footprint boxes with right ascension and declination bounds in degrees.
     i_limit : float, default 26.5
-        Exclusive upper limit on noiseless i-band magnitude, in mag.
+        Exclusive upper limit on original i-band magnitude, in mag.
 
     Returns
     -------
@@ -151,7 +151,7 @@ def build_count_query(
     Returns
     -------
     str
-        SQL returning one aggregate row with total counts and counts at each noiseless i-band magnitude limit.
+        SQL returning one aggregate row with total counts and counts at each original i-band magnitude limit.
 
     Raises
     ------

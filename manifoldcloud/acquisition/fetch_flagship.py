@@ -602,7 +602,8 @@ def verify(
         mag_i = -2.5 * np.log10(flux.astype(np.float64)) - 48.6
         if not np.all(mag_i < limit):
             raise ValueError(
-                f"The Flagship catalogue has rows that fail noiseless i < {limit}."
+                "The Flagship catalogue has rows that fail the acquisition limit "
+                f"i < {limit}."
             )
         rows += len(mag_i)
         bright += int(np.count_nonzero(mag_i < REFERENCE_CUT))

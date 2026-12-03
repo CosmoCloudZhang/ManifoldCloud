@@ -33,7 +33,9 @@ dec_min = 23.16209
 dec_max = 28.90335
 
 [cuts]
+# Acquisition limit: the raw catalogues keep every galaxy whose original i magnitude is below this value.
 preselection_i = 26.5
+# Gold-sample limit for Rubin Year 1 in the LSST DESC Science Requirements Document, one magnitude brighter than the median i-band depth after one year. Every comparison and the lensing sample use it. It is not the limit used to acquire the catalogues.
 year1_i = 24.1
 
 [seeds]

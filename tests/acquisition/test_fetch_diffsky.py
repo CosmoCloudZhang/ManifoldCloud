@@ -483,11 +483,11 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
     [
         (
             {"magnitudes": [24.0, 26.5]},
-            "shell 102 has rows that fail noiseless i < 26.5",
+            "shell 102 has rows that fail the acquisition limit i < 26.5",
         ),
         (
             {"magnitudes": [24.0, np.nan]},
-            "shell 102 has rows that fail noiseless i < 26.5",
+            "shell 102 has rows that fail the acquisition limit i < 26.5",
         ),
         (
             {"magnitudes": [24.0], "labels": [100]},
