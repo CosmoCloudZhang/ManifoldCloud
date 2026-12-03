@@ -435,3 +435,9 @@ def test_plot_mismatch_draws_one_bar_per_quantity_and_stage() -> None:
             assert bar.get_edgecolor() == pytest.approx(to_rgba(colour))
     labels = [text.get_text() for text in axis.get_legend().get_texts()]
     assert labels == ["Original", "Observed", "Sample"]
+    # Each tick label is level and centred under the three bars of its quantity.
+    centres = np.reshape([bar.get_center()[0] for bar in axis.patches], (3, 9))
+    assert axis.get_xticks() == pytest.approx(centres.mean(axis=0))
+    for label in axis.get_xticklabels():
+        assert label.get_rotation() == 0.0
+        assert label.get_horizontalalignment() == "center"

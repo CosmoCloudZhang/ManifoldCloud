@@ -64,6 +64,7 @@ The settings in `config/figures.toml` follow the LensCloud project. Draw and sav
 - A notebook shrinks a wide figure to the width of its cell, and the text shrinks with it. No figure but the corner is therefore wider than the 11.2 inches of two standard panels. For three or more columns, `figure_size()` returns that width and keeps the shape of the panels. A change or share-kept figure wraps into rows of three panels.
 - In a corner figure, multiply the text sizes and line widths by `text_scale()`, the figure width divided by 11.2 inches and never below one. The seven-quantity corner is 16.8 inches wide, so its text is 1.5 times the sizes above.
 - Use unfilled histograms and unfilled bars with a 1.4 pt edge. Keep the 1.0 pt axis lines, inward ticks on all four sides, minor ticks and frameless legends. Leave the grid off.
+- Where an axis carries one label for each group of bars, keep every label level and centred under its group. Break a label that is too long into two lines and do not turn it.
 - Use `viridis` with a logarithmic scale for a density map. Leave empty cells white and share one scale and colour bar along a row.
 - Use `darkcyan` for Flagship 2 and `darkorange` for Diffsky. Where the stages are compared, use `darkblue` for original, `olive` for observed and `darkred` for sample, in pipeline order. These colours belong to neither catalogue. Use black for a reference that belongs to neither catalogue.
 - Use mathematical italics for quantities. Label a count axis with “Number of galaxies” or give its units.

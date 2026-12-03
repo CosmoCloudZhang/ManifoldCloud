@@ -38,6 +38,8 @@ LABELS = {
     "resolution": r"Squared size ratio $\eta$",
     "shape_noise": r"Shear noise $\sigma_\gamma$",
 }
+# A tick label has the width of one group of bars, so the size label takes two lines there.
+_TICK_LABELS = {**LABELS, "log_a_hl": "$\\log_{10}$\n$(a/\\mathrm{arcsec})$"}
 _RANGES = {
     "u-g": (-1.5, 3.0),
     "g-r": (-0.5, 2.5),
@@ -840,7 +842,8 @@ def plot_mismatch(stages: Mapping[str, pd.DataFrame]) -> Figure:
             linewidth=1.4,
             label=stage.capitalize(),
         )
-    axis.set_xticks(x, [LABELS[name] for name in names], rotation=35, ha="right")
+    # A level label is centred under the three bars of its quantity.
+    axis.set_xticks(x, [_TICK_LABELS[name] for name in names])
     axis.set_ylabel("Kolmogorov–Smirnov distance")
     axis.legend()
     return figure
