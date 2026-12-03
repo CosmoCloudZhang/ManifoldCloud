@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
-from matplotlib.collections import PathCollection
 from matplotlib.colors import to_rgb
 from matplotlib.contour import ContourSet
 from matplotlib.figure import Figure
@@ -14,12 +13,16 @@ from scipy.ndimage import gaussian_filter
 
 from manifoldcloud.core.comparison import (
     COLOURS,
+    LABELS,
     PHOTOMETRY,
     STRUCTURE,
+    blend_counts,
     comparison_table,
+    contour_layers,
+    cuts_label,
     enclosing_levels,
-    in_window,
     mismatch,
+    passes_cuts,
     plot_change,
     plot_corner,
     plot_kept_share,
@@ -75,7 +78,7 @@ def test_comparison_table_builds_colours_and_structure() -> None:
     assert tuple(photometry.columns) == PHOTOMETRY
     assert tuple(table.columns) == (*PHOTOMETRY, *STRUCTURE)
     assert all(dtype == np.dtype("float64") for dtype in table.dtypes)
-    np.testing.assert_array_equal(table["z"], redshift)
+    np.testing.assert_array_equal(table["z_true"], redshift)
     np.testing.assert_array_equal(table["i"], magnitudes["i"])
     for colour, difference in zip(COLOURS, (3.0, -1.0, 2.0, 1.0, -4.0)):
         np.testing.assert_array_equal(table[colour], [difference, difference])
@@ -83,32 +86,50 @@ def test_comparison_table_builds_colours_and_structure() -> None:
     np.testing.assert_allclose(table["axis_ratio"], [0.2, 0.5])
 
 
-def test_window_has_four_strict_bounds(comparison_config: SimpleNamespace) -> None:
+def test_cuts_have_four_strict_bounds(comparison_config: SimpleNamespace) -> None:
     """Each limit excludes rows at and beyond its boundary.
 
     Arguments
     ---------
     comparison_config : SimpleNamespace
-        The window limits used to construct the boundary examples.
+        The limits used to construct the boundary examples.
     """
     magnitude = np.array([20.0, 15.0, 25.0, 20.0, 20.0, 16.0, 24.1, 20.0, 20.0])
     redshift = np.array([1.0, 1.0, 1.0, -0.1, 3.1, 1.0, 1.0, 0.0, 3.0])
     expected = [True, False, False, False, False, False, False, False, False]
-    measured = in_window(magnitude, redshift, comparison_config)
+    measured = passes_cuts(magnitude, redshift, comparison_config)
     np.testing.assert_array_equal(measured, expected)
+
+
+def test_redshift_labels_name_the_true_redshift(
+    comparison_config: SimpleNamespace,
+) -> None:
+    """Redshift carries a subscript, so a bare z is always the z band.
+
+    Arguments
+    ---------
+    comparison_config : SimpleNamespace
+        The limits written into the title.
+    """
+    assert LABELS["z_true"] == r"$z_\mathrm{true}$"
+    assert "$z$" not in LABELS.values()
+    title = cuts_label(comparison_config)
+    assert title == r"$16 < i < 24.1$, $0 < z_\mathrm{true} < 3$"
 
 
 def test_mismatch_compares_medians_and_cumulative_distributions() -> None:
     """Equal, disjoint and half-overlapping samples yield the expected distances."""
     uniform = np.linspace(0.0, 1.0, 1_000, endpoint=False) + 0.0005
-    flagship = pd.DataFrame({"z": uniform, "i": uniform, "g-r": uniform})
-    diffsky = pd.DataFrame({"z": uniform, "i": uniform + 2.0, "g-r": uniform + 0.5})
+    flagship = pd.DataFrame({"z_true": uniform, "i": uniform, "g-r": uniform})
+    diffsky = pd.DataFrame(
+        {"z_true": uniform, "i": uniform + 2.0, "g-r": uniform + 0.5},
+    )
     measured = mismatch({"flagship": flagship, "diffsky": diffsky})
     
     np.testing.assert_allclose(measured["flagship_median"], [0.5, 0.5, 0.5])
     np.testing.assert_allclose(measured["diffsky_median"], [0.5, 2.5, 1.0])
     np.testing.assert_allclose(measured["median_difference"], [0.0, -2.0, -0.5])
-    assert measured.loc["z", "ks_distance"] == 0.0
+    assert measured.loc["z_true", "ks_distance"] == 0.0
     assert measured.loc["i", "ks_distance"] == 1.0
     assert measured.loc["g-r", "ks_distance"] == pytest.approx(0.5, abs=0.02)
 
@@ -131,8 +152,8 @@ def test_plot_numbers_draws_two_step_lines_per_panel(
         The limits and sky area for the histograms.
     """
     tables = {
-        "flagship": pd.DataFrame({"z": [0.1, 0.3], "i": [18.0, 20.0]}),
-        "diffsky": pd.DataFrame({"z": [0.2, 0.4], "i": [19.0, 21.0]}),
+        "flagship": pd.DataFrame({"z_true": [0.1, 0.3], "i": [18.0, 20.0]}),
+        "diffsky": pd.DataFrame({"z_true": [0.2, 0.4], "i": [19.0, 21.0]}),
     }
     figure = plot_numbers(tables, comparison_config, "Noiseless")
     
@@ -157,19 +178,19 @@ def test_plot_corner_draws_the_two_lower_triangles(
     corner_tables : dict[str, pandas.DataFrame]
         The two mock catalogues with all nine quantities.
     """
-    groups = ((PHOTOMETRY, 28), (("z", "i", *STRUCTURE), 10))
+    groups = ((PHOTOMETRY, 28), (("z_true", "i", *STRUCTURE), 10))
     for group, panels in groups:
         figure = plot_corner(
-            corner_tables, quantities(comparison_config, group), "Noiseless", points=80,
+            corner_tables, quantities(comparison_config, group), "Noiseless",
         )
         assert sum(axis.get_visible() and axis.axison for axis in figure.axes) == panels
 
 
-def test_corner_points_are_outside_their_own_contours_and_repeat(
+def test_corner_draws_one_blended_layer_and_three_line_styles(
     comparison_config: SimpleNamespace,
     corner_tables: dict[str, pd.DataFrame],
 ) -> None:
-    """Each contour has three levels and the seeded points belong to its own tail.
+    """Each panel has one layer of outer galaxies and three contours per catalogue.
 
     Arguments
     ---------
@@ -178,50 +199,113 @@ def test_corner_points_are_outside_their_own_contours_and_repeat(
     corner_tables : dict[str, pandas.DataFrame]
         The two mock catalogues with all nine quantities.
     """
-    ranges = quantities(comparison_config, ("z", "i"))
-    figures = [
-        plot_corner(corner_tables, ranges, "Noiseless", points=500, seed=7)
-        for _ in range(2)
+    ranges = quantities(comparison_config, ("z_true", "i"))
+    layers = []
+    for _ in range(2):
+        figure = plot_corner(corner_tables, ranges, "Noiseless")
+        axis = next(axis for axis in figure.axes if axis.images)
+        image, = axis.images
+        layers.append(np.asarray(image.get_array()))
+    
+    # No random draw is involved, so two figures hold the same layer.
+    np.testing.assert_array_equal(layers[0], layers[1])
+    assert layers[0].shape == (240, 240, 4)
+    assert layers[0][..., 3].max() <= 1.0
+    assert (layers[0][..., 3] == 0).any()
+    
+    contours = [
+        artist for artist in axis.collections if isinstance(artist, ContourSet)
     ]
-    scatters = []
-    for figure in figures:
-        axis = next(axis for axis in figure.axes if axis.collections)
-        contours = [
-            artist for artist in axis.collections if isinstance(artist, ContourSet)
-        ]
-        assert len(contours) == 2
-        assert all(len(contour.levels) == 3 for contour in contours)
-        scatter, = [
-            artist for artist in axis.collections if isinstance(artist, PathCollection)
-        ]
-        scatters.append(scatter)
-    
-    np.testing.assert_array_equal(scatters[0].get_offsets(), scatters[1].get_offsets())
-    np.testing.assert_array_equal(
-        scatters[0].get_facecolors(), scatters[1].get_facecolors(),
-    )
-    
-    offsets = np.asarray(scatters[0].get_offsets())
-    colours = scatters[0].get_facecolors()[:, :3]
-    for name, table in corner_tables.items():
+    assert len(contours) == 6
+    assert all(len(contour.levels) == 1 for contour in contours)
+    for name in corner_tables:
         colour = to_rgb(CATALOGUE_COLOURS[name])
-        tail = np.all(np.isclose(colours, colour), axis=1)
-        assert 0 < tail.sum() <= 500
-        x_range, y_range = (ranges[quantity][1] for quantity in ("z", "i"))
-        counts, x_edges, y_edges = np.histogram2d(
-            table["z"], table["i"], bins=60, range=[x_range, y_range],
-        )
-        smoothed = gaussian_filter(counts, sigma=1.0)
-        outer = min(
-            contour.levels[0]
+        own = [
+            contour
             for contour in contours
             if np.allclose(contour.get_edgecolor()[0, :3], colour)
-        )
-        assert outer == pytest.approx(enclosing_levels(smoothed, (0.75,))[0])
-        x, y = offsets[tail].T
-        x_indices = np.searchsorted(x_edges, x, side="right") - 1
-        y_indices = np.searchsorted(y_edges, y, side="right") - 1
-        assert np.all(smoothed[x_indices, y_indices] < outer)
+        ]
+        # The contours are drawn from the inside outwards: 25%, 50% and 75%.
+        dotted, dashed, solid = own
+        assert dotted.levels[0] > dashed.levels[0] > solid.levels[0]
+        assert [contour.get_capstyle() for contour in own] == ["round", "butt", "butt"]
+        widths = [contour.get_linewidths()[0] for contour in own]
+        assert widths == pytest.approx([1.6, 1.1, 1.1])
+        patterns = [contour.get_linestyle()[0][1] for contour in own]
+        assert patterns[2] is None
+        assert len(patterns[0]) == len(patterns[1]) == 2
+        # A dot is a dash of almost no length that the round cap turns into a disc.
+        assert patterns[0][0] < 0.1 < patterns[1][0]
+
+
+def test_corner_text_grows_with_the_number_of_quantities(
+    comparison_config: SimpleNamespace,
+    corner_tables: dict[str, pd.DataFrame],
+) -> None:
+    """The seven-quantity corner has text and lines half as large again.
+
+    Arguments
+    ---------
+    comparison_config : SimpleNamespace
+        Settings for the ranges of the comparison quantities.
+    corner_tables : dict[str, pandas.DataFrame]
+        The two mock catalogues with all nine quantities.
+    """
+    expected = (
+        (("z_true", "i"), 14.0, 12.0, 16.0, 1.1),
+        (PHOTOMETRY, 21.0, 18.0, 24.0, 1.65),
+    )
+    for group, label, tick, title, width in expected:
+        ranges = quantities(comparison_config, group)
+        figure = plot_corner(corner_tables, ranges, "Noiseless")
+        corner = figure.axes[len(group) * (len(group) - 1)]
+        assert corner.xaxis.label.get_size() == pytest.approx(label)
+        assert corner.yaxis.label.get_size() == pytest.approx(label)
+        assert corner.xaxis.get_tick_params()["labelsize"] == pytest.approx(tick)
+        heading, = figure.texts
+        assert heading.get_text() == "Noiseless"
+        assert heading.get_size() == pytest.approx(title)
+        solid = [
+            artist
+            for artist in corner.collections
+            if isinstance(artist, ContourSet) and artist.get_linestyle()[0][1] is None
+        ]
+        assert len(solid) == 2
+        assert solid[0].get_linewidths()[0] == pytest.approx(width)
+
+
+def test_contour_layers_keep_only_the_galaxies_outside_three_quarters() -> None:
+    """A round cloud keeps its outer quarter and the three thresholds nest."""
+    # A Gaussian cloud eight density cells wide has its 75% contour at 1.665 widths.
+    centres = (np.arange(240) + 0.5) / 4 - 30
+    radius = np.hypot(*np.meshgrid(centres, centres, indexing="ij")) / 8
+    counts = np.rint(4_000 * np.exp(-0.5 * radius**2)).astype(np.int64)
+    densities, levels, outer = contour_layers(counts)
+    
+    assert densities.shape == (60, 60)
+    assert densities.sum() == pytest.approx(counts.sum())
+    assert levels[0] < levels[1] < levels[2]
+    coarse = counts.reshape(60, 4, 60, 4).sum(axis=(1, 3))
+    expected = enclosing_levels(gaussian_filter(coarse.astype(float), 1.0), (0.75,))
+    assert levels[0] == pytest.approx(expected[0])
+    assert outer.sum() / counts.sum() == pytest.approx(0.25, abs=0.02)
+    assert not outer[radius < 1.5].any()
+    np.testing.assert_array_equal(outer[radius > 1.85], counts[radius > 1.85])
+
+
+def test_blend_counts_mixes_the_colours_by_number() -> None:
+    """A cell takes the count-weighted colour and the opacity of stacked points."""
+    flagship, diffsky = (
+        np.array(to_rgb(CATALOGUE_COLOURS[name])) for name in ("flagship", "diffsky")
+    )
+    blended = blend_counts({"flagship": [[0, 1, 3, 0]], "diffsky": [[0, 0, 1, 2]]})
+    
+    assert blended.shape == (1, 4, 4)
+    assert blended[0, 0, 3] == 0.0
+    np.testing.assert_allclose(blended[0, 1], [*flagship, 0.3])
+    np.testing.assert_allclose(blended[0, 2, :3], (3 * flagship + diffsky) / 4)
+    assert blended[0, 2, 3] == pytest.approx(1 - 0.7**4)
+    np.testing.assert_allclose(blended[0, 3], [*diffsky, 1 - 0.7**2])
 
 
 @pytest.mark.parametrize("rows", [0, 1])
@@ -230,7 +314,7 @@ def test_plot_corner_accepts_small_catalogues(
     corner_tables: dict[str, pd.DataFrame],
     rows: int,
 ) -> None:
-    """Corner plots accept empty tables and smaller tables than the point draw.
+    """Corner plots accept an empty table and a table of a single galaxy.
 
     Arguments
     ---------
@@ -242,7 +326,8 @@ def test_plot_corner_accepts_small_catalogues(
         Number of rows left in one of the catalogues.
     """
     tables = dict(corner_tables, diffsky=corner_tables["diffsky"].iloc[:rows])
-    figure = plot_corner(tables, quantities(comparison_config, ("z", "i")), "Small")
+    ranges = quantities(comparison_config, ("z_true", "i"))
+    figure = plot_corner(tables, ranges, "Small")
     assert sum(axis.get_visible() and axis.axison for axis in figure.axes) == 3
 
 
@@ -257,11 +342,12 @@ def test_plot_change_draws_each_catalogue_before_and_after(
         Settings for the redshift range.
     """
     before = {
-        "flagship": pd.DataFrame({"z": [0.2, 0.4]}),
-        "diffsky": pd.DataFrame({"z": [0.3, 0.5]}),
+        "flagship": pd.DataFrame({"z_true": [0.2, 0.4]}),
+        "diffsky": pd.DataFrame({"z_true": [0.3, 0.5]}),
     }
     after = {name: table.iloc[:1] for name, table in before.items()}
-    figure = plot_change(before, after, quantities(comparison_config, ("z",)), "Change")
+    ranges = quantities(comparison_config, ("z_true",))
+    figure = plot_change(before, after, ranges, "Change")
     
     axis, = figure.axes
     assert len(axis.patches) == 4

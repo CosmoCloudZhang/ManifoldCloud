@@ -6,11 +6,12 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
+from matplotlib.colors import to_rgb
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator
 from numpy.typing import ArrayLike, NDArray
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.stats import ks_2samp
 
 from manifoldcloud.core.plotting import (
@@ -20,13 +21,15 @@ from manifoldcloud.core.plotting import (
     change_size,
     corner_size,
     figure_size,
+    text_scale,
+    text_sizes,
 )
 
 COLOURS = ("u-g", "g-r", "r-i", "i-z", "z-y")
-PHOTOMETRY = ("z", "i", *COLOURS)
+PHOTOMETRY = ("z_true", "i", *COLOURS)
 STRUCTURE = ("log_a_hl", "axis_ratio")
-_LABELS = {
-    "z": r"$z$",
+LABELS = {
+    "z_true": r"$z_\mathrm{true}$",
     "i": r"$i$",
     **{colour: f"${colour}$" for colour in COLOURS},
     "log_a_hl": r"$\log_{10}(a/\mathrm{arcsec})$",
@@ -41,6 +44,16 @@ _RANGES = {
     "log_a_hl": (-1.3, 0.6),
     "axis_ratio": (0.0, 1.0),
 }
+# A corner panel measures density in cells and colours the outer galaxies in finer cells.
+_DENSITY_CELLS = 60
+_COLOUR_CELLS = 4 * _DENSITY_CELLS
+_GALAXY_OPACITY = 0.3
+# Enclosed share, line style, width in points and dash cap of each contour, before text_scale.
+_CONTOURS = (
+    (0.75, "solid", 1.1, "butt"),
+    (0.50, (0, (4.5, 2.0)), 1.1, "butt"),
+    (0.25, (0, (0.01, 1.7)), 1.6, "round"),
+)
 
 type Tables = Mapping[str, pd.DataFrame]
 type Quantities = Mapping[str, tuple[str, tuple[float, float]]]
@@ -65,12 +78,12 @@ def quantities(
         Quantity names in the requested order, each with a mathematical label and its lower and upper plot limits.
     """
     ranges = {
-        "z": (config.selection.z_min, config.selection.z_max),
+        "z_true": (config.selection.z_min, config.selection.z_max),
         "i": (config.selection.i_min, config.cuts.year1_i),
         **_RANGES,
     }
     names = (*PHOTOMETRY, *STRUCTURE) if names is None else names
-    return {name: (_LABELS[name], ranges[name]) for name in names}
+    return {name: (LABELS[name], ranges[name]) for name in names}
 
 
 def comparison_table(
@@ -108,7 +121,7 @@ def comparison_table(
         band: np.asarray(values, dtype=np.float64)
         for band, values in magnitudes.items()
     }
-    columns = {"z": np.asarray(redshift, dtype=np.float64), "i": bands["i"]}
+    columns = {"z_true": np.asarray(redshift, dtype=np.float64), "i": bands["i"]}
     with np.errstate(divide="ignore", invalid="ignore"):
         for colour in COLOURS:
             blue, red = colour.split("-")
@@ -121,7 +134,27 @@ def comparison_table(
     return pd.DataFrame(columns, copy=False)
 
 
-def in_window(
+def cuts_label(config: SimpleNamespace) -> str:
+    """Write the magnitude and redshift cuts in the notation of the figures.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Settings with the bright, faint and redshift limits.
+
+    Returns
+    -------
+    str
+        The two cuts as mathematical text, with the redshift written as the true redshift.
+    """
+    limits = config.selection
+    return (
+        f"${limits.i_min:g} < i < {config.cuts.year1_i:g}$, "
+        rf"${limits.z_min:g} < z_\mathrm{{true}} < {limits.z_max:g}$"
+    )
+
+
+def passes_cuts(
     magnitude: ArrayLike,
     redshift: ArrayLike,
     config: SimpleNamespace,
@@ -140,7 +173,7 @@ def in_window(
     Returns
     -------
     numpy.typing.NDArray[numpy.bool_]
-        True for each galaxy inside the window, shape (rows,).
+        True for each galaxy that passes all four cuts, shape (rows,).
     """
     magnitude = np.asarray(magnitude)
     redshift = np.asarray(redshift)
@@ -232,14 +265,17 @@ def plot_numbers(tables: Tables, config: SimpleNamespace, title: str) -> Figure:
     matplotlib.figure.Figure
         Two panels with redshift counts per square arcminute per unit redshift and i counts per square degree per magnitude.
     """
-    limits = quantities(config, ("z", "i"))
+    limits = quantities(config, ("z_true", "i"))
     area = config.diffsky.area_deg2
     figure = Figure(figsize=figure_size(columns=2), layout="constrained")
     panels = figure.subplots(1, 2)
     for axis, (name, width, area_unit, ylabel) in zip(
         panels,
         (
-            ("z", 0.05, area * 3600, "Galaxies per square arcminute per unit redshift"),
+            (
+                "z_true", 0.05, area * 3600,
+                "Galaxies per square arcminute per unit redshift",
+            ),
             ("i", 0.25, area, "Galaxies per square degree per magnitude"),
         ),
     ):
@@ -289,100 +325,194 @@ def enclosing_levels(
     return densities[np.searchsorted(cumulative, targets * cumulative[-1])]
 
 
+def _cell_indices(
+    values: ArrayLike,
+    limits: tuple[float, float],
+    cells: int,
+) -> NDArray[np.int64]:
+    """Find the cell that holds each value between two limits.
+
+    Arguments
+    ---------
+    values : numpy.typing.ArrayLike
+        Values of one quantity, shape (rows,).
+    limits : tuple[float, float]
+        Lower and upper limits of the range.
+    cells : int
+        Number of equal cells between the limits.
+
+    Returns
+    -------
+    numpy.typing.NDArray[numpy.int64]
+        Cell number of each value, shape (rows,). A value at the upper limit belongs to the last cell. A value outside the limits, or one that is not finite, gets -1.
+    """
+    values = np.asarray(values, dtype=np.float64)
+    lower, upper = limits
+    with np.errstate(invalid="ignore"):
+        inside = (values >= lower) & (values <= upper)
+        indices = np.floor((values - lower) / (upper - lower) * cells)
+    indices = np.minimum(indices, cells - 1)
+    return np.where(inside, indices, -1).astype(np.int64)
+
+
+def _panel_counts(
+    x_cells: NDArray[np.int64],
+    y_cells: NDArray[np.int64],
+) -> NDArray[np.int64]:
+    """Count the galaxies of one catalogue in each colour cell of a panel.
+
+    Arguments
+    ---------
+    x_cells : numpy.typing.NDArray[numpy.int64]
+        Colour cell of each galaxy along the horizontal quantity, shape (rows,).
+    y_cells : numpy.typing.NDArray[numpy.int64]
+        Colour cell of each galaxy along the vertical quantity, shape (rows,).
+
+    Returns
+    -------
+    numpy.typing.NDArray[numpy.int64]
+        Counts with the horizontal quantity first, shape (_COLOUR_CELLS, _COLOUR_CELLS). A galaxy outside either range is left out.
+    """
+    inside = (x_cells >= 0) & (y_cells >= 0)
+    flat = x_cells[inside] * _COLOUR_CELLS + y_cells[inside]
+    counts = np.bincount(flat, minlength=_COLOUR_CELLS**2)
+    return counts.reshape(_COLOUR_CELLS, _COLOUR_CELLS)
+
+
+def contour_layers(
+    counts: ArrayLike,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.int64]]:
+    """Split one catalogue's panel into a contoured density and its outer galaxies.
+
+    Arguments
+    ---------
+    counts : numpy.typing.ArrayLike
+        Galaxies in each colour cell, shape (_COLOUR_CELLS, _COLOUR_CELLS).
+
+    Returns
+    -------
+    tuple[numpy.typing.NDArray[numpy.float64], numpy.typing.NDArray[numpy.float64], numpy.typing.NDArray[numpy.int64]]
+        The smoothed density in the density cells, shape (_DENSITY_CELLS, _DENSITY_CELLS). The density thresholds that enclose 75%, 50% and 25% of the galaxies, shape (3,). The counts of the galaxies outside the 75% contour in each colour cell, with the shape of the input.
+
+    Notes
+    -----
+    The density is interpolated to the centres of the colour cells before it is compared with the 75% threshold. The outer galaxies therefore end at the drawn contour and not at the edges of the coarser density cells.
+    """
+    counts = np.asarray(counts, dtype=np.int64)
+    factor = _COLOUR_CELLS // _DENSITY_CELLS
+    coarse = counts.reshape(_DENSITY_CELLS, factor, _DENSITY_CELLS, factor)
+    densities = gaussian_filter(coarse.sum(axis=(1, 3)).astype(np.float64), 1.0)
+    levels = enclosing_levels(densities, [share for share, *_ in _CONTOURS])
+    centres = (np.arange(_COLOUR_CELLS) + 0.5) / factor - 0.5
+    fine = map_coordinates(
+        densities,
+        np.meshgrid(centres, centres, indexing="ij"),
+        order=1,
+        mode="nearest",
+    )
+    return densities, levels, np.where(fine < levels[0], counts, 0)
+
+
+def blend_counts(counts: Mapping[str, ArrayLike]) -> NDArray[np.float64]:
+    """Colour each cell by the galaxies that the catalogues put in it.
+
+    Arguments
+    ---------
+    counts : collections.abc.Mapping[str, numpy.typing.ArrayLike]
+        Galaxy counts keyed by catalogue name, all of one shape.
+
+    Returns
+    -------
+    numpy.typing.NDArray[numpy.float64]
+        Red, green, blue and opacity for each cell, with the shape of the counts and a last axis of four. An empty cell is transparent.
+
+    Notes
+    -----
+    The result is the picture that overlapping points converge to when every galaxy is drawn as a point of opacity _GALAXY_OPACITY in random order. The colour is the mean of the catalogue colours weighted by the counts, and n galaxies give an opacity of 1 - (1 - _GALAXY_OPACITY)**n.
+    """
+    arrays = {
+        name: np.asarray(values, dtype=np.float64) for name, values in counts.items()
+    }
+    total = sum(arrays.values())
+    mixed = sum(
+        values[..., np.newaxis] * np.array(to_rgb(CATALOGUE_COLOURS[name]))
+        for name, values in arrays.items()
+    )
+    filled = total[..., np.newaxis] > 0
+    colour = np.ones_like(mixed)
+    np.divide(mixed, total[..., np.newaxis], out=colour, where=filled)
+    opacity = 1.0 - (1.0 - _GALAXY_OPACITY) ** total
+    return np.concatenate((colour, opacity[..., np.newaxis]), axis=-1)
+
+
 def _corner_panel(
     axis: Axes,
-    tables: Tables,
-    sampled: Tables,
+    cells: Mapping[str, Mapping[str, NDArray[np.int64]]],
     names: tuple[str, str],
-    edges: tuple[NDArray[np.float64], NDArray[np.float64]],
-    rng: np.random.Generator,
+    limits: tuple[tuple[float, float], tuple[float, float]],
+    scale: float,
 ) -> None:
-    """Draw the outer points and enclosing contours in one lower panel.
+    """Draw the outer galaxies and the enclosing contours in one lower panel.
 
     Arguments
     ---------
     axis : matplotlib.axes.Axes
         Axis for the pair of quantities.
-    tables : Mapping[str, pandas.DataFrame]
-        Full comparison table for each catalogue.
-    sampled : Mapping[str, pandas.DataFrame]
-        The same random selection of rows for every panel.
+    cells : collections.abc.Mapping[str, collections.abc.Mapping[str, numpy.typing.NDArray[numpy.int64]]]
+        Colour cell of every galaxy, keyed by catalogue and then by quantity.
     names : tuple[str, str]
         Column names for the horizontal and vertical quantities.
-    edges : tuple of numpy.typing.NDArray[numpy.float64]
-        Bin edges for the horizontal and vertical quantities.
-    rng : numpy.random.Generator
-        Generator for shuffling the two colours of points together.
+    limits : tuple[tuple[float, float], tuple[float, float]]
+        Plot range of the horizontal and then of the vertical quantity.
+    scale : float
+        Factor applied to the line widths of the contours.
     """
     x_name, y_name = names
-    x_edges, y_edges = edges
+    (x_lower, x_upper), (y_lower, y_upper) = limits
+    outer = {}
     contours = {}
-    point_groups = []
-    point_colours = []
     for catalogue, colour in CATALOGUE_COLOURS.items():
-        table = tables[catalogue]
-        counts, _, _ = np.histogram2d(table[x_name], table[y_name], bins=edges)
+        counts = _panel_counts(cells[catalogue][x_name], cells[catalogue][y_name])
         if not counts.any():
             continue
-        densities = gaussian_filter(counts, 1.0)
-        levels = enclosing_levels(densities, (0.25, 0.50, 0.75))
+        densities, levels, outer[catalogue] = contour_layers(counts)
         contours[colour] = densities, levels
-        
-        drawn = sampled[catalogue]
-        x = drawn[x_name].to_numpy()
-        y = drawn[y_name].to_numpy()
-        in_range = (
-            (x >= x_edges[0]) & (x <= x_edges[-1])
-            & (y >= y_edges[0]) & (y <= y_edges[-1])
-        )
-        x, y = x[in_range], y[in_range]
-        x_cell = np.searchsorted(x_edges, x, side="right") - 1
-        y_cell = np.searchsorted(y_edges, y, side="right") - 1
-        x_cell = np.minimum(x_cell, len(x_edges) - 2)
-        y_cell = np.minimum(y_cell, len(y_edges) - 2)
-        outside = densities[x_cell, y_cell] < levels[-1]
-        point_groups.append(np.column_stack((x[outside], y[outside])))
-        point_colours.append(np.repeat(colour, np.count_nonzero(outside)))
     
-    if point_groups:
-        points = np.concatenate(point_groups)
-        colours = np.concatenate(point_colours)
-        order = rng.permutation(len(points))
-        axis.scatter(
-            points[order, 0],
-            points[order, 1],
-            c=colours[order],
-            s=1.2,
-            alpha=0.45,
-            linewidths=0,
-            edgecolors="none",
-            rasterized=True,
+    if outer:
+        # The image has one row per vertical cell, so the two cell axes swap.
+        axis.imshow(
+            blend_counts(outer).transpose(1, 0, 2),
+            extent=(x_lower, x_upper, y_lower, y_upper),
+            origin="lower",
+            aspect="auto",
+            interpolation="nearest",
             zorder=1,
         )
     
-    centres = ((x_edges[:-1] + x_edges[1:]) / 2, (y_edges[:-1] + y_edges[1:]) / 2)
-    widths = np.array([1.6, 1.1, 0.7])
+    centres = [
+        lower + (np.arange(_DENSITY_CELLS) + 0.5) * (upper - lower) / _DENSITY_CELLS
+        for lower, upper in limits
+    ]
     for colour, (densities, levels) in contours.items():
-        # Coincident levels share a line and keep the width of the inner contour.
-        unique_levels, first = np.unique(levels, return_index=True)
-        axis.contour(
-            *centres,
-            densities.T,
-            levels=unique_levels,
-            colors=[colour],
-            linewidths=widths[first],
-            linestyles="solid",
-            zorder=2,
-        )
+        # Coincident levels share a line and keep the style of the inner contour.
+        drawn = set()
+        for level, (_, style, width, cap) in reversed(list(zip(levels, _CONTOURS))):
+            if level in drawn:
+                continue
+            drawn.add(level)
+            contour = axis.contour(
+                *centres,
+                densities.T,
+                levels=[level],
+                colors=[colour],
+                linewidths=scale * width,
+                linestyles=[style],
+                zorder=2,
+            )
+            contour.set_capstyle(cap)
 
 
-def plot_corner(
-    tables: Tables,
-    quantities: Quantities,
-    title: str,
-    points: int = 8000,
-    seed: int = 0,
-) -> Figure:
+def plot_corner(tables: Tables, quantities: Quantities, title: str) -> Figure:
     """Draw the catalogue distributions and contours on the lower triangle.
 
     Arguments
@@ -393,35 +523,30 @@ def plot_corner(
         Column names in display order, each with a mathematical label and range.
     title : str
         Stage and rule to put above the panels.
-    points : int, default 8000
-        Maximum number of galaxies drawn from each catalogue for the outer points.
-    seed : int, default 0
-        Random seed for selecting and shuffling the displayed galaxies.
 
     Returns
     -------
     matplotlib.figure.Figure
         Figure with the diagonal distributions and the two-dimensional comparisons.
+
+    Notes
+    -----
+    In each lower panel a solid, a dashed and a dotted line enclose 75%, 50% and 25% of each catalogue's galaxies inside the displayed ranges. Every galaxy outside its own catalogue's solid line is drawn, and where the two catalogues overlap their colours blend in proportion to their numbers. Text and line widths grow with the width of the figure.
     """
     names = tuple(quantities)
     width, height = corner_size(len(names))
+    scale = text_scale(width)
+    sizes = text_sizes(width)
     figure = Figure(figsize=(width, height))
     axes = figure.subplots(len(names), len(names), squeeze=False)
-    edges = {
-        name: np.linspace(*limits, 61)
-        for name, (_, limits) in quantities.items()
-    }
-    rng = np.random.default_rng(seed)
-    sampled = {
-        catalogue: tables[catalogue].iloc[
-            rng.choice(
-                len(tables[catalogue]),
-                min(points, len(tables[catalogue])),
-                replace=False,
-            )
-        ]
+    cells = {
+        catalogue: {
+            name: _cell_indices(tables[catalogue][name], limits, _COLOUR_CELLS)
+            for name, (_, limits) in quantities.items()
+        }
         for catalogue in CATALOGUE_LABELS
     }
+    factor = _COLOUR_CELLS // _DENSITY_CELLS
     
     for row, y_name in enumerate(names):
         y_label, y_limits = quantities[y_name]
@@ -431,74 +556,85 @@ def plot_corner(
             if column > row:
                 axis.set_visible(False)
                 continue
-            axis.set_xlim(x_limits)
-            axis.xaxis.set_major_locator(MaxNLocator(nbins=4, prune="both"))
-            axis.tick_params(labelbottom=row == len(names) - 1)
             if row == len(names) - 1:
-                axis.set_xlabel(x_label)
+                axis.set_xlabel(x_label, fontsize=sizes["label"])
             
             if row == column:
+                edges = np.linspace(*x_limits, _DENSITY_CELLS + 1)
                 for catalogue, colour in CATALOGUE_COLOURS.items():
-                    counts, _ = np.histogram(tables[catalogue][x_name], edges[x_name])
+                    inside = cells[catalogue][x_name]
+                    inside = inside[inside >= 0] // factor
+                    counts = np.bincount(inside, minlength=_DENSITY_CELLS)
                     total = counts.sum()
                     density = counts
                     if total:
-                        density = counts / (total * np.diff(edges[x_name]))
-                    axis.stairs(density, edges[x_name], color=colour)
+                        density = counts / (total * np.diff(edges))
+                    axis.stairs(density, edges, color=colour)
                 axis.tick_params(labelleft=False)
-                continue
+            else:
+                _corner_panel(
+                    axis, cells, (x_name, y_name), (x_limits, y_limits), scale,
+                )
+                axis.set_ylim(y_limits)
+                axis.yaxis.set_major_locator(MaxNLocator(nbins=4, prune="both"))
+                axis.tick_params(labelleft=column == 0)
+                if column == 0:
+                    axis.set_ylabel(y_label, fontsize=sizes["label"])
             
-            _corner_panel(
-                axis,
-                tables,
-                sampled,
-                (x_name, y_name),
-                (edges[x_name], edges[y_name]),
-                rng,
+            axis.set_xlim(x_limits)
+            axis.xaxis.set_major_locator(MaxNLocator(nbins=4, prune="both"))
+            axis.tick_params(
+                labelbottom=row == len(names) - 1, labelsize=sizes["tick"],
             )
-            axis.set_ylim(y_limits)
-            axis.yaxis.set_major_locator(MaxNLocator(nbins=4, prune="both"))
-            axis.tick_params(labelleft=column == 0)
-            if column == 0:
-                axis.set_ylabel(y_label)
     
     handles = [
-        Line2D([], [], color=CATALOGUE_COLOURS[catalogue], label=label)
-        for catalogue, label in CATALOGUE_LABELS.items()
+        Line2D(
+            [], [], color=colour, linewidth=scale * 1.5, label=CATALOGUE_LABELS[name],
+        )
+        for name, colour in CATALOGUE_COLOURS.items()
     ]
     if len(names) > 1:
         handles.extend(
-            Line2D([], [], color="black", linewidth=width, label=f"{fraction}%")
-            for fraction, width in ((25, 1.6), (50, 1.1), (75, 0.7))
+            Line2D(
+                [],
+                [],
+                color="black",
+                linestyle=style,
+                linewidth=scale * line_width,
+                dash_capstyle=cap,
+                label=f"{share:.0%}",
+            )
+            for share, style, line_width, cap in reversed(_CONTOURS)
         )
         handles.append(
             Line2D(
                 [],
                 [],
-                color="black",
-                marker=".",
-                markersize=4,
-                alpha=0.45,
+                color="0.35",
+                marker="s",
+                markersize=scale * 6,
                 linestyle="none",
-                label=f"outside 75% (of {points:,} drawn)",
+                label="all galaxies outside 75%",
             )
         )
     legend_columns = len(handles) if len(names) >= 4 else 2
     top_margin = 0.9 if len(names) >= 4 or len(names) == 1 else 1.25
-    figure.suptitle(title, y=1 - 0.12 / height)
+    figure.suptitle(title, y=1 - scale * 0.12 / height, fontsize=sizes["title"])
     figure.legend(
         handles=handles,
         loc="upper center",
-        bbox_to_anchor=(0.5, 1 - 0.42 / height),
+        bbox_to_anchor=(0.5, 1 - scale * 0.42 / height),
         ncols=legend_columns,
         borderaxespad=0,
         columnspacing=1.1,
+        handlelength=2.8,
+        fontsize=sizes["legend"],
     )
     figure.subplots_adjust(
-        left=0.75 / width,
+        left=scale * 0.75 / width,
         right=1 - 0.2 / width,
-        bottom=0.65 / height,
-        top=1 - top_margin / height,
+        bottom=scale * 0.65 / height,
+        top=1 - scale * top_margin / height,
         wspace=0.05,
         hspace=0.05,
     )
@@ -691,7 +827,7 @@ def plot_mismatch(stages: Mapping[str, pd.DataFrame]) -> Figure:
             linewidth=1.4,
             label=stage.capitalize(),
         )
-    axis.set_xticks(x, [_LABELS[name] for name in names], rotation=35, ha="right")
+    axis.set_xticks(x, [LABELS[name] for name in names], rotation=35, ha="right")
     axis.set_ylabel("Kolmogorov–Smirnov distance")
     axis.legend()
     return figure

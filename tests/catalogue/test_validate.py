@@ -238,18 +238,18 @@ def comparison_config() -> SimpleNamespace:
     return config
 
 
-def test_stage_tables_apply_stage_windows_and_include_structure(
+def test_stage_tables_apply_stage_cuts_and_include_structure(
     comparison_files: dict[str, Path],
     comparison_config: SimpleNamespace,
 ) -> None:
-    """Each stage uses its matching magnitude columns, window and sample flag.
+    """Each stage uses its matching magnitude columns, cuts and sample flag.
 
     Arguments
     ---------
     comparison_files : dict[str, Path]
         Two fabricated combined catalogue paths.
     comparison_config : SimpleNamespace
-        Settings for magnitude and redshift windows.
+        Settings for the magnitude and redshift cuts.
     """
     stages = stage_tables(comparison_files, comparison_config)
     memberships = {
@@ -266,7 +266,7 @@ def test_stage_tables_apply_stage_windows_and_include_structure(
         for catalogue, (redshift, magnitude) in catalogues:
             table = stages[stage][catalogue]
             assert tuple(table.columns) == (*PHOTOMETRY, *STRUCTURE)
-            assert table["z"].tolist() == pytest.approx(redshift)
+            assert table["z_true"].tolist() == pytest.approx(redshift)
             assert table["i"].tolist() == magnitude
             assert (table["u-g"] == 1.0).all()
             assert (table["axis_ratio"] == 0.5).all()
@@ -297,7 +297,7 @@ def test_compare_stages_reports_counts_means_and_worked_distance(
     assert noiseless["catalogues"]["flagship"]["mean_redshift"] == 0.375
     assert noiseless["catalogues"]["diffsky"]["mean_redshift"] == 0.625
     # At z=0.25 the first empirical CDF is 1/2 and the second is 0.
-    assert noiseless["mismatch"]["z"] == {
+    assert noiseless["mismatch"]["z_true"] == {
         "flagship_median": 0.375,
         "diffsky_median": 0.625,
         "median_difference": -0.25,
@@ -317,7 +317,7 @@ def test_composition_counts_row_types_in_each_stage(
     comparison_files : dict[str, Path]
         Two fabricated combined catalogue paths.
     comparison_config : SimpleNamespace
-        Settings for magnitude and redshift windows.
+        Settings for the magnitude and redshift cuts.
     """
     result = composition(comparison_files, comparison_config)
     stages = ("all", "noiseless", "observed", "sample")

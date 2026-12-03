@@ -32,12 +32,14 @@ from manifoldcloud.catalogue.selection import (
 )
 from manifoldcloud.core.comparison import (
     COLOURS,
+    LABELS,
     PHOTOMETRY,
     STRUCTURE,
     Tables,
     comparison_table,
-    in_window,
+    cuts_label,
     mismatch,
+    passes_cuts,
     plot_corner,
     plot_mismatch,
     plot_numbers,
@@ -439,7 +441,7 @@ def _stage_masks(
     table : pandas.DataFrame
         Rows with true redshift, noiseless and observed i and the stored sample flag.
     config : types.SimpleNamespace
-        Magnitude and redshift limits of the comparison window.
+        Magnitude and redshift limits of the comparison cuts.
 
     Returns
     -------
@@ -448,8 +450,8 @@ def _stage_masks(
     """
     redshift = table["z_true"]
     return {
-        "noiseless": in_window(table["mag_i"], redshift, config),
-        "observed": in_window(table["mag_i_obs"], redshift, config),
+        "noiseless": passes_cuts(table["mag_i"], redshift, config),
+        "observed": passes_cuts(table["mag_i_obs"], redshift, config),
         "sample": table["sample"].to_numpy(dtype=bool),
     }
 
@@ -465,7 +467,7 @@ def stage_tables(
     paths : collections.abc.Mapping[str, str | Path]
         Combined HDF5 paths keyed by catalogue name.
     config : types.SimpleNamespace
-        Magnitude and redshift limits of the comparison window.
+        Magnitude and redshift limits of the comparison cuts.
 
     Returns
     -------
@@ -523,7 +525,7 @@ def compare_stages(
             name: {
                 "rows": len(table),
                 "density": len(table) / area_arcmin2,
-                "mean_redshift": _mean_redshift(table["z"].to_numpy()),
+                "mean_redshift": _mean_redshift(table["z_true"].to_numpy()),
             }
             for name, table in tables.items()
         }
@@ -548,7 +550,7 @@ def composition(
     paths : collections.abc.Mapping[str, str | Path]
         Combined HDF5 paths keyed by catalogue name.
     config : types.SimpleNamespace
-        Magnitude and redshift limits of the comparison window.
+        Magnitude and redshift limits of the comparison cuts.
 
     Returns
     -------
@@ -875,7 +877,7 @@ def plot_redshift_reference(
     reference = reference_redshift_distribution(redshift, z_min=z_min, z_max=z_max)
     axis.plot(redshift, reference, color="black", label="Rubin Year 1")
     axis.set(
-        xlabel=r"$z$",
+        xlabel=LABELS["z_true"],
         ylabel="Galaxies per square arcminute\nper unit redshift",
         xlim=(z_min, z_max),
     )
@@ -902,18 +904,14 @@ def plot_comparison(
     dict[str, matplotlib.figure.Figure]
         The standard count and corner figures, with the distances by stage.
     """
-    limits = config.selection
-    rule = (
-        f"{limits.i_min:g} < i < {config.cuts.year1_i:g}, "
-        f"{limits.z_min:g} < z < {limits.z_max:g}"
-    )
+    rule = cuts_label(config)
     titles = {
-        "noiseless": f"Noiseless window ({rule})",
-        "observed": f"Observed window ({rule})",
-        "sample": "Lensing sample (observed window and lensing cuts)",
+        "noiseless": f"Noiseless ({rule})",
+        "observed": f"Observed ({rule})",
+        "sample": "Lensing sample",
     }
     photometry = quantities(config, PHOTOMETRY)
-    structure = quantities(config, ("z", "i", *STRUCTURE))
+    structure = quantities(config, ("z_true", "i", *STRUCTURE))
     figures = {}
     for stage, title in titles.items():
         tables = stages[stage]

@@ -8,6 +8,7 @@ import pytest
 from matplotlib.figure import Figure
 
 from manifoldcloud.core.plotting import (
+    CATALOGUE_COLOURS,
     STYLE_PATH,
     apply_style,
     change_size,
@@ -16,6 +17,8 @@ from manifoldcloud.core.plotting import (
     plot_style,
     save_pdf,
     style_parameters,
+    text_scale,
+    text_sizes,
 )
 
 
@@ -82,6 +85,22 @@ def test_figure_sizes_follow_panel_settings() -> None:
     assert figure_size(2, 3) == pytest.approx((16.8, 8.8))
     assert corner_size(7) == pytest.approx((16.8, 16.8))
     assert change_size(5) == pytest.approx((21.0, 3.6))
+
+
+def test_text_grows_with_figures_wider_than_two_panels() -> None:
+    """Text keeps its size up to two panels and grows in proportion beyond."""
+    assert text_scale(4.8) == 1.0
+    assert text_scale(11.2) == pytest.approx(1.0)
+    assert text_scale(16.8) == pytest.approx(1.5)
+    assert text_sizes(9.6) == {"label": 14, "tick": 12, "legend": 11, "title": 16}
+    assert text_sizes(16.8) == pytest.approx(
+        {"label": 21.0, "tick": 18.0, "legend": 16.5, "title": 24.0},
+    )
+
+
+def test_catalogue_colours_are_dark_cyan_and_dark_orange() -> None:
+    """Flagship 2 is drawn in dark cyan and Diffsky in dark orange."""
+    assert CATALOGUE_COLOURS == {"flagship": "darkcyan", "diffsky": "darkorange"}
 
 
 def test_style_rejects_missing_latex_tools(

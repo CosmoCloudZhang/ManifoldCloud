@@ -14,7 +14,7 @@ from manifoldcloud.core.config import CONFIG_DIR
 
 STYLE_PATH = CONFIG_DIR / "figures.toml"
 CATALOGUE_LABELS = {"flagship": "Flagship 2", "diffsky": "Diffsky"}
-CATALOGUE_COLOURS = {"flagship": "#0072B2", "diffsky": "#D55E00"}
+CATALOGUE_COLOURS = {"flagship": "darkcyan", "diffsky": "darkorange"}
 STAGE_COLOURS = {
     "noiseless": "#7F7F7F",
     "observed": "#56B4E9",
@@ -176,6 +176,54 @@ def corner_size(
     """
     side = quantities * _settings(config_path)["figure"]["corner_panel"]
     return side, side
+
+
+def text_scale(width: float, config_path: str | Path = STYLE_PATH) -> float:
+    """Return the factor by which text and lines grow on a wide figure.
+
+    Arguments
+    ---------
+    width : float
+        Figure width in inches.
+    config_path : str | Path, default STYLE_PATH
+        Path to the figure settings.
+
+    Returns
+    -------
+    float
+        Figure width divided by the width of two standard panels, and never below one.
+
+    Notes
+    -----
+    A notebook shrinks every wide figure to the width of its cell. Text that keeps its size in points then shrinks with the figure, so a figure wider than the standard two-panel figure needs larger text to read at the same size on screen.
+    """
+    reference = 2 * _settings(config_path)["figure"]["panel_width"]
+    return max(1.0, width / reference)
+
+
+def text_sizes(width: float, config_path: str | Path = STYLE_PATH) -> dict[str, float]:
+    """Return the font sizes for a figure of the given width.
+
+    Arguments
+    ---------
+    width : float
+        Figure width in inches.
+    config_path : str | Path, default STYLE_PATH
+        Path to the figure settings.
+
+    Returns
+    -------
+    dict[str, float]
+        Sizes in points for the axis labels, tick labels, legend and figure title, keyed by label, tick, legend and title.
+    """
+    font = _settings(config_path)["font"]
+    scale = text_scale(width, config_path)
+    return {
+        "label": scale * font["label_size"],
+        "tick": scale * font["tick_size"],
+        "legend": scale * font["legend_size"],
+        "title": scale * font["figure_title_size"],
+    }
 
 
 def change_size(

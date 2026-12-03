@@ -41,7 +41,7 @@ noise_flagship = 42
 noise_diffsky = 43
 
 [selection]
-# This bright limit also opens the window of every comparison.
+# This bright limit is also the bright cut of every comparison.
 i_min = 16.0
 z_min = 0.0
 z_max = 3.0
