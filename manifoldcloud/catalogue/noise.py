@@ -45,7 +45,7 @@ def add_noise(
     Arguments
     ---------
     table : pandas.DataFrame
-        Galaxy rows with noiseless Rubin magnitudes in mag and major and minor half-light axes in arcseconds.
+        Galaxy rows with original Rubin magnitudes in mag and major and minor half-light axes in arcseconds.
     random_state : int | numpy.random.Generator
         Reproducible seed or existing random generator for the photometry model.
     model : photerr.LsstErrorModel | None, default None
@@ -79,7 +79,7 @@ def observe(
     Arguments
     ---------
     table : pandas.DataFrame
-        Galaxy rows with noiseless Rubin magnitudes in mag and major and minor half-light axes in arcseconds.
+        Galaxy rows with original Rubin magnitudes in mag and major and minor half-light axes in arcseconds.
     seed : int
         Seed for the catalogue-wide generator.
     model : photerr.LsstErrorModel | None, default None

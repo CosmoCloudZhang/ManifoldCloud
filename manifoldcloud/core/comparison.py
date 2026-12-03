@@ -33,6 +33,10 @@ LABELS = {
     "i": r"$i$",
     **{colour: f"${colour}$" for colour in COLOURS},
     "log_a_hl": r"$\log_{10}(a/\mathrm{arcsec})$",
+    # The symbols of the lensing quantities follow Zhang et al. (2026).
+    "snr": r"Signal-to-noise ratio $\mu$",
+    "resolution": r"Squared size ratio $\eta$",
+    "shape_noise": r"Shear noise $\sigma_\gamma$",
     "axis_ratio": r"$b/a$",
 }
 _RANGES = {
@@ -164,7 +168,7 @@ def passes_cuts(
     Arguments
     ---------
     magnitude : numpy.typing.ArrayLike
-        Noiseless or observed i magnitudes, shape (rows,).
+        Original or observed i magnitudes, shape (rows,).
     redshift : numpy.typing.ArrayLike
         True redshifts, shape (rows,).
     config : types.SimpleNamespace
@@ -806,7 +810,7 @@ def plot_mismatch(stages: Mapping[str, pd.DataFrame]) -> Figure:
     Arguments
     ---------
     stages : collections.abc.Mapping[str, pandas.DataFrame]
-        Mismatch tables for the noiseless, observed and sample stages.
+        Mismatch tables for the original, observed and sample stages.
 
     Returns
     -------

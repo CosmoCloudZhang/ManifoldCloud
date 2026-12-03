@@ -18,7 +18,7 @@ def _catalogue(
     Arguments
     ---------
     magnitudes : list[float] | np.ndarray
-        Noiseless magnitudes in mag, shape (rows,).
+        Original magnitudes in mag, shape (rows,).
     a_hl : float | list[float] | np.ndarray, default 0.3
         Major half-light axis in arcsec, given as one value or one per row.
     b_hl : float | list[float] | np.ndarray, default 0.2
@@ -27,7 +27,7 @@ def _catalogue(
     Returns
     -------
     pd.DataFrame
-        Fabricated noiseless magnitudes, half-light axes and row identifiers.
+        Fabricated original magnitudes, half-light axes and row identifiers.
     """
     n = len(magnitudes)
     return pd.DataFrame(

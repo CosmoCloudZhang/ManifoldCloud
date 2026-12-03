@@ -15,10 +15,11 @@ from manifoldcloud.core.config import CONFIG_DIR
 STYLE_PATH = CONFIG_DIR / "figures.toml"
 CATALOGUE_LABELS = {"flagship": "Flagship 2", "diffsky": "Diffsky"}
 CATALOGUE_COLOURS = {"flagship": "darkcyan", "diffsky": "darkorange"}
+# The stages in pipeline order. Their colours belong to neither catalogue.
 STAGE_COLOURS = {
-    "noiseless": "#7F7F7F",
-    "observed": "#56B4E9",
-    "sample": "#009E73",
+    "original": "darkblue",
+    "observed": "darkmagenta",
+    "sample": "darkred",
 }
 
 

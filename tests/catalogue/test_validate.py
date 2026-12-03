@@ -209,14 +209,14 @@ def comparison_files(tmp_path: Path) -> dict[str, Path]:
             "sample": [True, True, False, False, False, False],
         },
     }
-    noiseless_i = np.array([21, 22, 25, 25, 16, 22], dtype=np.float32)
+    original_i = np.array([21, 22, 25, 25, 16, 22], dtype=np.float32)
     major = np.array([0.25, 0.5, 0.75, 1.0, 0.5, 1.0], dtype=np.float32)
     offsets = (2.0, 1.0, 0.5, 0.0, -0.25, -0.5)
     for catalogue, columns in rows.items():
         frame = pd.DataFrame(columns)
         observed_i = frame.pop("observed_i").to_numpy(dtype=np.float32)
         for band, offset in zip("ugrizy", offsets, strict=True):
-            frame[f"mag_{band}"] = noiseless_i + offset
+            frame[f"mag_{band}"] = original_i + offset
             frame[f"mag_{band}_obs"] = observed_i + offset
         frame = frame.assign(
             a_hl=major,
@@ -255,7 +255,7 @@ def test_stage_tables_apply_stage_cuts_and_include_structure(
     """
     stages = stage_tables(comparison_files, comparison_config)
     memberships = {
-        "noiseless": (([0.25, 0.5], [21, 22]), ([0.5, 0.75], [21, 22])),
+        "original": (([0.25, 0.5], [21, 22]), ([0.5, 0.75], [21, 22])),
         "observed": (
             ([0.25, 0.6, 1.25], [21, 23, 23]),
             ([0.5, 0.75, 1.25], [22, 23, 23]),
@@ -289,17 +289,17 @@ def test_compare_stages_reports_counts_means_and_worked_distance(
     """
     stages = stage_tables(comparison_files, comparison_config)
     summary = compare_stages(stages, comparison_config)
-    assert set(summary) == {"noiseless", "observed", "sample"}
+    assert set(summary) == {"original", "observed", "sample"}
     for stage, counts in summary.items():
         rows = 3 if stage == "observed" else 2
         for record in counts["catalogues"].values():
             assert record["rows"] == rows
             assert record["density"] == pytest.approx(rows / 7200)
-    noiseless = summary["noiseless"]
-    assert noiseless["catalogues"]["flagship"]["mean_redshift"] == 0.375
-    assert noiseless["catalogues"]["diffsky"]["mean_redshift"] == 0.625
+    original = summary["original"]
+    assert original["catalogues"]["flagship"]["mean_redshift"] == 0.375
+    assert original["catalogues"]["diffsky"]["mean_redshift"] == 0.625
     # At z=0.25 the first empirical CDF is 1/2 and the second is 0.
-    assert noiseless["mismatch"]["z_true"] == {
+    assert original["mismatch"]["z_true"] == {
         "flagship_median": 0.375,
         "diffsky_median": 0.625,
         "median_difference": -0.25,
@@ -322,7 +322,7 @@ def test_composition_counts_row_types_in_each_stage(
         Settings for the magnitude and redshift cuts.
     """
     result = composition(comparison_files, comparison_config)
-    stages = ("all", "noiseless", "observed", "sample")
+    stages = ("all", "original", "observed", "sample")
     keys = ("centrals", "satellites", "synthetic", "max_p_merge")
     expected = {
         "flagship": (
@@ -490,9 +490,9 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
     figures_folder = outputs / "figures" / "data_validation"
     figures = sorted(figures_folder.glob("*.pdf"))
     assert {path.stem for path in figures} == {
-        "noiseless_numbers",
-        "noiseless_corner",
-        "noiseless_structure",
+        "original_numbers",
+        "original_corner",
+        "original_structure",
         "observed_numbers",
         "observed_corner",
         "sample_numbers",

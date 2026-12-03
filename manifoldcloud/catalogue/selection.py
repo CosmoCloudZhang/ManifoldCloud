@@ -13,7 +13,7 @@ from manifoldcloud.catalogue.noise import make_noise_model
 # Radial second moments of exponential and de Vaucouleurs profiles, respectively.
 DISK_RADIUS_FACTOR = 1.46
 BULGE_RADIUS_FACTOR = 4.66
-# Chang et al. (2013), equation 13, and the intrinsic dispersion in equation 9.
+# The coefficients a, b and c of equation 13 of Chang et al. (2013), and the intrinsic shape noise σ_ε of their equation 9.
 SHAPE_COEFFICIENTS = (1.58, 5.03, 0.39)
 INTRINSIC_SHAPE_NOISE = 0.26
 LENSING_BANDS = ("r", "i")
@@ -88,7 +88,7 @@ def lensing_quantities(
     table: pd.DataFrame,
     model: LsstErrorModel | SimpleNamespace | None = None,
 ) -> pd.DataFrame:
-    """Add the combined signal-to-noise, resolution and shape noise.
+    """Add the combined signal-to-noise ratio, squared size ratio and shear noise.
 
     Arguments
     ---------
@@ -104,7 +104,7 @@ def lensing_quantities(
 
     Notes
     -----
-    The two-band combination follows SOMZCloud/DATASET/Y1/OBSERVE.py with co-added photometry. The shape calculation uses equation 13 of Chang et al. (2013).
+    The two-band combination follows SOMZCloud/DATASET/Y1/OBSERVE.py with co-added photometry. The shear noise uses equation 13 of Chang et al. (2013). In the notation of Zhang et al. (2026) the three quantities are μ, η and σ_γ. They are stored in the columns snr, resolution and shape_noise.
     """
     model = make_noise_model() if model is None else model
     radius_squared = second_moment_radius(table)**2
@@ -238,7 +238,7 @@ def effective_density(shape_noise: ArrayLike, area_arcmin2: float) -> float:
     Arguments
     ---------
     shape_noise : numpy.typing.ArrayLike
-        Dimensionless shape-measurement noise for each selected galaxy, shape (rows,).
+        Dimensionless shear noise σ_γ for each selected galaxy, shape (rows,).
     area_arcmin2 : float
         Sky area in square arcminutes.
 

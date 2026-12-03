@@ -9,6 +9,7 @@ from matplotlib.figure import Figure
 
 from manifoldcloud.core.plotting import (
     CATALOGUE_COLOURS,
+    STAGE_COLOURS,
     STYLE_PATH,
     apply_style,
     change_size,
@@ -101,6 +102,16 @@ def test_text_grows_with_figures_wider_than_two_panels() -> None:
 def test_catalogue_colours_are_dark_cyan_and_dark_orange() -> None:
     """Flagship 2 is drawn in dark cyan and Diffsky in dark orange."""
     assert CATALOGUE_COLOURS == {"flagship": "darkcyan", "diffsky": "darkorange"}
+
+
+def test_stage_colours_follow_the_pipeline_and_avoid_the_catalogues() -> None:
+    """The three stages have their own colours, in pipeline order."""
+    assert STAGE_COLOURS == {
+        "original": "darkblue",
+        "observed": "darkmagenta",
+        "sample": "darkred",
+    }
+    assert not set(STAGE_COLOURS.values()) & set(CATALOGUE_COLOURS.values())
 
 
 def test_style_rejects_missing_latex_tools(

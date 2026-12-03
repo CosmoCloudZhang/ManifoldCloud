@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
-from matplotlib.colors import to_rgb
+from matplotlib.colors import to_rgb, to_rgba
 from matplotlib.contour import ContourSet
 from matplotlib.figure import Figure
 from matplotlib.patches import StepPatch
@@ -117,6 +117,13 @@ def test_redshift_labels_name_the_true_redshift(
     assert title == r"$16 < i < 24.1$, $0 < z_\mathrm{true} < 3$"
 
 
+def test_lensing_labels_use_the_symbols_of_the_paper() -> None:
+    """The three lensing quantities are labelled mu, eta and sigma_gamma."""
+    assert LABELS["snr"] == r"Signal-to-noise ratio $\mu$"
+    assert LABELS["resolution"] == r"Squared size ratio $\eta$"
+    assert LABELS["shape_noise"] == r"Shear noise $\sigma_\gamma$"
+
+
 def test_mismatch_compares_medians_and_cumulative_distributions() -> None:
     """Equal, disjoint and half-overlapping samples yield the expected distances."""
     uniform = np.linspace(0.0, 1.0, 1_000, endpoint=False) + 0.0005
@@ -155,7 +162,7 @@ def test_plot_numbers_draws_two_step_lines_per_panel(
         "flagship": pd.DataFrame({"z_true": [0.1, 0.3], "i": [18.0, 20.0]}),
         "diffsky": pd.DataFrame({"z_true": [0.2, 0.4], "i": [19.0, 21.0]}),
     }
-    figure = plot_numbers(tables, comparison_config, "Noiseless")
+    figure = plot_numbers(tables, comparison_config, "Original")
     
     assert isinstance(figure, Figure)
     assert len(figure.axes) == 2
@@ -181,7 +188,7 @@ def test_plot_corner_draws_the_two_lower_triangles(
     groups = ((PHOTOMETRY, 28), (("z_true", "i", *STRUCTURE), 10))
     for group, panels in groups:
         figure = plot_corner(
-            corner_tables, quantities(comparison_config, group), "Noiseless",
+            corner_tables, quantities(comparison_config, group), "Original",
         )
         assert sum(axis.get_visible() and axis.axison for axis in figure.axes) == panels
 
@@ -202,7 +209,7 @@ def test_corner_draws_one_blended_layer_and_three_line_styles(
     ranges = quantities(comparison_config, ("z_true", "i"))
     layers = []
     for _ in range(2):
-        figure = plot_corner(corner_tables, ranges, "Noiseless")
+        figure = plot_corner(corner_tables, ranges, "Original")
         axis = next(axis for axis in figure.axes if axis.images)
         image, = axis.images
         layers.append(np.asarray(image.get_array()))
@@ -257,13 +264,13 @@ def test_corner_text_grows_with_the_number_of_quantities(
     )
     for group, label, tick, title, width in expected:
         ranges = quantities(comparison_config, group)
-        figure = plot_corner(corner_tables, ranges, "Noiseless")
+        figure = plot_corner(corner_tables, ranges, "Original")
         corner = figure.axes[len(group) * (len(group) - 1)]
         assert corner.xaxis.label.get_size() == pytest.approx(label)
         assert corner.yaxis.label.get_size() == pytest.approx(label)
         assert corner.xaxis.get_tick_params()["labelsize"] == pytest.approx(tick)
         heading, = figure.texts
-        assert heading.get_text() == "Noiseless"
+        assert heading.get_text() == "Original"
         assert heading.get_size() == pytest.approx(title)
         solid = [
             artist
@@ -390,9 +397,15 @@ def test_plot_mismatch_draws_one_bar_per_quantity_and_stage() -> None:
         {"ks_distance": np.linspace(0.1, 0.9, 9)},
         index=[*PHOTOMETRY, *STRUCTURE],
     )
-    stages = {"noiseless": distances, "observed": distances, "sample": distances}
+    stages = {"original": distances, "observed": distances, "sample": distances}
     figure = plot_mismatch(stages)
     
     axis, = figure.axes
     assert len(axis.patches) == 27
     assert all(bar.get_facecolor()[3] == 0.0 for bar in axis.patches)
+    # The bars of a stage share its colour, and the stages come in pipeline order.
+    for index, colour in enumerate(("darkblue", "darkmagenta", "darkred")):
+        for bar in axis.patches[9 * index:9 * (index + 1)]:
+            assert bar.get_edgecolor() == pytest.approx(to_rgba(colour))
+    labels = [text.get_text() for text in axis.get_legend().get_texts()]
+    assert labels == ["Original", "Observed", "Sample"]

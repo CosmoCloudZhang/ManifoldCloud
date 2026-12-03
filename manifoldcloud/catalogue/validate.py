@@ -134,12 +134,12 @@ def _colour_medians(
     z_bins: np.ndarray,
     finite_z: np.ndarray,
 ) -> list[dict[str, float | None]]:
-    """Measure median noiseless colours in each redshift bin.
+    """Measure median original colours in each redshift bin.
 
     Arguments
     ---------
     table : pd.DataFrame
-        One row per galaxy with six noiseless AB magnitude columns, in mag.
+        One row per galaxy with six original AB magnitude columns, in mag.
     z_bins : np.ndarray
         Lower redshift bin edge for each row, dimensionless, shape (rows,).
     finite_z : np.ndarray
@@ -213,7 +213,7 @@ def summarise_catalogue(
     Arguments
     ---------
     path : Path | str
-        Combined HDF5 catalogue containing noiseless magnitudes, sizes, redshifts, lensing quantities and selection flags.
+        Combined HDF5 catalogue containing original magnitudes, sizes, redshifts, lensing quantities and selection flags.
     area_deg2 : float
         Catalogue area in square degrees.
     config : SimpleNamespace
@@ -247,7 +247,7 @@ def summarise_catalogue(
         ],
     )
     
-    # Measure the counts and sizes in bins of noiseless magnitude.
+    # Measure the counts and sizes in bins of original magnitude.
     magnitude = table["mag_i"].to_numpy()
     redshift = table["z_true"].to_numpy()
     finite_mag = np.isfinite(magnitude)
@@ -439,7 +439,7 @@ def _stage_masks(
     Arguments
     ---------
     table : pandas.DataFrame
-        Rows with true redshift, noiseless and observed i and the stored sample flag.
+        Rows with true redshift, original and observed i and the stored sample flag.
     config : types.SimpleNamespace
         Magnitude and redshift limits of the comparison cuts.
 
@@ -450,7 +450,7 @@ def _stage_masks(
     """
     redshift = table["z_true"]
     return {
-        "noiseless": passes_cuts(table["mag_i"], redshift, config),
+        "original": passes_cuts(table["mag_i"], redshift, config),
         "observed": passes_cuts(table["mag_i_obs"], redshift, config),
         "sample": table["sample"].to_numpy(dtype=bool),
     }
@@ -482,11 +482,11 @@ def stage_tables(
         "b_hl",
         "sample",
     ]
-    stages = {"noiseless": {}, "observed": {}, "sample": {}}
+    stages = {"original": {}, "observed": {}, "sample": {}}
     for name, path in paths.items():
         table = read_catalogue(path, columns)
         for stage, keep in _stage_masks(table, config).items():
-            suffix = "" if stage == "noiseless" else "_obs"
+            suffix = "" if stage == "original" else "_obs"
             magnitudes = {
                 band: table[f"mag_{band}{suffix}"].to_numpy()[keep]
                 for band in BANDS
@@ -637,7 +637,7 @@ def sensitivity(
     config: SimpleNamespace,
     limits: Sequence[float] = (0.1, 0.5, 1.0),
 ) -> dict[str, Any]:
-    """Measure how resolution and synthetic galaxies affect the selected samples.
+    """Measure how the size-ratio limit and synthetic galaxies affect the selected samples.
 
     Arguments
     ---------
@@ -646,12 +646,12 @@ def sensitivity(
     config : types.SimpleNamespace
         Sky area and selection settings, which remain unchanged.
     limits : collections.abc.Sequence[float], default (0.1, 0.5, 1.0)
-        Minimum resolutions to use, with the other settings held fixed.
+        Minimum squared size ratios to use, with the other settings held fixed.
 
     Returns
     -------
     dict[str, Any]
-        Per-catalogue sample statistics keyed by resolution limit under limits, plus the same statistics for Diffsky without its synthetic galaxies at the configured limit.
+        Per-catalogue sample statistics keyed by size-ratio limit under limits, plus the same statistics for Diffsky without its synthetic galaxies at the configured limit.
     """
     area_arcmin2 = config.diffsky.area_deg2 * 3600
     current = float(config.selection.resolution_min)
@@ -906,7 +906,7 @@ def plot_comparison(
     """
     rule = cuts_label(config)
     titles = {
-        "noiseless": f"Noiseless ({rule})",
+        "original": f"Original ({rule})",
         "observed": f"Observed ({rule})",
         "sample": "Lensing sample",
     }
