@@ -47,7 +47,8 @@ noise_diffsky = 43
 i_min = 16.0
 z_min = 0.0
 z_max = 3.0
+# The three lensing limits follow Zhang et al. (2026): μ > 10, η > 0.1 and σ_γ < σ_ε = 0.26.
 snr_min = 10.0
-# The limit is on r_gal² / r_PSF² (Chang et al. 2013, equation 15). The value 0.5 matches the HSC and DES shear catalogue limits.
-resolution_min = 0.5
+# The limit is on the squared ratio of galaxy size to PSF size, η = r_gal² / r_PSF² (Chang et al. 2013, equation 15), stored in the column resolution. It guards against unresolved sources.
+resolution_min = 0.1
 shape_noise_max = 0.26
