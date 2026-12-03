@@ -1,20 +1,36 @@
-"""Check exact validation statistics, null handling and Diffsky depth gates."""
+"""Check validation statistics, stage comparisons and command output."""
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import h5py
 import numpy as np
 import pandas as pd
 import pytest
+from speclite.filters import load_filters
 
+from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.catalogue.build import (
     catalogue_path,
     read_catalogue,
     write_catalogue,
 )
-from manifoldcloud.catalogue.validate import diffsky_depth, main, summarise_catalogue
+from manifoldcloud.catalogue.validate import (
+    compare_stages,
+    composition,
+    diffsky_depth,
+    main,
+    reference_redshift_distribution,
+    sensitivity,
+    stage_tables,
+    summarise_catalogue,
+)
+from manifoldcloud.core.comparison import PHOTOMETRY, STRUCTURE
 from manifoldcloud.core.config import OUTPUTS, load
 from manifoldcloud.core.provenance import verified_entry
+
+COMPARISON_KEYS = {"comparison", "composition", "sensitivity", "reference"}
 
 
 @pytest.fixture
@@ -162,60 +178,333 @@ def test_catalogue_summary_allows_empty_catalogue(
         summarise_catalogue(empty, area_deg2=0, config=config)
 
 
-def test_main_writes_only_the_requested_catalogue_and_output_folder(
-    tmp_path: Path,
-    catalogue_file: Path,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.fixture
+def comparison_files(tmp_path: Path) -> dict[str, Path]:
+    """Write two small catalogues with different stage memberships.
+
+    Returns
+    -------
+    dict[str, Path]
+        Combined catalogue paths keyed by catalogue name.
+    """
+    paths = {}
+    rows = {
+        "flagship": {
+            "z_true": [0.25, 0.5, 0.6, 1.25, 0.75, 3.0],
+            "observed_i": [21, 25, 23, 23, 16, 21],
+            "resolution": [1.5, 0.2, 0.75, 0.3, 1.5, 1.5],
+            "is_central": [True, False, False, True, False, True],
+            "is_synthetic": [False, False, False, False, False, False],
+            "p_merge": [np.nan] * 6,
+            "sample": [True, False, True, False, False, False],
+        },
+        "diffsky": {
+            "z_true": [0.5, 0.75, 1.0, 1.25, 0.25, 3.0],
+            "observed_i": [22, 23, 25, 23, 16, 22],
+            "resolution": [0.75, 1.5, 0.75, 0.3, 1.5, 1.5],
+            "is_central": [True, False, True, True, False, True],
+            "is_synthetic": [True, False, True, False, False, False],
+            "p_merge": [0.0, 0.125, 0.0, 0.5, 0.75, 0.0],
+            "sample": [True, True, False, False, False, False],
+        },
+    }
+    noiseless_i = np.array([21, 22, 25, 25, 16, 22], dtype=np.float32)
+    major = np.array([0.25, 0.5, 0.75, 1.0, 0.5, 1.0], dtype=np.float32)
+    offsets = (2.0, 1.0, 0.5, 0.0, -0.25, -0.5)
+    for catalogue, columns in rows.items():
+        frame = pd.DataFrame(columns)
+        observed_i = frame.pop("observed_i").to_numpy(dtype=np.float32)
+        for band, offset in zip("ugrizy", offsets, strict=True):
+            frame[f"mag_{band}"] = noiseless_i + offset
+            frame[f"mag_{band}_obs"] = observed_i + offset
+        frame = frame.assign(
+            a_hl=major,
+            b_hl=major / 2,
+            mag_i_err=0.1,
+            snr=20.0,
+            shape_noise=0.13,
+        )
+        path = catalogue_path(tmp_path, catalogue)
+        write_catalogue(path, frame, {})
+        paths[catalogue] = path
+    return paths
+
+
+@pytest.fixture
+def comparison_config() -> SimpleNamespace:
+    """Use a two-square-degree comparison area for manual densities."""
+    config = load()
+    config.diffsky.area_deg2 = 2.0
+    return config
+
+
+def test_stage_tables_apply_stage_windows_and_include_structure(
+    comparison_files: dict[str, Path],
+    comparison_config: SimpleNamespace,
 ) -> None:
-    """The CLI writes figures and a summary only for the requested catalogue and folder.
+    """Each stage uses its matching magnitude columns, window and sample flag.
 
     Arguments
     ---------
-    catalogue_file : Path
-        Fabricated Flagship HDF5 catalogue read by the CLI.
+    comparison_files : dict[str, Path]
+        Two fabricated combined catalogue paths.
+    comparison_config : SimpleNamespace
+        Settings for magnitude and redshift windows.
+    """
+    stages = stage_tables(comparison_files, comparison_config)
+    memberships = {
+        "noiseless": (([0.25, 0.5], [21, 22]), ([0.5, 0.75], [21, 22])),
+        "observed": (
+            ([0.25, 0.6, 1.25], [21, 23, 23]),
+            ([0.5, 0.75, 1.25], [22, 23, 23]),
+        ),
+        "sample": (([0.25, 0.6], [21, 23]), ([0.5, 0.75], [22, 23])),
+    }
+    assert set(stages) == set(memberships)
+    for stage, expected in memberships.items():
+        catalogues = zip(comparison_files, expected, strict=True)
+        for catalogue, (redshift, magnitude) in catalogues:
+            table = stages[stage][catalogue]
+            assert tuple(table.columns) == (*PHOTOMETRY, *STRUCTURE)
+            assert table["z"].tolist() == pytest.approx(redshift)
+            assert table["i"].tolist() == magnitude
+            assert (table["u-g"] == 1.0).all()
+            assert (table["axis_ratio"] == 0.5).all()
+
+
+def test_compare_stages_reports_counts_means_and_worked_distance(
+    comparison_files: dict[str, Path],
+    comparison_config: SimpleNamespace,
+) -> None:
+    """The stage summary records density and the half-unit redshift distance.
+
+    Arguments
+    ---------
+    comparison_files : dict[str, Path]
+        Two fabricated combined catalogue paths.
+    comparison_config : SimpleNamespace
+        Settings with a two-square-degree comparison area.
+    """
+    stages = stage_tables(comparison_files, comparison_config)
+    summary = compare_stages(stages, comparison_config)
+    assert set(summary) == {"noiseless", "observed", "sample"}
+    for stage, counts in summary.items():
+        rows = 3 if stage == "observed" else 2
+        for record in counts["catalogues"].values():
+            assert record["rows"] == rows
+            assert record["density"] == pytest.approx(rows / 7200)
+    noiseless = summary["noiseless"]
+    assert noiseless["catalogues"]["flagship"]["mean_redshift"] == 0.375
+    assert noiseless["catalogues"]["diffsky"]["mean_redshift"] == 0.625
+    # At z=0.25 the first empirical CDF is 1/2 and the second is 0.
+    assert noiseless["mismatch"]["z"] == {
+        "flagship_median": 0.375,
+        "diffsky_median": 0.625,
+        "median_difference": -0.25,
+        "ks_distance": 0.5,
+    }
+    json.dumps(summary, allow_nan=False)
+
+
+def test_composition_counts_row_types_in_each_stage(
+    comparison_files: dict[str, Path],
+    comparison_config: SimpleNamespace,
+) -> None:
+    """Composition counts centrals, satellites and synthetic galaxies by stage.
+
+    Arguments
+    ---------
+    comparison_files : dict[str, Path]
+        Two fabricated combined catalogue paths.
+    comparison_config : SimpleNamespace
+        Settings for magnitude and redshift windows.
+    """
+    result = composition(comparison_files, comparison_config)
+    stages = ("all", "noiseless", "observed", "sample")
+    keys = ("centrals", "satellites", "synthetic", "max_p_merge")
+    expected = {
+        "flagship": (
+            (3, 3, 0, None),
+            (1, 1, 0, None),
+            (2, 1, 0, None),
+            (1, 1, 0, None),
+        ),
+        "diffsky": (
+            (4, 2, 2, 0.75),
+            (1, 1, 1, 0.125),
+            (2, 1, 1, 0.5),
+            (1, 1, 1, 0.125),
+        ),
+    }
+    assert result == {
+        name: {
+            stage: dict(zip(keys, values, strict=True))
+            for stage, values in zip(stages, counts, strict=True)
+        }
+        for name, counts in expected.items()
+    }
+
+
+def test_sensitivity_changes_resolution_without_mutating_inputs(
+    comparison_files: dict[str, Path],
+    comparison_config: SimpleNamespace,
+) -> None:
+    """A stricter resolution limit keeps fewer rows without changing either file.
+
+    Arguments
+    ---------
+    comparison_files : dict[str, Path]
+        Two fabricated combined catalogue paths.
+    comparison_config : SimpleNamespace
+        Settings for the stored sample and the comparison area.
+    """
+    before = {name: path.read_bytes() for name, path in comparison_files.items()}
+    original_limits = vars(comparison_config.selection).copy()
+    result = sensitivity(comparison_files, comparison_config)
+    limits = result["limits"]
+    for name in comparison_files:
+        counts = [limits[limit][name]["rows"] for limit in ("0.1", "0.5", "1.0")]
+        assert counts == [3, 2, 1]
+    assert result["diffsky_without_synthetic"] == pytest.approx(
+        {
+            "rows": 1,
+            "density": 1 / 7200,
+            "effective_density": 0.8 / 7200,
+            "mean_redshift": 0.75,
+            "median_redshift": 0.75,
+        }
+    )
+    after = {name: path.read_bytes() for name, path in comparison_files.items()}
+    assert after == before
+    assert vars(comparison_config.selection) == original_limits
+
+
+def test_reference_redshift_distribution_integrates_to_ten() -> None:
+    """The Rubin Year 1 reference integrates to ten per square arcminute."""
+    redshift = np.linspace(0.0, 3.0, 20_001)
+    density = reference_redshift_distribution(redshift)
+    assert np.trapezoid(density, redshift) == pytest.approx(10.0, rel=1e-6)
+
+
+@pytest.fixture
+def validation_root(comparison_files: dict[str, Path]) -> Path:
+    """Add the local Diffsky depth manifest and filter curves for CLI tests.
+
+    Arguments
+    ---------
+    comparison_files : dict[str, Path]
+        Two fabricated combined catalogue paths.
+
+    Returns
+    -------
+    Path
+        Temporary data root accepted by the validation command.
+    """
+    root = comparison_files["diffsky"].parent.parent
+    config = load()
+    source = diffsky_folder(root, config)
+    source.mkdir(parents=True)
+    manifest = {
+        "files": {
+            "shell_442.parquet": _depth_entry(22.0, 100, 63),
+            "shell_392.parquet": _depth_entry(24.5, 1000, 14),
+            "shell_300.parquet": _depth_entry(26.5, 100, 0),
+        }
+    }
+    (source / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    curve_file = source / f"diffsky_{config.diffsky.catalogue}_transmission_curves.hdf5"
+    with h5py.File(curve_file, "w") as handle:
+        for reference in load_filters("lsst2023-*"):
+            band = reference.meta["band_name"]
+            group = handle.create_group(f"lsst_{band}")
+            group["wave"] = reference.wavelength
+            group["transmission"] = reference.response
+    return root
+
+
+@pytest.mark.parametrize("catalogue", ("flagship", "diffsky"))
+def test_main_writes_only_the_requested_catalogue_and_output_folder(
+    tmp_path: Path,
+    validation_root: Path,
+    catalogue: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A single-catalogue invocation writes its summary to the chosen folder.
+
+    Arguments
+    ---------
+    validation_root : Path
+        Root containing the fabricated catalogues and Diffsky fixtures.
+    catalogue : str
+        The requested catalogue name.
     """
     monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path / "matplotlib"))
-    patterns = (
-        "figures/data_validation",
-        "figures/data_validation/*",
-        "tables",
-        "tables/*",
-    )
-    initial_outputs = {
-        path: path.stat().st_mtime_ns
-        for pattern in patterns
-        for path in OUTPUTS.glob(pattern)
-    }
+    initial_outputs = {path: path.stat().st_mtime_ns for path in OUTPUTS.rglob("*")}
     
     outputs = tmp_path / "outputs"
-    data_root = catalogue_file.parent.parent
-    main(["--data-root", str(data_root), "--catalogue", "flagship"], outputs=outputs)
+    argv = ["--data-root", str(validation_root), "--catalogue", catalogue]
+    main(argv, outputs=outputs)
     
     summary = outputs / "tables" / "data_validation_summary.json"
-    assert list(json.loads(summary.read_text())["catalogues"]) == ["flagship"]
-    assert verified_entry(summary.with_name("manifest.json"), summary)["row_count"] == 6
+    result = json.loads(summary.read_text(encoding="utf-8"))
+    assert list(result["catalogues"]) == [catalogue]
+    assert COMPARISON_KEYS.isdisjoint(result)
+    entry = verified_entry(summary.with_name("manifest.json"), summary)
+    assert entry is not None
+    assert entry["row_count"] == 6
+    assert not list((outputs / "figures").rglob("*"))
+    messages = capsys.readouterr().out.casefold().splitlines()
+    comparison_messages = [
+        line for line in messages if "comparison" in line and "both catalogues" in line
+    ]
+    assert len(comparison_messages) == 1
+    assert {
+        path: path.stat().st_mtime_ns for path in OUTPUTS.rglob("*")
+    } == initial_outputs
+
+
+def test_main_writes_ten_pdfs_and_the_comparison_summary(
+    tmp_path: Path,
+    validation_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The two-catalogue CLI writes ten verified PDFs and all comparison keys.
+
+    Arguments
+    ---------
+    validation_root : Path
+        Root containing the fabricated catalogues and Diffsky fixtures.
+    """
+    monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path / "matplotlib"))
+    outputs = tmp_path / "outputs"
+    main(["--data-root", str(validation_root)], outputs=outputs)
+    
+    summary = outputs / "tables" / "data_validation_summary.json"
+    result = json.loads(summary.read_text(encoding="utf-8"))
+    assert set(result["catalogues"]) == {"flagship", "diffsky"}
+    assert COMPARISON_KEYS <= set(result)
+    assert result["diffsky_depth"]["passed"]
     figures_folder = outputs / "figures" / "data_validation"
-    figures = sorted(figures_folder.glob("*.png"))
+    figures = sorted(figures_folder.glob("*.pdf"))
     assert {path.stem for path in figures} == {
-        "number_counts",
-        "redshift_distribution",
-        "colours",
-        "sizes",
-        "sample_redshift_distribution",
-        "sample_snr",
-        "sample_resolution",
-        "sample_shape_noise",
+        "noiseless_numbers",
+        "noiseless_corner",
+        "noiseless_structure",
+        "observed_numbers",
+        "observed_corner",
+        "sample_numbers",
+        "sample_corner",
+        "sample_structure",
+        "mismatch",
+        "sample_redshift_reference",
     }
     for figure in figures:
-        assert figure.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-        assert verified_entry(
-            figures_folder / "manifest.json", figure
-        )["row_count"] == 6
-    assert {
-        path: path.stat().st_mtime_ns
-        for pattern in patterns
-        for path in OUTPUTS.glob(pattern)
-    } == initial_outputs
+        with figure.open("rb") as stream:
+            assert stream.read(4) == b"%PDF"
+        entry = verified_entry(figures_folder / "manifest.json", figure)
+        assert entry is not None
+        assert entry["row_count"] == 12
 
 
 def _depth_entry(

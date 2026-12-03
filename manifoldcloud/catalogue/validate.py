@@ -4,7 +4,8 @@ Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for
 """
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from math import isfinite
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,17 +14,43 @@ from typing import Any
 import h5py
 import numpy as np
 import pandas as pd
+from matplotlib.figure import Figure
+from numpy.typing import ArrayLike, NDArray
+from scipy.integrate import quad
+from scipy.optimize import brentq
 from speclite.filters import load_filter
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.catalogue.build import catalogue_path, read_catalogue
-from manifoldcloud.catalogue.harmonise import CATALOGUES, MAG_COLUMNS
+from manifoldcloud.catalogue.harmonise import BANDS, CATALOGUES, MAG_COLUMNS
 from manifoldcloud.catalogue.selection import (
+    INTRINSIC_SHAPE_NOISE,
     LENSING_COLUMNS,
     effective_density,
+    select,
     selection_steps,
 )
+from manifoldcloud.core.comparison import (
+    COLOURS,
+    PHOTOMETRY,
+    STRUCTURE,
+    Tables,
+    comparison_table,
+    in_window,
+    mismatch,
+    plot_corner,
+    plot_mismatch,
+    plot_numbers,
+    quantities,
+)
 from manifoldcloud.core.config import OUTPUTS, load, resolve_data_root
+from manifoldcloud.core.plotting import (
+    CATALOGUE_COLOURS,
+    CATALOGUE_LABELS,
+    figure_size,
+    plot_style,
+    save_pdf,
+)
 from manifoldcloud.core.provenance import (
     atomic_path,
     command_line,
@@ -33,15 +60,14 @@ from manifoldcloud.core.provenance import (
 )
 
 PROGRAM = "scripts/catalogue/validate.py"
-COLOURS = ("u-g", "g-r", "r-i", "i-z", "z-y")
 DEPTH_REFERENCE = {
     442: ((0.10, 0.13), (22.0, 22.5), 63.0),
     392: ((0.24, 0.27), (24.5, 25.0), 1.4),
     300: ((0.62, 0.66), (26.5, 27.0), 0.0),
 }
 DEPTH_TOLERANCE_PP = 2.0
-PALETTE = {"flagship": "#26669c", "diffsky": "#a6482d"}
-LABELS = {"flagship": "Flagship 2", "diffsky": "Diffsky"}
+# The LSST DESC Science Requirements Document's Rubin Year 1 source sample.
+SRD_YEAR1 = {"n_eff": 10.0, "z0": 0.13, "alpha": 0.78}
 
 
 def _bins(values: np.ndarray, scale: int) -> np.ndarray:
@@ -402,143 +428,523 @@ def compare_filter_curves(path: Path | str) -> dict[str, dict[str, int | float |
     return results
 
 
-def plot_summary(summary: dict[str, Any]) -> dict:
-    """Return validation figures keyed by their output filename stem.
+def _stage_masks(
+    table: pd.DataFrame,
+    config: SimpleNamespace,
+) -> dict[str, NDArray[np.bool_]]:
+    """Select the galaxies compared at each stage.
 
     Arguments
     ---------
-    summary : dict[str, Any]
-        Validation data with per-catalogue summaries under catalogues and the Year 1 magnitude limit in mag under year1_i.
+    table : pandas.DataFrame
+        Rows with true redshift, noiseless and observed i and the stored sample flag.
+    config : types.SimpleNamespace
+        Magnitude and redshift limits of the comparison window.
+
+    Returns
+    -------
+    dict[str, numpy.typing.NDArray[numpy.bool_]]
+        Masks keyed by stage in reading order, each of shape (rows,).
+    """
+    redshift = table["z_true"]
+    return {
+        "noiseless": in_window(table["mag_i"], redshift, config),
+        "observed": in_window(table["mag_i_obs"], redshift, config),
+        "sample": table["sample"].to_numpy(dtype=bool),
+    }
+
+
+def stage_tables(
+    paths: Mapping[str, str | Path],
+    config: SimpleNamespace,
+) -> dict[str, dict[str, pd.DataFrame]]:
+    """Read the photometry and structure once and assemble the three comparisons.
+
+    Arguments
+    ---------
+    paths : collections.abc.Mapping[str, str | Path]
+        Combined HDF5 paths keyed by catalogue name.
+    config : types.SimpleNamespace
+        Magnitude and redshift limits of the comparison window.
+
+    Returns
+    -------
+    dict[str, dict[str, pandas.DataFrame]]
+        A table of all nine quantities for each stage and catalogue. Sample photometry uses the observed magnitudes.
+    """
+    columns = [
+        "z_true",
+        *MAG_COLUMNS,
+        *(f"{column}_obs" for column in MAG_COLUMNS),
+        "a_hl",
+        "b_hl",
+        "sample",
+    ]
+    stages = {"noiseless": {}, "observed": {}, "sample": {}}
+    for name, path in paths.items():
+        table = read_catalogue(path, columns)
+        for stage, keep in _stage_masks(table, config).items():
+            suffix = "" if stage == "noiseless" else "_obs"
+            magnitudes = {
+                band: table[f"mag_{band}{suffix}"].to_numpy()[keep]
+                for band in BANDS
+            }
+            stages[stage][name] = comparison_table(
+                table["z_true"].to_numpy()[keep],
+                magnitudes,
+                table["a_hl"].to_numpy()[keep],
+                table["b_hl"].to_numpy()[keep],
+            )
+    return stages
+
+
+def compare_stages(
+    stages: Mapping[str, Tables],
+    config: SimpleNamespace,
+) -> dict[str, dict[str, Any]]:
+    """Measure the size, mean redshift and mismatch of every stage.
+
+    Arguments
+    ---------
+    stages : collections.abc.Mapping[str, Tables]
+        Comparison tables keyed by stage and catalogue.
+    config : types.SimpleNamespace
+        Settings with the shared catalogue area in square degrees.
+
+    Returns
+    -------
+    dict[str, dict[str, Any]]
+        Per-catalogue row counts, densities per square arcminute and mean redshifts, with mismatch values keyed by quantity for each stage. Missing measurements are None.
+    """
+    area_arcmin2 = config.diffsky.area_deg2 * 3600
+    results = {}
+    for stage, tables in stages.items():
+        catalogues = {
+            name: {
+                "rows": len(table),
+                "density": len(table) / area_arcmin2,
+                "mean_redshift": _mean_redshift(table["z"].to_numpy()),
+            }
+            for name, table in tables.items()
+        }
+        distances = mismatch(tables)
+        results[stage] = {
+            "catalogues": catalogues,
+            "mismatch": distances.astype(object).where(distances.notna(), None).to_dict(
+                orient="index",
+            ),
+        }
+    return results
+
+
+def composition(
+    paths: Mapping[str, str | Path],
+    config: SimpleNamespace,
+) -> dict[str, dict[str, dict[str, int | float | None]]]:
+    """Count central, satellite and synthetic galaxies in each comparison stage.
+
+    Arguments
+    ---------
+    paths : collections.abc.Mapping[str, str | Path]
+        Combined HDF5 paths keyed by catalogue name.
+    config : types.SimpleNamespace
+        Magnitude and redshift limits of the comparison window.
+
+    Returns
+    -------
+    dict[str, dict[str, dict[str, int | float | None]]]
+        Counts by catalogue and stage, including all rows, with the largest finite p_merge for Diffsky. The maximum is None for Flagship 2 or when unavailable.
+    """
+    columns = ["z_true", "mag_i", "mag_i_obs", "sample", "is_central", "is_synthetic"]
+    results = {}
+    for name, path in paths.items():
+        projection = [*columns, "p_merge"] if name == "diffsky" else columns
+        table = read_catalogue(path, projection)
+        centrals = table["is_central"].to_numpy(dtype=bool)
+        synthetic = table["is_synthetic"].to_numpy(dtype=bool)
+        counts = {}
+        for stage, keep in {"all": slice(None), **_stage_masks(table, config)}.items():
+            central = centrals[keep]
+            central_count = int(np.count_nonzero(central))
+            maximum = None
+            if name == "diffsky":
+                mergers = table["p_merge"].to_numpy()[keep]
+                finite = mergers[np.isfinite(mergers)]
+                if finite.size:
+                    maximum = float(finite.max())
+            counts[stage] = {
+                "centrals": central_count,
+                "satellites": int(central.size) - central_count,
+                "synthetic": int(np.count_nonzero(synthetic[keep])),
+                "max_p_merge": maximum,
+            }
+        results[name] = counts
+    return results
+
+
+def _mean_redshift(redshift: np.ndarray) -> float | None:
+    """Return a finite average redshift as a JSON-compatible number.
+
+    Arguments
+    ---------
+    redshift : numpy.ndarray
+        Selected true redshifts, shape (rows,).
+
+    Returns
+    -------
+    float | None
+        Mean true redshift over the rows, or None for an empty sample.
+    """
+    return float(redshift.mean(dtype=np.float64)) if redshift.size else None
+
+
+def _selection_statistics(
+    table: pd.DataFrame,
+    keep: NDArray[np.bool_],
+    area_arcmin2: float,
+) -> dict[str, int | float | None]:
+    """Measure one sample after applying its selection mask.
+
+    Arguments
+    ---------
+    table : pandas.DataFrame
+        Candidate rows with true redshift and measured shape noise.
+    keep : numpy.typing.NDArray[numpy.bool_]
+        Sample membership, shape (rows,).
+    area_arcmin2 : float
+        Catalogue sky area in square arcminutes.
+
+    Returns
+    -------
+    dict[str, int | float | None]
+        Row count, ordinary and effective densities per square arcminute, and mean and median true redshift.
+    """
+    redshift = table["z_true"].to_numpy()[keep]
+    noise = table["shape_noise"].to_numpy()[keep]
+    return {
+        "rows": len(redshift),
+        "density": len(redshift) / area_arcmin2,
+        "effective_density": effective_density(noise, area_arcmin2),
+        "mean_redshift": _mean_redshift(redshift),
+        "median_redshift": float(np.median(redshift)) if redshift.size else None,
+    }
+
+
+def sensitivity(
+    paths: Mapping[str, str | Path],
+    config: SimpleNamespace,
+    limits: Sequence[float] = (0.1, 0.5, 1.0),
+) -> dict[str, Any]:
+    """Measure how resolution and synthetic galaxies affect the selected samples.
+
+    Arguments
+    ---------
+    paths : collections.abc.Mapping[str, str | Path]
+        Combined HDF5 paths keyed by catalogue name.
+    config : types.SimpleNamespace
+        Sky area and selection settings, which remain unchanged.
+    limits : collections.abc.Sequence[float], default (0.1, 0.5, 1.0)
+        Minimum resolutions to use, with the other settings held fixed.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-catalogue sample statistics keyed by resolution limit under limits, plus the same statistics for Diffsky without its synthetic galaxies at the configured limit.
+    """
+    area_arcmin2 = config.diffsky.area_deg2 * 3600
+    current = float(config.selection.resolution_min)
+    trial_limits = tuple(float(limit) for limit in limits)
+    trial_configs = {}
+    for value in dict.fromkeys((*trial_limits, current)):
+        trial = deepcopy(config)
+        trial.selection.resolution_min = value
+        trial_configs[value] = trial
+    
+    by_limit = {str(limit): {} for limit in trial_limits}
+    without_synthetic = None
+    for name, path in paths.items():
+        columns = ["z_true", "mag_i_obs", *LENSING_COLUMNS]
+        if name == "diffsky":
+            columns.append("is_synthetic")
+        table = read_catalogue(path, columns)
+        for value, trial in trial_configs.items():
+            keep = select(table, trial)["sample"].to_numpy()
+            key = str(value)
+            if key in by_limit:
+                by_limit[key][name] = _selection_statistics(table, keep, area_arcmin2)
+            if name == "diffsky" and value == current:
+                ordinary = keep & ~table["is_synthetic"].to_numpy(dtype=bool)
+                without_synthetic = _selection_statistics(table, ordinary, area_arcmin2)
+    return {"limits": by_limit, "diffsky_without_synthetic": without_synthetic}
+
+
+def _reference_profile(
+    redshift: ArrayLike,
+    reference: Mapping[str, float],
+) -> np.ndarray:
+    """Evaluate the unnormalised reference curve.
+
+    Arguments
+    ---------
+    redshift : numpy.typing.ArrayLike
+        Non-negative true redshifts, dimensionless.
+    reference : Mapping[str, float]
+        Reference parameters containing the redshift scale z0 and exponent alpha.
+
+    Returns
+    -------
+    numpy.ndarray
+        Unnormalised profile values at the input redshifts.
+    """
+    z = np.asarray(redshift, dtype=np.float64)
+    return z**2 * np.exp(-((z / reference["z0"]) ** reference["alpha"]))
+
+
+def _reference_integral(
+    reference: Mapping[str, float],
+    z_min: float,
+    z_max: float,
+) -> float:
+    """Integrate the reference profile over a redshift interval.
+
+    Arguments
+    ---------
+    reference : Mapping[str, float]
+        Reference parameters containing the redshift scale z0 and exponent alpha.
+    z_min : float
+        Lower true redshift, dimensionless.
+    z_max : float
+        Upper true redshift, dimensionless.
+
+    Returns
+    -------
+    float
+        Integral of the unnormalised profile.
+    """
+    return quad(_reference_profile, z_min, z_max, args=(reference,))[0]
+
+
+def reference_redshift_distribution(
+    redshift: ArrayLike,
+    reference: Mapping[str, float] = SRD_YEAR1,
+    *,
+    z_min: float = 0.0,
+    z_max: float = 3.0,
+) -> np.ndarray:
+    """Evaluate the effective number density of the Rubin Year 1 reference.
+
+    Arguments
+    ---------
+    redshift : numpy.typing.ArrayLike
+        True redshifts where the reference is evaluated, dimensionless.
+    reference : Mapping[str, float], default SRD_YEAR1
+        Effective number per square arcminute n_eff, redshift scale z0 and exponent alpha.
+    z_min : float, default 0.0
+        Lower true redshift of the reference sample, dimensionless.
+    z_max : float, default 3.0
+        Upper true redshift of the reference sample, dimensionless.
+
+    Returns
+    -------
+    numpy.ndarray
+        Galaxies per square arcminute per unit redshift at the input redshifts, zero outside the limits.
+    """
+    z = np.asarray(redshift, dtype=np.float64)
+    inside = (z >= z_min) & (z <= z_max)
+    density = np.zeros_like(z)
+    normalisation = _reference_integral(reference, z_min, z_max)
+    density[inside] = (
+        reference["n_eff"] * _reference_profile(z[inside], reference) / normalisation
+    )
+    return density
+
+
+def _weighted_sample(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
+    """Read the selected true redshifts and calculate the shape-noise weights.
+
+    Arguments
+    ---------
+    path : str | Path
+        Combined HDF5 catalogue with the sample flag and shape noise columns.
+
+    Returns
+    -------
+    tuple[numpy.ndarray, numpy.ndarray]
+        True redshifts and dimensionless Chang et al. (2013) equation 9 weights, in corresponding row order.
+    """
+    table = read_catalogue(path, ("z_true", "shape_noise", "sample"))
+    selected = table["sample"].to_numpy(dtype=bool)
+    redshift = table["z_true"].to_numpy()[selected]
+    shape_noise = table["shape_noise"].to_numpy()[selected].astype(np.float64)
+    intrinsic_variance = INTRINSIC_SHAPE_NOISE**2
+    weights = intrinsic_variance / (intrinsic_variance + shape_noise**2)
+    return redshift, weights
+
+
+def reference_summary(
+    paths: Mapping[str, str | Path],
+    config: SimpleNamespace,
+) -> dict[str, Any]:
+    """Summarise the weighted sample redshifts and the Rubin Year 1 reference.
+
+    Arguments
+    ---------
+    paths : Mapping[str, str | Path]
+        Combined HDF5 catalogue paths by catalogue name.
+    config : types.SimpleNamespace
+        Settings with the catalogue area and the redshift limits.
+
+    Returns
+    -------
+    dict[str, Any]
+        Reference parameters and reference mean and median true redshift, with effective density and weighted redshift statistics for each catalogue.
+    """
+    z_min = config.selection.z_min
+    z_max = config.selection.z_max
+    area_arcmin2 = config.diffsky.area_deg2 * 3600
+    integral = _reference_integral(SRD_YEAR1, z_min, z_max)
+    weighted_integral = quad(
+        lambda z: z * _reference_profile(z, SRD_YEAR1), z_min, z_max,
+    )[0]
+    median = brentq(
+        lambda z: _reference_integral(SRD_YEAR1, z_min, z) - integral / 2,
+        z_min,
+        z_max,
+    )
+    
+    catalogues = {}
+    for name, path in paths.items():
+        redshift, weights = _weighted_sample(path)
+        mean_redshift = median_redshift = None
+        if redshift.size:
+            mean_redshift = float(np.average(redshift, weights=weights))
+            order = np.argsort(redshift)
+            cumulative = np.cumsum(weights[order])
+            middle = np.searchsorted(cumulative, cumulative[-1] / 2)
+            median_redshift = float(redshift[order[middle]])
+        catalogues[name] = {
+            "effective_density": float(weights.sum() / area_arcmin2),
+            "mean_redshift": mean_redshift,
+            "median_redshift": median_redshift,
+        }
+    return {
+        **SRD_YEAR1,
+        "mean_redshift": float(weighted_integral / integral),
+        "median_redshift": float(median),
+        "catalogues": catalogues,
+    }
+
+
+def plot_redshift_reference(
+    paths: Mapping[str, str | Path],
+    config: SimpleNamespace,
+) -> Figure:
+    """Compare the weighted redshift distributions with Rubin Year 1.
+
+    Arguments
+    ---------
+    paths : Mapping[str, str | Path]
+        Combined HDF5 catalogue paths by catalogue name.
+    config : types.SimpleNamespace
+        Settings with the catalogue area and the redshift limits.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Effective galaxy densities per square arcminute per unit redshift.
+    """
+    z_min = config.selection.z_min
+    z_max = config.selection.z_max
+    area_arcmin2 = config.diffsky.area_deg2 * 3600
+    edges = np.arange(z_min, z_max, 0.05)
+    edges = np.append(edges[edges < z_max], z_max)
+    figure = Figure(figsize=figure_size(), layout="constrained")
+    axis = figure.subplots()
+    for name, colour in CATALOGUE_COLOURS.items():
+        redshift, weights = _weighted_sample(paths[name])
+        counts, _ = np.histogram(redshift, bins=edges, weights=weights)
+        axis.stairs(
+            counts / (area_arcmin2 * np.diff(edges)),
+            edges,
+            baseline=None,
+            color=colour,
+            label=CATALOGUE_LABELS[name],
+        )
+    
+    redshift = np.linspace(z_min, z_max, 600)
+    reference = reference_redshift_distribution(redshift, z_min=z_min, z_max=z_max)
+    axis.plot(redshift, reference, color="black", label="Rubin Year 1")
+    axis.set(
+        xlabel=r"$z$",
+        ylabel="Galaxies per square arcminute\nper unit redshift",
+        xlim=(z_min, z_max),
+    )
+    axis.legend()
+    figure.suptitle("Lensing samples and Rubin Year 1")
+    return figure
+
+
+def plot_comparison(
+    stages: Mapping[str, Mapping[str, pd.DataFrame]],
+    config: SimpleNamespace,
+) -> dict[str, Figure]:
+    """Draw the shared comparisons for the three stages of the catalogue build.
+
+    Arguments
+    ---------
+    stages : Mapping[str, Mapping[str, pandas.DataFrame]]
+        Comparison tables keyed by stage and catalogue name.
+    config : types.SimpleNamespace
+        Settings with the area and comparison limits.
 
     Returns
     -------
     dict[str, matplotlib.figure.Figure]
-        Validation plots for the catalogue and selected-sample distributions.
+        The standard count and corner figures, with the distances by stage.
     """
-    import matplotlib.pyplot as plt
-    
-    # Draw the magnitude, redshift and size distributions.
-    catalogues = summary["catalogues"]
+    limits = config.selection
+    rule = (
+        f"{limits.i_min:g} < i < {config.cuts.year1_i:g}, "
+        f"{limits.z_min:g} < z < {limits.z_max:g}"
+    )
+    titles = {
+        "noiseless": f"Noiseless window ({rule})",
+        "observed": f"Observed window ({rule})",
+        "sample": "Lensing sample (observed window and lensing cuts)",
+    }
+    photometry = quantities(config, PHOTOMETRY)
+    structure = quantities(config, ("z", "i", *STRUCTURE))
     figures = {}
-    for name, x_key, y_key, x_label, y_label, width in (
-        (
-            "number_counts",
-            "mag_lo",
-            "per_deg2",
-            "Noiseless i magnitude (AB)",
-            "Galaxies / deg² / 0.5 mag",
-            0.5,
-        ),
-        (
-            "redshift_distribution",
-            "z_lo",
-            "count",
-            "True redshift",
-            "Galaxies per Δz = 0.1",
-            0.1,
-        ),
-        (
-            "sizes",
-            "mag_lo",
-            "median_a_hl",
-            "Noiseless i magnitude (AB)",
-            "Median major half-light axis (arcsec)",
-            0.5,
-        ),
-        (
-            "sample_redshift_distribution",
-            "z_lo",
-            "count",
-            "True redshift",
-            "Selected galaxies per Δz = 0.1",
-            0.1,
-        ),
-    ):
-        figure, axis = plt.subplots(figsize=(8, 4.7), layout="constrained")
-        for key, catalogue in catalogues.items():
-            rows = (
-                catalogue["sample"]["redshift_distribution"]
-                if name == "sample_redshift_distribution"
-                else catalogue[name]
-            )
-            x, y = [row[x_key] for row in rows], [row[y_key] for row in rows]
-            if name == "sizes":
-                axis.plot(
-                    [value + width / 2 for value in x],
-                    y,
-                    color=PALETTE[key],
-                    label=LABELS[key],
-                    marker=".",
-                )
-            else:
-                axis.bar(
-                    x,
-                    y,
-                    width=width,
-                    align="edge",
-                    facecolor="none",
-                    linewidth=1.1,
-                    edgecolor=PALETTE[key],
-                    label=LABELS[key],
-                )
-        if name == "number_counts":
-            axis.set_yscale("log")
-        if name == "redshift_distribution":
-            axis.set_title(
-                f"Noiseless i < {summary['year1_i']}",
-                loc="left",
-                fontsize=11,
-            )
-        axis.set(xlabel=x_label, ylabel=y_label)
-        axis.legend()
-        axis.grid(axis="y", alpha=0.22)
-        figures[name] = figure
-    
-    # Draw one panel for each median colour versus redshift.
-    figure, axes = plt.subplots(3, 2, figsize=(9, 8), sharex=True, layout="constrained")
-    for axis, colour in zip(axes.flat, COLOURS):
-        for key, catalogue in catalogues.items():
-            rows = catalogue["colours"]
-            y = [np.nan if row[colour] is None else row[colour] for row in rows]
-            axis.plot(
-                [row["z_lo"] + 0.05 for row in rows],
-                y,
-                color=PALETTE[key],
-                marker="o",
-                markersize=4,
-                linestyle="none",
-                label=LABELS[key],
-            )
-        axis.set(ylabel=f"Median {colour} (mag)")
-        axis.grid(axis="y", alpha=0.22)
-    axes.flat[0].legend()
-    axes.flat[-1].set_visible(False)
-    figure.supxlabel("True redshift")
-    figures["colours"] = figure
-    
-    # Draw the histograms of the selected lensing quantities.
-    for column, label in zip(
-        LENSING_COLUMNS, ("Signal-to-noise", "Resolution", "Shape noise")
-    ):
-        figure, axis = plt.subplots(figsize=(8, 4.7), layout="constrained")
-        for key, catalogue in catalogues.items():
-            histogram = catalogue["sample"]["histograms"][column]
-            if histogram["counts"]:
-                axis.stairs(
-                    histogram["counts"],
-                    histogram["edges"],
-                    color=PALETTE[key],
-                    label=LABELS[key],
-                )
-            else:
-                axis.plot([], [], color=PALETTE[key], label=LABELS[key])
-        if column != "shape_noise":
-            axis.set_xscale("log")
-        axis.set(xlabel=label, ylabel="Selected galaxies per bin")
-        axis.legend()
-        axis.grid(axis="y", alpha=0.22)
-        figures[f"sample_{column}"] = figure
+    for stage, title in titles.items():
+        tables = stages[stage]
+        figures[f"{stage}_numbers"] = plot_numbers(tables, config, title)
+        figures[f"{stage}_corner"] = plot_corner(tables, photometry, title)
+        if stage != "observed":
+            figures[f"{stage}_structure"] = plot_corner(tables, structure, title)
+    distances = {stage: mismatch(tables) for stage, tables in stages.items()}
+    figures["mismatch"] = plot_mismatch(distances)
     return figures
+
+
+def _publish_pdf(figure: Figure, path: Path) -> None:
+    """Render a PDF before replacing its final destination.
+
+    Arguments
+    ---------
+    figure : matplotlib.figure.Figure
+        Figure drawn inside plot_style.
+    path : pathlib.Path
+        Final PDF destination.
+    """
+    with atomic_path(path) as part:
+        # Keep the temporary file on the same filesystem and give it a PDF suffix for save_pdf.
+        temporary = part.with_suffix(".pdf")
+        part.rename(temporary)
+        try:
+            save_pdf(figure, temporary)
+            temporary.replace(part)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> None:
@@ -577,18 +983,17 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> No
         command = command_line(PROGRAM, argv)
         names = CATALOGUES if args.catalogue == "both" else (args.catalogue,)
         summary = {"catalogues": {}, "year1_i": config.cuts.year1_i}
-        inputs = []
-        for name in names:
-            path = catalogue_path(root, name)
+        combined = {name: catalogue_path(root, name) for name in names}
+        inputs = list(combined.values())
+        for name, path in combined.items():
             if not path.is_file():
                 raise ValueError(
                     f"Missing combined catalogue: {path}. Run python scripts/catalogue/build.py."
                 )
-            inputs.append(path)
             result = summarise_catalogue(path, config.diffsky.area_deg2, config)
             summary["catalogues"][name] = result
             print(
-                f"{LABELS[name]}: {result['rows']:,} rows; {result['totals']}; {result['sample']['rows']:,} selected",
+                f"{CATALOGUE_LABELS[name]}: {result['rows']:,} rows; {result['totals']}; {result['sample']['rows']:,} selected",
                 flush=True,
             )
         
@@ -610,22 +1015,32 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> No
                     f"Diffsky {band} vs speclite lsst2023: maximum difference {metrics['max_absolute_difference']:.3g} ({metrics['samples']:,} samples)"
                 )
         
-        # Publish the summary and figures using the noninteractive backend.
-        import matplotlib.pyplot as plt
+        # Add the cross-catalogue results only when both inputs are requested.
+        stages = None
+        if args.catalogue == "both":
+            stages = stage_tables(combined, config)
+            summary["comparison"] = compare_stages(stages, config)
+            summary["composition"] = composition(combined, config)
+            summary["sensitivity"] = sensitivity(combined, config)
+            summary["reference"] = reference_summary(combined, config)
+        else:
+            print("A comparison needs both catalogues.")
         
-        plt.switch_backend("Agg")
+        # Draw and export using the same parameters for both operations.
         outputs = Path(outputs)
         report = outputs / "tables" / "data_validation_summary.json"
         write_json(report, summary)
         paths = [report]
-        for name, figure in plot_summary(summary).items():
-            path = outputs / "figures" / "data_validation" / f"{name}.png"
-            try:
-                with atomic_path(path) as part:
-                    figure.savefig(part, format="png", dpi=160)
-            finally:
-                plt.close(figure)
-            paths.append(path)
+        if stages is not None:
+            with plot_style():
+                figures = plot_comparison(stages, config)
+                figures["sample_redshift_reference"] = plot_redshift_reference(
+                    combined, config,
+                )
+                for name, figure in figures.items():
+                    path = outputs / "figures" / "data_validation" / f"{name}.pdf"
+                    _publish_pdf(figure, path)
+                    paths.append(path)
         
         # Record each published file and report whether the depth check passed.
         row_count = sum(
