@@ -68,7 +68,7 @@ python scripts/acquisition/sample.py --make
 python scripts/acquisition/sample.py --verify
 ```
 
-The [two-catalogue tutorial](notebooks/acquisition/two_catalogues.ipynb) loads the raw samples and plots their sky positions, number counts and colours. The full-catalogue notebooks cover [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb), [lensing selection](notebooks/catalogue/selection.ipynb) and [validation](notebooks/catalogue/validation.ipynb).
+The [dataset notebook](notebooks/acquisition/dataset.ipynb) reads the full raw catalogues, describes their rows and compares redshift, magnitude and colour inside a common window. The full-catalogue notebooks cover [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb), [lensing selection](notebooks/catalogue/selection.ipynb) and [validation](notebooks/catalogue/validation.ipynb).
 
 ## Layout
 
@@ -87,7 +87,7 @@ tests/                run offline with fabricated data
   acquisition/        readers, fetch commands, status and sampling
   catalogue/          preparation, selection and validation
 notebooks/            tutorial notebooks, stored without outputs
-  acquisition/        introduction to the two raw samples
+  acquisition/        comparison of the two full raw catalogues
   catalogue/          harmonisation, noise, selection and validation
 config/default.toml   catalogue names, columns, sky box, cuts and seeds
 documents/            guides and the decisions log
