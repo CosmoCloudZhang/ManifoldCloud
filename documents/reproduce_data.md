@@ -28,6 +28,8 @@ Only the sign-in differs. Flagship needs a CosmoHub account, so its first two st
 
 Both fetch steps skip what is already stored and intact, so the same command can be run again after an interruption. Add `--refresh` to fetch again anyway.
 
+Both catalogues are fetched to the same faint limit, original i < 26.5. This guide calls it the acquisition limit. The original magnitude is the one the provider gives, before any noise is added. The comparisons and the lensing sample of section 5 use a brighter limit, the gold-sample limit of i < 24.1.
+
 ## 1. Flagship 2
 
 Use your CosmoHub account to acquire Flagship 2. The script signs in through CosmoHub's web API and asks for the e-mail and password at a prompt. The password is not shown, and neither is stored. Keep the password out of commands and files.
@@ -82,7 +84,7 @@ The check is offline. It recomputes both checksums and reads the catalogue in ba
 
 - every row lies inside the mirror box;
 - every row is a galaxy (`kind` 0 or 1);
-- every row has a positive i-band flux and noiseless i < 26.5;
+- every row has a positive i-band flux and passes the acquisition limit, original i < 26.5;
 - the row count equals the count query;
 - the density at i < 25.3 is within 10% of 192,700 per deg²;
 - the SQL stored beside the results is the query that the settings describe now.
@@ -114,7 +116,7 @@ What to expect:
 - **Duration:** on 26 November 2026 a run of all 67 shells took 1 hour 42 minutes.
 - **Restarting:** run the same command again. Shells whose files match their recorded checksums are skipped.
 - **Outages:** a shell that fails is tried again after 30 s and after 120 s before the run stops.
-- **Output:** `shell_<step>.parquet` for each shell, the filter transmission curves and `manifest.json` under `outputs/data/raw/diffsky/c260710_09_02_2026/`. Each shell keeps the rows with noiseless i < 26.5. The 67 shells hold 8,754,707 rows in 2.0 GB.
+- **Output:** `shell_<step>.parquet` for each shell, the filter transmission curves and `manifest.json` under `outputs/data/raw/diffsky/c260710_09_02_2026/`. Each shell keeps the rows within the acquisition limit, original i < 26.5. The 67 shells hold 8,754,707 rows in 2.0 GB.
 
 If you hold a local copy of the Diffsky files, add `--location /path/to/folder` to `--check` and `--fetch` to read them from disk.
 
@@ -128,11 +130,11 @@ The check is offline. It recomputes every checksum and reads each shell to confi
 
 - all 67 shells and the transmission curves are present and unchanged;
 - every shell has the needed columns and the row count in its manifest record;
-- every row carries the step of its shell and has noiseless i < 26.5;
+- every row carries the step of its shell and passes the acquisition limit, original i < 26.5;
 - the four reference shells (steps 487, 442, 392 and 300) have the source row counts given in the pipeline plan;
 - a shell without rows occurs only at the highest redshifts.
 
-It also prints the density at noiseless i < 25.3. No reference value is set for Diffsky, so this number is reported and not judged.
+It also prints the density at original i < 25.3. No reference value is set for Diffsky, so this number is reported and not judged.
 
 ## 3. Check what has been acquired
 
@@ -148,7 +150,7 @@ In Flagship 2, `kind` 0 marks the central galaxy of a dark-matter halo and `kind
 
 In Diffsky, `is_synthetic` marks a central galaxy added to a halo below the Last Journey simulation's mass resolution. The simulation resolves haloes above about 10^11.6 solar masses, and Diffsky adds haloes drawn from the halo mass function down to about 10^10.5 solar masses. The synthetic galaxies have modelled photometry, redshifts, sizes and lensing shear, with random positions inside the patch. Keeping them makes the sample complete to fainter magnitudes. Korytov et al. (2019), ApJS 245, 26, section 5.1.3, describes the corresponding approach in cosmoDC2. [Diffsky magnitude completeness](https://github.com/ArgonneCPAC/diffsky/pull/486)
 
-Diffsky stores the drawn merger outcome in `p_merge`. A value of 0 marks an existing galaxy, and a value near 1 marks a merged satellite whose light and mass have moved to its central. The merged row is about 15 magnitudes fainter, so the noiseless i < 26.5 pre-selection removed these rows. Every stored Diffsky row has `p_merge` equal to 0, and a cut on it would keep the same rows. The Diffsky demonstration `docs/source/demo_diffsky_recompute_from_mock_opencosmo.ipynb` uses `p_merge < 0.5` on its input. Flagship 2 stores `NaN` for this column. [Diffsky source repository](https://github.com/ArgonneCPAC/diffsky)
+Diffsky stores the drawn merger outcome in `p_merge`. A value of 0 marks an existing galaxy, and a value near 1 marks a merged satellite whose light and mass have moved to its central. The merged row is about 15 magnitudes fainter, so the acquisition limit removed these rows. Every stored Diffsky row has `p_merge` equal to 0, and a cut on it would keep the same rows. The Diffsky demonstration `docs/source/demo_diffsky_recompute_from_mock_opencosmo.ipynb` uses `p_merge < 0.5` on its input. Flagship 2 stores `NaN` for this column. [Diffsky source repository](https://github.com/ArgonneCPAC/diffsky)
 
 | Measure | Flagship 2 | Diffsky |
 |---|---:|---:|
@@ -182,22 +184,22 @@ On 3 December 2026, the full build took 78.80 seconds. The build writes `flagshi
 
 | File | Total rows | Year 1 lensing rows | Size in bytes |
 |---|---:|---:|---:|
-| `flagship.hdf5` | 15,393,044 | 1,405,961 | 1,567,577,708 |
-| `diffsky.hdf5` | 8,754,707 | 1,457,760 | 912,356,226 |
+| `flagship.hdf5` | 15,393,044 | 1,710,751 | 1,567,729,431 |
+| `diffsky.hdf5` | 8,754,707 | 1,585,555 | 912,379,205 |
 
-Validation writes its summary to `outputs/tables/data_validation_summary.json`. For both catalogues, it includes `comparison` for counts, densities, mean redshifts and distances at each stage, `composition` for the kinds of galaxy, `sensitivity` for changes to the resolution limit and the synthetic galaxy population, and `reference` for the comparison with Rubin Year 1. With one catalogue, validation writes the summary for that catalogue alone and reports that the comparison requires both catalogues.
+Validation writes its summary to `outputs/tables/data_validation_summary.json`. For both catalogues, it includes `comparison` for counts, densities, mean redshifts and distances at each stage, `composition` for the kinds of galaxy, `sensitivity` for changes to the limit on the squared size ratio and the synthetic galaxy population, and `reference` for the comparison with Rubin Year 1. With one catalogue, validation writes the summary for that catalogue alone and reports that the comparison requires both catalogues.
 
 With both catalogues, validation writes ten PDFs and their manifest to `outputs/figures/data_validation/`.
 
 | Comparison | Figure files |
 |---|---|
-| Noiseless | `noiseless_numbers.pdf`, `noiseless_corner.pdf`, `noiseless_structure.pdf` |
+| Original | `original_numbers.pdf`, `original_corner.pdf`, `original_structure.pdf` |
 | Observed | `observed_numbers.pdf`, `observed_corner.pdf` |
 | Lensing sample | `sample_numbers.pdf`, `sample_corner.pdf`, `sample_structure.pdf` |
 | All three stages | `mismatch.pdf` |
 | Lensing samples and Rubin Year 1 | `sample_redshift_reference.pdf` |
 
-The cuts are the strict inequalities `selection.i_min < i < cuts.year1_i` and `selection.z_min < z_true < selection.z_max`. The defaults are 16 < i < 24.1 and 0 < z_true < 3. The noiseless and observed stages use their own i magnitudes and colours. The lensing sample uses observed photometry and the `sample` flag, which applies the cuts to the observed i magnitude and then the lensing cuts. [Default settings](../config/default.toml)
+The cuts are the strict inequalities `selection.i_min < i < cuts.year1_i` and `selection.z_min < z_true < selection.z_max`. The defaults are 16 < i < 24.1 and 0 < z_true < 3. The faint limit of 24.1 is the gold-sample limit. The LSST DESC Science Requirements Document defines the gold sample of Rubin Year 1 by this cut, one magnitude brighter than the median i-band depth after one year. It is not the limit used to acquire the catalogues, which is the acquisition limit of 26.5. The original and observed stages use their own i magnitudes and colours. The lensing sample uses observed photometry and the `sample` flag, which applies the cuts to the observed i magnitude and then the lensing cuts. [Default settings](../config/default.toml) · [LSST DESC Science Requirements Document](https://arxiv.org/abs/1809.01669)
 
 ### 5.1 Columns and units
 
@@ -210,13 +212,13 @@ Each file keeps every raw row in order, with Diffsky shells arranged by ascendin
 | `gal_id` | 64-bit integer | Diffsky provider identifier |
 | `ra`, `dec` | 64-bit float | Right ascension and declination in degrees |
 | `z_true`, `z_obs` | 32-bit float | True and observed redshift |
-| `mag_u`, `mag_g`, `mag_r`, `mag_i`, `mag_z`, `mag_y` | 32-bit float | Noiseless AB magnitudes |
+| `mag_u`, `mag_g`, `mag_r`, `mag_i`, `mag_z`, `mag_y` | 32-bit float | Original AB magnitudes |
 | `a_disk`, `b_disk`, `a_bulge`, `b_bulge`, `a_hl`, `b_hl` | 32-bit float | Half-light axes in arcseconds |
 | `bulge_frac`, `log_mstar`, `p_merge`, `random_index` | 32-bit float | Bulge flux share, log stellar mass, drawn merger outcome and sampling index |
 | `is_central`, `is_synthetic` | Boolean | Central and synthetic galaxy flags |
 | `mag_u_obs` through `mag_y_obs` | 32-bit float | Observed AB magnitude in each band |
 | `mag_u_err` through `mag_y_err` | 32-bit float | Magnitude error in each band |
-| `snr`, `resolution`, `shape_noise` | 32-bit float | Lensing quantities from the observed r and i bands |
+| `snr`, `resolution`, `shape_noise` | 32-bit float | Signal-to-noise ratio μ, squared size ratio η and shear noise σ_γ from the observed r and i bands |
 | `sample` | Boolean | Membership in the Year 1 lensing sample |
 
 Harmonisation stops at a Flagship 2 row with a zero or negative flux in any band, an axis ratio above 1 for a contributing component, or a bulge fraction above 1 used for weighting. The acquired catalogue passed these checks.
@@ -229,13 +231,13 @@ The seed is 42 for Flagship 2 and 43 for Diffsky. Each catalogue uses one random
 
 ### 5.3 Lensing quantities and the sample
 
-The calculation follows the mentor's `SOMZCloud/DATASET/Y1/OBSERVE.py` (Zhang et al. 2026), expressed in terms of the co-added photometry. For an observed magnitude `m` with error `e`, the signal-to-noise is `s = 1 / (10**(0.4 * e) - 1)`. The corresponding flux and flux error in common units are `F = 10**(-0.4 * m)` and `E = F / s`. The point-spread function radius is `p = fwhm / (2 * sqrt(ln(2)))`, with full widths at half maximum of 1.02 arcsec in r and 0.99 arcsec in i from the noise model.
+The calculation follows the mentor's `SOMZCloud/DATASET/Y1/OBSERVE.py` (Zhang et al. 2026), expressed in terms of the co-added photometry. It uses that paper's symbols: μ for the signal-to-noise ratio of the combined r and i photometry, η for the squared ratio of galaxy size to point-spread function size, and σ_γ for the shear noise. The three are stored in the columns `snr`, `resolution` and `shape_noise`. For an observed magnitude `m` with error `e`, the signal-to-noise ratio in one band is `s = 1 / (10**(0.4 * e) - 1)`. The corresponding flux and flux error in common units are `F = 10**(-0.4 * m)` and `E = F / s`. The point-spread function radius is `p = fwhm / (2 * sqrt(ln(2)))`, with full widths at half maximum of 1.02 arcsec in r and 0.99 arcsec in i from the noise model.
 
 The galaxy's second-moment radius `R` is the flux-weighted quadrature of its disk and bulge second-moment radii. These are `1.46 * sqrt(a_disk * b_disk)` for the exponential disk and `4.66 * sqrt(a_bulge * b_bulge)` for the de Vaucouleurs bulge. Components with zero flux contribute zero.
 
-The resolution is `r_gal**2 / r_PSF**2`, the square of the galaxy's second-moment radius before seeing divided by the square of the point-spread function's second-moment radius. A second-moment radius is the root of the mean squared distance from the centre weighted by light. The r and i calculation uses an inverse flux-error variance weighted mean of the squared point-spread function radii. [Chang et al. (2013), equation 15](https://arxiv.org/abs/1305.0793)
+The squared size ratio η is `r_gal**2 / r_PSF**2`, the square of the galaxy's second-moment radius before seeing divided by the square of the point-spread function's second-moment radius. Chang et al. (2013) call it the resolution. A second-moment radius is the root of the mean squared distance from the centre weighted by light. The r and i calculation uses an inverse flux-error variance weighted mean of the squared point-spread function radii. [Chang et al. (2013), equation 15](https://arxiv.org/abs/1305.0793)
 
-Each sum below runs over r and i. The shape-noise coefficients come from Chang et al. (2013), equation 13.
+Each sum below runs over r and i. The shear-noise coefficients a, b and c come from Chang et al. (2013), equation 13.
 
 ```text
 snr         = sum(F / E**2) / sqrt(sum(1 / E**2))
@@ -243,11 +245,13 @@ resolution  = R**2 * sum(1 / E**2) / sum(p**2 / E**2)
 shape_noise = 1.58 / sqrt(sum((s / (1 + (5.03 * p**2 / R**2)**0.39))**2))
 ```
 
-The `sample` flag requires `16 < mag_i_obs < 24.1`, `0 < z_true < 3`, `snr > 10`, `resolution > 0.5` and `shape_noise < 0.26`, with all three lensing quantities finite. The faint limit comes from `cuts.year1_i`. The other thresholds come from `selection` in `config/default.toml`. Effective number density sums `0.26**2 / (0.26**2 + shape_noise**2)` over the selected galaxies and divides by the area in square arcminutes (Chang et al. 2013, equation 9).
+The `sample` flag requires `16 < mag_i_obs < 24.1`, `0 < z_true < 3`, `snr > 10`, `resolution > 0.1` and `shape_noise < 0.26`, with all three lensing quantities finite. In symbols, the three lensing cuts are μ > 10, η > 0.1 and σ_γ < σ_ε, where σ_ε = 0.26 is the intrinsic shape noise. The faint limit is the gold-sample limit, `cuts.year1_i`. The other thresholds come from `selection` in `config/default.toml`. Effective number density sums `0.26**2 / (0.26**2 + shape_noise**2)` over the selected galaxies and divides by the area in square arcminutes (Chang et al. 2013, equation 9).
 
-The limit of 0.5 is close to the converted HSC limit of 0.43 and matches the DES threshold, with an approximate correspondence because those surveys use weighted size measurements (Mandelbaum et al. 2018, Zuntz et al. 2018 and Gatti et al. 2021). It lies within the fitted range of 0.2 to 43 for the shape-noise formula and removes a tail of very small Flagship 2 galaxies. The effective densities of 9.200 and 9.352 per square arcminute are close to the Rubin Year 1 target of 10. [LSST DESC Science Requirements Document](https://arxiv.org/abs/1809.01669)
+The limit of 0.1 on η is the criterion of Zhang et al. (2026), where it guards against unresolved sources. The shear-noise cut already selects on size: at η = 0.1 it requires μ above 34. Acting after the other cuts, the limit on η therefore removes only 52,470 Flagship 2 and 847 Diffsky galaxies. The effective densities are 11.041 and 10.076 per square arcminute, against the Rubin Year 1 target of 10. [LSST DESC Science Requirements Document](https://arxiv.org/abs/1809.01669)
 
-The resolution depends on the bulge fraction. For the same half-light radius, a pure bulge has a second-moment radius 3.2 times that of a pure disc, which gives about ten times the resolution. Resolution also varies as the inverse square of the seeing. The same galaxy has a resolution 1.53 times as large under the 0.80 arcsec seeing of `OBSERVE.py` as under the 0.99 arcsec i-band seeing used here.
+Two points qualify this limit. In the samples, 4.7% of the Flagship 2 galaxies and 0.7% of the Diffsky galaxies have η below 0.2, the lower end of the range of 0.2 to 43 over which Chang et al. fitted the shear-noise formula. The shear catalogues of real surveys use stricter limits, about 0.43 for HSC and 0.5 for DES in these units, with an approximate correspondence because those surveys use weighted size measurements (Mandelbaum et al. 2018, Zuntz et al. 2018 and Gatti et al. 2021).
+
+The squared size ratio depends on the bulge fraction. For the same half-light radius, a pure bulge has a second-moment radius 3.2 times that of a pure disc, which gives about ten times the ratio. A stricter limit therefore selects on the bulge fraction, which differs strongly between the two catalogues. The ratio also varies as the inverse square of the seeing. The same galaxy has a ratio 1.53 times as large under the 0.80 arcsec seeing of `OBSERVE.py` as under the 0.99 arcsec i-band seeing used here.
 
 ### 5.4 Read the HDF5 files
 

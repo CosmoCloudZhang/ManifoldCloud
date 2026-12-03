@@ -504,3 +504,121 @@ The corner PDFs are smaller because each panel holds one image where it held tho
 | `sample_structure.pdf` | 2,202,394 | 1,012,005 |
 
 The cSpell and markdownlint checks need Node.js, which this Mac lacks, so they remain for the editor. Ten words were added to `cspell.json` for the new code and labels.
+
+## 2026-12-03 Gold-sample limit, size cut, stage name and figure format
+
+The mentor reviewed the faint limit, the plotting format of the catalogue notebooks and the lensing cuts, and decided each point over four rounds of an editing plan. This entry replaces the reasoning for a size limit of 0.5, the sample numbers, the stage colours and the name of the first stage in the two entries above. The stored columns other than `sample` are unchanged. [Default settings](../config/default.toml) · [Shared comparison module](../manifoldcloud/core/comparison.py) · [Plotting module](../manifoldcloud/core/plotting.py)
+
+### The two limits in i
+
+The mentor asked whether the faint limit should become 24.05, the value of Zhang et al. (2026), and then kept 24.1. The two sources print different numbers. The LSST DESC Science Requirements Document, version 1.0.2, gives i = 24.1 for its Year 1 gold sample in Appendices J1.1 and L1, one magnitude brighter than the median i-band depth of 25.13 after one year, and 24.05 appears nowhere in its text. Zhang et al. (2026) use 24.05 in Section 3.1.1 and Table 1. The project follows the document. [LSST DESC Science Requirements Document](https://arxiv.org/abs/1809.01669)
+
+The mentor asked that the two limits be told apart everywhere. The acquisition limit, original i < 26.5, decides which rows the raw catalogues hold. The gold-sample limit, i < 24.1, defines the galaxies that are compared and selected. The settings, the reproduction guide and the notebooks now use these two names.
+
+The Diffsky fetch read the gold-sample setting to count bright galaxies in the smallest haloes for its depth check. The reference shares of that check were measured at 24.1, so the fetch now has its own constant, `DEPTH_CUT = 24.1`. With a setting of 24.05, shell 442 would have given 60.92% against the reference of 63.0% with a tolerance of 2.0 points, and a fresh fetch would have failed validation. [Diffsky fetch](../manifoldcloud/acquisition/fetch_diffsky.py)
+
+### The size cut returns to 0.1
+
+The mentor proposed changing `selection.resolution_min` from 0.5 to 0.1 and asked for a recommendation. The measurements below led to 0.1, which the mentor adopted. Each column is Flagship 2, then Diffsky.
+
+| Limit on η | Sample rows | Effective density per arcmin² | Removed by this cut acting last | Mean KS distance between the samples |
+|---:|---:|---:|---:|---:|
+| 0.1 | 1,710,751; 1,585,555 | 11.041; 10.076 | 52,470; 847 | 0.102 |
+| 0.2 | 1,631,111; 1,574,322 | 10.565; 10.015 | 132,110; 12,080 | 0.101 |
+| 0.5 | 1,405,961; 1,457,760 | 9.200; 9.352 | 357,260; 128,642 | 0.106 |
+
+- The limit of 0.1 is the criterion of Zhang et al. (2026), so the three lensing cuts now match that paper.
+- The Rubin Year 1 target is 10 effective galaxies per square arcminute. Diffsky, the reference catalogue, is within 1% of it at 0.1.
+- The shear-noise cut already selects on size. At η = 0.1 it requires a signal-to-noise ratio above 34.
+- A limit of 0.5 selects on the bulge fraction, which the mentor regards as strongly model-dependent. The galaxies with η between 0.1 and 0.5 that pass the other cuts have median bulge fractions of 0.08 and 0.12. The galaxies kept at 0.5 have 0.28 and 0.71.
+- The mean distance is taken over the nine compared quantities. The size distance alone is 0.055 at 0.1 and 0.075 at 0.5.
+
+Two points qualify the choice. At 0.1, 4.7% of the Flagship 2 sample and 0.7% of the Diffsky sample have η below 0.2, the lower end of the range over which Chang et al. (2013) fitted the shear-noise formula. The shear catalogues of HSC and DES use limits of about 0.43 and 0.5 in these units.
+
+### The name of the first stage
+
+The mentor found “noiseless” awkward and suggested “original”. The stage before the noise is now the original stage, and its magnitudes are the original magnitudes. The change reaches the stage key, the summary keys under `comparison.original`, the three figure files `original_numbers.pdf`, `original_corner.pdf` and `original_structure.pdf`, the titles, the notebook text and the guides. The acquisition messages name the acquisition limit. The word “window” remains in the text of the harmonisation, noise and selection notebooks and waits for the review of each notebook.
+
+### The symbols of the lensing quantities
+
+The mentor asked for the symbols of Zhang et al. (2026), which were confirmed in Section 3.1.1 and in the shear-noise equation of Section 4 of that paper.
+
+| Quantity | Symbol | Stored column | Earlier notation |
+|---|---|---|---|
+| Signal-to-noise ratio of the combined r and i photometry | μ | `snr` | ν |
+| Squared ratio of galaxy size to point-spread function size | η | `resolution` | R |
+| Shear noise | σ_γ | `shape_noise` | σ_m |
+| Intrinsic shape noise | σ_ε | none | σ_SN |
+| Coefficients of the shear-noise formula | a, b, c | none | A, B, C |
+
+The axis labels come from `LABELS`. The stored columns and the setting names are unchanged, so code that reads them still works.
+
+### Figure format
+
+The mentor asked that the plotting format of the dataset notebook be carried to the catalogue notebooks. All 27 figures of the five notebooks were drawn on the full catalogues and looked at.
+
+- **Width.** Five figures were 16.8 or 21 inches wide. A notebook shrinks them to the width of a cell, so their text read at two thirds and at half the size of the dataset notebook's. No figure but the corner is now wider than the 11.2 inches of two standard panels. `figure_size()` gives a grid of three or more columns that width and keeps the shape of its panels. A change or share-kept figure wraps into rows of three panels. `change_size()` and its two settings were removed.
+- **Stage colours.** The mentor chose `darkblue`, `darkmagenta` and `darkred` for the original, observed and sample stages, in pipeline order. The distance bars compare the catalogues, so they need neither catalogue colour. A first proposal of light grey, dark grey and black was set aside as confusing. For colour-blind readers darkblue and darkmagenta are close, and the fixed order of the bars tells them apart.
+- **Titles.** A hand-drawn figure of galaxies now has a title that says which galaxies it draws: the stage with its cuts, the redshift interval, or “Lensing sample”.
+- **Labels and ranges.** Hand-drawn figures take their labels from `LABELS`. The histogram of the disc, bulge and combined sizes uses the size range of the standard figures and prints the share of each distribution outside it, at most 3.2%.
+- **Shear-noise boundary.** The map of mean shear noise drew the limit as a contour of the binned means. The contour was broken because its label was placed before the axes became logarithmic, and it stopped where the data stop. The mentor asked for the boundary from the formula across the whole range. The line is μ = (a/σ_ε)[1 + (b/η)^c] and is exact for a galaxy equally bright in r and i. In the observed window no galaxy to the right of the line fails the cut. To its left, 57,293 Flagship 2 and 43,280 Diffsky galaxies pass, 2.06% and 1.94% of the rows.
+- **Point-source reference.** The reference curve in the six error panels came from a random draw and was jagged. It is now the model's expected error at each magnitude, limited to the error at the one-sigma limit, 0.7526 mag. Each panel ends one magnitude beyond the one-sigma limit of a point source.
+- **Notebook files.** The notebooks are saved with sorted keys, the form the mentor's editor writes, so that saving a notebook without running it changes nothing.
+
+### Measured comparisons at the new limit
+
+Both catalogues were rebuilt at η > 0.1 and validated. Each stage uses 16 < i < 24.1 and 0 < z_true < 3.
+
+| Stage | Catalogue | Rows | Per arcmin² | Mean z_true |
+|---|---|---:|---:|---:|
+| Original | Flagship 2 | 2,735,936 | 22.107030 | 0.761520 |
+| Original | Diffsky | 2,207,558 | 17.837607 | 0.900909 |
+| Observed | Flagship 2 | 2,780,383 | 22.466173 | 0.767589 |
+| Observed | Diffsky | 2,234,624 | 18.056307 | 0.908303 |
+| Sample | Flagship 2 | 1,710,751 | 13.823285 | 0.675660 |
+| Sample | Diffsky | 1,585,555 | 12.811671 | 0.861761 |
+
+| Cut, applied in order | Flagship 2 | Diffsky |
+|---|---:|---:|
+| 16 < observed i < 24.1 | 2,780,383 | 2,256,302 |
+| 0 < z_true < 3 | 2,780,383 | 2,234,624 |
+| μ > 10 | 2,486,690 | 2,025,588 |
+| η > 0.1 | 2,325,688 | 2,022,020 |
+| σ_γ < 0.26 | 1,710,751 | 1,585,555 |
+
+The original and observed distances are unchanged. Only the sample column differs from the entry above.
+
+| Quantity | Original KS distance | Observed KS distance | Sample KS distance |
+|---|---:|---:|---:|
+| z_true | 0.117349 | 0.116607 | 0.153889 |
+| i | 0.022406 | 0.021251 | 0.079018 |
+| u − g | 0.129984 | 0.081240 | 0.124302 |
+| g − r | 0.169035 | 0.149458 | 0.215033 |
+| r − i | 0.097808 | 0.084842 | 0.112419 |
+| i − z | 0.115433 | 0.048085 | 0.056336 |
+| z − y | 0.147839 | 0.038335 | 0.057844 |
+| log₁₀(a/arcsec) | 0.100430 | 0.099021 | 0.055375 |
+| b/a | 0.064455 | 0.065408 | 0.061791 |
+
+| Sample | Effective per arcmin² | Weighted mean z_true | Weighted median z_true |
+|---|---:|---:|---:|
+| Flagship 2 | 11.041021 | 0.645712 | 0.580893 |
+| Diffsky | 10.076182 | 0.824949 | 0.723422 |
+| Rubin Year 1 reference | 10 | 0.757024 | 0.650775 |
+
+Diffsky without synthetic galaxies has 1,249,793 rows, 10.098632 galaxies and 8.075707 effective galaxies per square arcminute. Its mean redshift is 0.964775 and its median is 0.865932. Synthetic galaxies are 21.18% of the Diffsky sample.
+
+### Checks
+
+The full test suite passed 155 cases with two deselected. Three cases are new and cover the symbols in the labels, the wrapping of change figures and the stage colours. Two fixtures no longer depend on the default size limit. Ruff reported no finding and the style report kept its 53 long code lines.
+
+The rebuild was made in a scratch folder that links the raw catalogues, and the production files in `outputs/` are rebuilt when the change reaches the main folder. Of the 81 stored columns, 79 have the byte digests of the previous build, and the two `sample` arrays are the only ones that differ. Validation passed, including the Diffsky depth check with shares of 63.3134%, 1.3783% and 0.0000%.
+
+| Catalogue | Stored rows | Sample rows | File size (bytes) |
+|---|---:|---:|---:|
+| Flagship 2 | 15,393,044 | 1,710,751 | 1,567,729,431 |
+| Diffsky | 8,754,707 | 1,585,555 | 912,379,205 |
+
+All five notebooks ran to the end on the rebuilt catalogues, and every figure was looked at. Six sentences that read the figures were rewritten for the new limit. Their run times were not measured again. The Mac was using 7 of its 8 GB of swap space during the runs, and the unchanged dataset notebook took 21.7 s against 11.6 s earlier in the day. The notebooks do the same work as before, apart from one cell in the selection notebook that counts the galaxies on each side of the boundary.
+
+The cSpell and markdownlint checks need Node.js, so they remain for the editor. Three colour names were added to `cspell.json`.
