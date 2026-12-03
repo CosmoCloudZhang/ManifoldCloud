@@ -68,7 +68,7 @@ python scripts/acquisition/sample.py --make
 python scripts/acquisition/sample.py --verify
 ```
 
-The [dataset notebook](notebooks/acquisition/dataset.ipynb) describes the rows of the full raw catalogues and compares redshift, magnitude and colour inside a common window. The following notebooks measure what changes during [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb) and [lensing selection](notebooks/catalogue/selection.ipynb), then [compare the stages and check the samples against Rubin Year 1](notebooks/catalogue/validation.ipynb).
+The [dataset notebook](notebooks/acquisition/dataset.ipynb) describes the rows of the full raw catalogues and compares redshift, magnitude and colour after the same cuts. The following notebooks measure what changes during [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb) and [lensing selection](notebooks/catalogue/selection.ipynb), then [compare the stages and check the samples against Rubin Year 1](notebooks/catalogue/validation.ipynb).
 
 ## Layout
 

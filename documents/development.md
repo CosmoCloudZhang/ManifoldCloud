@@ -61,10 +61,13 @@ The settings in `config/figures.toml` follow the LensCloud project. Draw and sav
 
 - Use a Times-like serif with STIX mathematics. Body text is 13 pt, axis labels and titles 14 pt, ticks 12 pt, legends 11 pt and figure titles 16 pt.
 - Use `figure_size()` for panels of 5.6 by 4.4 inches, `corner_size()` for square panels of 2.4 inches and `change_size()` for panels of 4.2 by 3.6 inches in change and share-kept figures. The display resolution is 256 dpi.
+- A notebook shrinks a wide figure to the width of its cell, and the text shrinks with it. In a corner figure, multiply the text sizes and line widths by `text_scale()`, the figure width divided by the 11.2 inches of two standard panels and never below one. The seven-quantity corner is 16.8 inches wide, so its text is 1.5 times the sizes above.
 - Use unfilled histograms and unfilled bars with a 1.4 pt edge. Keep the 1.0 pt axis lines, inward ticks on all four sides, minor ticks and frameless legends. Leave the grid off.
 - Use `viridis` with a logarithmic scale for a density map. Leave empty cells white and share one scale and colour bar along a row.
-- Use `#0072B2` for Flagship 2 and `#D55E00` for Diffsky. Where the stages are compared, use `#7F7F7F` for noiseless, `#56B4E9` for observed and `#009E73` for sample. Use black for a reference that belongs to neither catalogue.
+- Use `darkcyan` for Flagship 2 and `darkorange` for Diffsky. Where the stages are compared, use `#7F7F7F` for noiseless, `#56B4E9` for observed and `#009E73` for sample. Use black for a reference that belongs to neither catalogue.
 - Use mathematical italics for quantities. Label a count axis with “Number of galaxies” or give its units.
+- The letter z names both the redshift and a Rubin band. Write a redshift with a subscript in every label, title and printed table: $z_\mathrm{true}$ for the true redshift, and $z_\mathrm{spec}$ and $z_\mathrm{phot}$ for spectroscopic and photometric redshifts. A z without a subscript is the band. Give a band letter on its own the word “magnitude” or “band”, or put it in a colour such as $i-z$. Take labels from `LABELS` and write the magnitude and redshift cuts with `cuts_label()`.
+- In a corner panel, draw the contours that enclose 75%, 50% and 25% of each catalogue as solid, dashed and round-dotted lines. Show every galaxy outside its own catalogue's 75% contour. Count those galaxies in 240 cells along each axis and give each cell the catalogue colours mixed by the two counts, so the colour shows which catalogue has more galaxies there.
 
 A persistent figure is a PDF written by `save_pdf()`. It rasterises the data layers at 512 dpi and keeps the text and axes as vectors.
 

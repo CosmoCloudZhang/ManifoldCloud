@@ -440,3 +440,67 @@ The Rubin reference has redshift density proportional to z² exp[−(z / 0.13)^0
 | 1.0 Diffsky | 1,203,108 | 9.721406 | 7.843973 | 0.862164 | 0.756180 |
 
 At the configured limit, Diffsky without synthetic galaxies has 1,169,822 rows, 9.452447 galaxies and 7.611812 effective galaxies per square arcminute. Its mean redshift is 0.962124 and its median is 0.861337.
+
+## 2026-12-03 Review of the dataset notebook and the corner figure
+
+The mentor reviewed `notebooks/acquisition/dataset.ipynb` and asked for changes to its labels, wording and corner figure. The corner figure, the labels and the colours are shared, so the changes reach every notebook and the validation figures. This entry replaces the description of the corner figure, the catalogue colours and the figure titles in the entry above. No stored column and no measured value changed. [Dataset notebook](../notebooks/acquisition/dataset.ipynb) · [Shared comparison module](../manifoldcloud/core/comparison.py)
+
+### Redshift labels and wording
+
+The letter z named both the redshift and the z band in the same figure. The mentor proposed a subscript for every redshift, and the true redshift is now z_true in labels, titles and printed tables. That is also the name of the stored column. The names z_spec and z_phot are kept for spectroscopic and photometric redshifts. A z without a subscript is the band, and a band letter on its own comes with the word “magnitude” or “band” or sits in a colour. The labels come from `LABELS` in the comparison module.
+
+The comparison tables hold the redshift in a column called `z_true` where they had `z`. The validation summary therefore records the redshift distances under `comparison.<stage>.mismatch.z_true`.
+
+The mentor found the phrase “noiseless window” awkward. A figure title now gives the cuts themselves, written by `cuts_label()`, as in 16 < i < 24.1, 0 < z_true < 3. The stage figures are titled “Noiseless” and “Observed” followed by the cuts, and “Lensing sample”. The function `in_window` is now `passes_cuts`. The harmonisation, noise and selection notebooks still say “window” in their text, which waits for the review of each notebook.
+
+### Colours and text size
+
+Flagship 2 is drawn in `darkcyan` and Diffsky in `darkorange`, which the mentor chose for their contrast. The stage colours and the black reference are unchanged.
+
+The seven-quantity corner is 16.8 inches wide, and a notebook shrinks it to the width of a cell, so its 14 pt labels read at about a third of their size. Text and line widths in a corner are now multiplied by the figure width divided by 11.2 inches, the width of two standard panels, and never by less than one. The seven-quantity corner uses 21 pt labels, 18 pt ticks, a 16.5 pt legend and a 24 pt title. The four-quantity structure corner is 9.6 inches wide and keeps the standard sizes.
+
+### Galaxies outside the 75% contour
+
+The corner drew up to 8,000 randomly chosen galaxies of each catalogue outside its 75% contour. The mentor compared 8,000, 30,000 and 100,000 drawn galaxies with all of them and chose all, because the blended colour of the overlapping points shows how the two distributions compare.
+
+Drawing every galaxy as a point took 15.3 s for six panels, which is about a minute for the 21 panels of the seven-quantity corner. The corner now counts each catalogue's outer galaxies in 240 cells along each axis of a panel and colours each cell by the two counts. The colour is the mean of the catalogue colours weighted by the counts. The opacity of a cell with n galaxies is 1 − 0.7ⁿ, which is the opacity of n overlapping points of opacity 0.3. A single galaxy stays visible and a cell is nearly opaque from about ten. This is the picture that the overlapping points converge to, and the two versions agreed when drawn side by side. The seven-quantity corner is built in 0.8 s. No random draw is involved, so the `points` and `seed` arguments were removed and a figure is the same on every run.
+
+Both catalogues cover the same area of sky, so the colour of a cell shows which catalogue has more galaxies per unit area there. The density that defines the contours is interpolated to the colour cells, so the coloured region ends at the drawn 75% contour.
+
+### Contour line styles
+
+The three contours were solid lines of widths 1.6, 1.1 and 0.7 pt, which the mentor found hard to tell apart. Each level now has its own line style. The 75% contour is solid because it borders the outer galaxies, where a broken line is lost.
+
+| Contour | Style | Width in the seven-quantity corner | Pattern |
+|---|---|---:|---|
+| 75% | Solid | 1.65 pt | None |
+| 50% | Dashed | 1.65 pt | 7.4 pt dashes and 3.3 pt gaps |
+| 25% | Round dots | 2.4 pt | Discs 2.4 pt across, 4.1 pt apart |
+
+A first version drew the 25% contour with 1.5 pt dots, which the mentor found hard to see at the size of a notebook cell. Dots of 2.8 pt crowded the small contours. Short dashes and a dash-dot pattern were too close to the 50% dashes, and a white edging added clutter. Filled bands were set aside because they turn grey-brown where the two catalogues overlap.
+
+### Checks
+
+The full test suite passed 152 cases with two deselected. Six cases are new and cover the redshift labels, the blended colours, the galaxies kept outside the 75% contour, the line styles, the text sizes and the catalogue colours. Ruff reported no finding and the style report kept its 53 long code lines.
+
+All five notebooks ran to the end on the full catalogues. Every printed number agreed with the run before the change, apart from the renamed redshift rows and the removed lines that printed the number of drawn galaxies. The validation summary agreed in all 1,642 values once its 12 redshift keys were renamed.
+
+| Notebook | Elapsed before (s) | Elapsed now (s) |
+|---|---:|---:|
+| Dataset | 14.58 | 11.58 |
+| Harmonisation | 15.55 | 15.41 |
+| Noise | 51.57 | 48.53 |
+| Selection | 27.02 | 24.02 |
+| Validation | 21.23 | 21.43 |
+
+The corner PDFs are smaller because each panel holds one image where it held thousands of points.
+
+| Validation figure | Size before (bytes) | Size now (bytes) |
+|---|---:|---:|
+| `noiseless_corner.pdf` | 6,482,550 | 2,681,353 |
+| `observed_corner.pdf` | 7,966,695 | 3,963,459 |
+| `sample_corner.pdf` | 7,794,691 | 3,695,801 |
+| `noiseless_structure.pdf` | 2,207,058 | 1,029,498 |
+| `sample_structure.pdf` | 2,202,394 | 1,012,005 |
+
+The cSpell and markdownlint checks need Node.js, which this Mac lacks, so they remain for the editor. Ten words were added to `cspell.json` for the new code and labels.

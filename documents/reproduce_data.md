@@ -191,13 +191,13 @@ With both catalogues, validation writes ten PDFs and their manifest to `outputs/
 
 | Comparison | Figure files |
 |---|---|
-| Noiseless window | `noiseless_numbers.pdf`, `noiseless_corner.pdf`, `noiseless_structure.pdf` |
-| Observed window | `observed_numbers.pdf`, `observed_corner.pdf` |
+| Noiseless | `noiseless_numbers.pdf`, `noiseless_corner.pdf`, `noiseless_structure.pdf` |
+| Observed | `observed_numbers.pdf`, `observed_corner.pdf` |
 | Lensing sample | `sample_numbers.pdf`, `sample_corner.pdf`, `sample_structure.pdf` |
 | All three stages | `mismatch.pdf` |
 | Lensing samples and Rubin Year 1 | `sample_redshift_reference.pdf` |
 
-The window uses the strict inequalities `selection.i_min < i < cuts.year1_i` and `selection.z_min < z_true < selection.z_max`. The defaults are 16 < i < 24.1 and 0 < z < 3. The noiseless and observed stages use their own i magnitudes and colours. The lensing sample uses observed photometry and the `sample` flag, which applies the observed window and the lensing cuts. [Default settings](../config/default.toml)
+The cuts are the strict inequalities `selection.i_min < i < cuts.year1_i` and `selection.z_min < z_true < selection.z_max`. The defaults are 16 < i < 24.1 and 0 < z_true < 3. The noiseless and observed stages use their own i magnitudes and colours. The lensing sample uses observed photometry and the `sample` flag, which applies the cuts to the observed i magnitude and then the lensing cuts. [Default settings](../config/default.toml)
 
 ### 5.1 Columns and units
 
