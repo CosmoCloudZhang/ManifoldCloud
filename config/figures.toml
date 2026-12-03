@@ -17,8 +17,6 @@
     panel_width = 5.6
     panel_height = 4.4
     corner_panel = 2.4
-    change_panel_width = 4.2
-    change_panel_height = 3.6
     dpi = 256
     save_dpi = 512
 

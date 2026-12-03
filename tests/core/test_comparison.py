@@ -30,7 +30,7 @@ from manifoldcloud.core.comparison import (
     plot_numbers,
     quantities,
 )
-from manifoldcloud.core.plotting import CATALOGUE_COLOURS
+from manifoldcloud.core.plotting import CATALOGUE_COLOURS, figure_size
 
 
 @pytest.fixture
@@ -360,6 +360,32 @@ def test_plot_change_draws_each_catalogue_before_and_after(
     assert len(axis.patches) == 4
     for style in (":", "-"):
         assert sum(patch.get_linestyle() == style for patch in axis.patches) == 2
+
+
+def test_change_figures_wrap_into_rows_of_three(
+    comparison_config: SimpleNamespace,
+    corner_tables: dict[str, pd.DataFrame],
+) -> None:
+    """Five quantities fill two rows at the width of two standard panels.
+
+    Arguments
+    ---------
+    comparison_config : SimpleNamespace
+        Settings for the redshift and magnitude ranges.
+    corner_tables : dict[str, pandas.DataFrame]
+        The two mock catalogues with all nine quantities.
+    """
+    ranges = quantities(comparison_config, ("z_true", "i", *STRUCTURE, "g-r"))
+    for draw, label in (
+        (plot_change, "Probability density"),
+        (plot_kept_share, "Share kept"),
+    ):
+        figure = draw(corner_tables, corner_tables, ranges, "Change")
+        assert figure.get_size_inches() == pytest.approx(figure_size(2, 3))
+        assert figure.get_size_inches()[0] == pytest.approx(11.2)
+        assert [axis.get_visible() for axis in figure.axes] == [True] * 5 + [False]
+        labels = [axis.get_ylabel() for axis in figure.axes]
+        assert labels == [label, "", "", label, "", ""]
 
 
 def test_kept_share_divides_counts_and_skips_sparse_bins(

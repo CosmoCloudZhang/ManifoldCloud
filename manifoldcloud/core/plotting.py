@@ -151,10 +151,19 @@ def figure_size(
     Returns
     -------
     tuple[float, float]
-        Width and height in inches.
+        Width and height in inches. The width never exceeds two standard panels.
+
+    Notes
+    -----
+    A notebook shrinks every wide figure to the width of its cell, and the text shrinks with it. A grid of more than two columns therefore shares the width of two standard panels, and its panels keep their shape. Text then reads at the same size in every figure.
     """
     figure = _settings(config_path)["figure"]
-    return columns * figure["panel_width"], rows * figure["panel_height"]
+    width = columns * figure["panel_width"]
+    height = rows * figure["panel_height"]
+    limit = 2 * figure["panel_width"]
+    if width > limit:
+        width, height = limit, height * limit / width
+    return width, height
 
 
 def corner_size(
@@ -225,28 +234,6 @@ def text_sizes(width: float, config_path: str | Path = STYLE_PATH) -> dict[str, 
         "legend": scale * font["legend_size"],
         "title": scale * font["figure_title_size"],
     }
-
-
-def change_size(
-    quantities: int,
-    config_path: str | Path = STYLE_PATH,
-) -> tuple[float, float]:
-    """Return the size of a change or share-kept figure.
-
-    Arguments
-    ---------
-    quantities : int
-        Number of quantities shown, one per panel.
-    config_path : str | Path, default STYLE_PATH
-        Path to the figure settings.
-
-    Returns
-    -------
-    tuple[float, float]
-        Width and height in inches.
-    """
-    figure = _settings(config_path)["figure"]
-    return quantities * figure["change_panel_width"], figure["change_panel_height"]
 
 
 def rasterize_data(figure: Figure) -> None:

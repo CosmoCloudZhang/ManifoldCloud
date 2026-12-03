@@ -18,7 +18,6 @@ from manifoldcloud.core.plotting import (
     CATALOGUE_COLOURS,
     CATALOGUE_LABELS,
     STAGE_COLOURS,
-    change_size,
     corner_size,
     figure_size,
     text_scale,
@@ -33,11 +32,11 @@ LABELS = {
     "i": r"$i$",
     **{colour: f"${colour}$" for colour in COLOURS},
     "log_a_hl": r"$\log_{10}(a/\mathrm{arcsec})$",
+    "axis_ratio": r"$b/a$",
     # The symbols of the lensing quantities follow Zhang et al. (2026).
     "snr": r"Signal-to-noise ratio $\mu$",
     "resolution": r"Squared size ratio $\eta$",
     "shape_noise": r"Shear noise $\sigma_\gamma$",
-    "axis_ratio": r"$b/a$",
 }
 _RANGES = {
     "u-g": (-1.5, 3.0),
@@ -52,6 +51,8 @@ _RANGES = {
 _DENSITY_CELLS = 60
 _COLOUR_CELLS = 4 * _DENSITY_CELLS
 _GALAXY_OPACITY = 0.3
+# A change or share-kept figure puts at most this many panels in a row.
+_CHANGE_COLUMNS = 3
 # Enclosed share, line style, width in points and dash cap of each contour, before text_scale.
 _CONTOURS = (
     (0.75, "solid", 1.1, "butt"),
@@ -648,6 +649,7 @@ def plot_corner(tables: Tables, quantities: Quantities, title: str) -> Figure:
 def _change_panels(
     quantities: Quantities,
     title: str,
+    ylabel: str,
 ) -> tuple[Figure, NDArray]:
     """Set up the panels of a change or share-kept figure.
 
@@ -657,16 +659,25 @@ def _change_panels(
         Quantity names with mathematical labels and plot ranges.
     title : str
         Figure title.
+    ylabel : str
+        Label of the vertical axis, written on the first panel of each row.
 
     Returns
     -------
     tuple[matplotlib.figure.Figure, numpy.typing.NDArray]
-        Figure and one row of axes in quantity order.
+        Figure and its axes in quantity order, in rows of at most three panels.
     """
-    figure = Figure(figsize=change_size(len(quantities)), layout="constrained")
-    panels = figure.subplots(1, len(quantities), squeeze=False)[0]
+    columns = min(len(quantities), _CHANGE_COLUMNS)
+    rows = -(-len(quantities) // columns)
+    figure = Figure(figsize=figure_size(rows, columns), layout="constrained")
+    panels = figure.subplots(rows, columns, squeeze=False).ravel()
+    for axis in panels[len(quantities):]:
+        axis.set_visible(False)
+    panels = panels[:len(quantities)]
     for axis, (label, limits) in zip(panels, quantities.values()):
         axis.set(xlabel=label, xlim=limits)
+    for axis in panels[::columns]:
+        axis.set_ylabel(ylabel)
     figure.suptitle(title)
     return figure, panels
 
@@ -693,9 +704,9 @@ def plot_change(
     Returns
     -------
     matplotlib.figure.Figure
-        Probability density before and after the stage in one panel per quantity.
+        Probability density before and after the stage in one panel per quantity, in rows of at most three panels.
     """
-    figure, panels = _change_panels(quantities, title)
+    figure, panels = _change_panels(quantities, title, "Probability density")
     for axis, (name, (_, limits)) in zip(panels, quantities.items()):
         edges = np.linspace(*limits, 41)
         for catalogue, colour in CATALOGUE_COLOURS.items():
@@ -715,7 +726,6 @@ def plot_change(
                     linewidth=linewidth,
                     label=f"{CATALOGUE_LABELS[catalogue]} {stage}",
                 )
-    panels[0].set_ylabel("Probability density")
     panels[0].legend()
     return figure
 
@@ -742,9 +752,9 @@ def plot_kept_share(
     Returns
     -------
     matplotlib.figure.Figure
-        Share kept for each catalogue, with bins of fewer than 50 galaxies left empty.
+        Share kept for each catalogue in rows of at most three panels, with bins of fewer than 50 galaxies left empty.
     """
-    figure, panels = _change_panels(quantities, title)
+    figure, panels = _change_panels(quantities, title, "Share kept")
     for axis, (name, (_, limits)) in zip(panels, quantities.items()):
         edges = np.linspace(*limits, 41)
         for catalogue, colour in CATALOGUE_COLOURS.items():
@@ -759,7 +769,6 @@ def plot_kept_share(
                 label=CATALOGUE_LABELS[catalogue],
             )
         axis.set_ylim(0, 1)
-    panels[0].set_ylabel("Share kept")
     panels[0].legend()
     return figure
 

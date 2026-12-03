@@ -12,7 +12,6 @@ from manifoldcloud.core.plotting import (
     STAGE_COLOURS,
     STYLE_PATH,
     apply_style,
-    change_size,
     corner_size,
     figure_size,
     plot_style,
@@ -82,10 +81,11 @@ def test_apply_style_keeps_parameters() -> None:
 
 
 def test_figure_sizes_follow_panel_settings() -> None:
-    """The three figure shapes use the configured panel dimensions."""
-    assert figure_size(2, 3) == pytest.approx((16.8, 8.8))
+    """Panels keep their configured size up to two columns and their shape beyond."""
+    assert figure_size() == pytest.approx((5.6, 4.4))
+    assert figure_size(1, 2) == pytest.approx((11.2, 4.4))
+    assert figure_size(2, 3) == pytest.approx((11.2, 8.8 * 2 / 3))
     assert corner_size(7) == pytest.approx((16.8, 16.8))
-    assert change_size(5) == pytest.approx((21.0, 3.6))
 
 
 def test_text_grows_with_figures_wider_than_two_panels() -> None:
