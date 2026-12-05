@@ -1,8 +1,9 @@
 """Exercise the Diffsky fetch command using the two local files of a shell."""
 
+import shutil
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -136,6 +137,20 @@ def _run(command: Sequence[str], *options: str) -> str:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout + result.stderr
+
+
+def _copy_sources(source: Path, step: int) -> None:
+    """Give another step the two source files of step 487.
+
+    Arguments
+    ---------
+    source : pathlib.Path
+        Folder that holds the two source files of step 487.
+    step : int
+        Simulation step whose two files are written.
+    """
+    for name in SOURCES:
+        shutil.copyfile(source / name, source / name.replace("-487.", f"-{step}."))
 
 
 def _store_shell(
@@ -492,6 +507,177 @@ def test_remote_shell_is_retried_and_local_shell_is_not(
     with pytest.raises(OSError, match="connection reset"):
         fetch_diffsky.extract_with_retries(None, "/local", 487, None, remote=False)
     assert attempts == [487]
+
+
+def test_worker_processes_store_shells_in_one_manifest(
+    fetch_fixture: tuple[Path, Path, Path, list[str]],
+) -> None:
+    """Two worker processes store two shells and record both in the same manifest.
+
+    Arguments
+    ---------
+    fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
+        Source folder, data root, expected output and base command.
+    """
+    source, _, output, _ = fetch_fixture
+    _copy_sources(source, 475)
+    folder, failures = output.parent, []
+    shells = [487, 475]
+    results = list(
+        fetch_diffsky.read_shells(load(), source, folder, shells, "test", 2, failures)
+    )
+    assert failures == []
+    assert sorted(result[0] for result in results) == [475, 487]
+    for step, details, used, seconds in results:
+        shell = folder / f"shell_{step}.parquet"
+        assert (details["rows_before"], details["rows_after"]) == (5, 2)
+        assert used.requests == 0
+        assert seconds > 0
+        assert verified_entry(folder / "manifest.json", shell)["details"] == details
+        assert pd.read_parquet(shell)["step"].tolist() == [step, step]
+    assert set(load_manifest(folder / "manifest.json")["files"]) == {
+        "shell_475.parquet",
+        "shell_487.parquet",
+    }
+
+
+def test_a_failed_shell_is_named_and_the_others_are_stored(
+    fetch_fixture: tuple[Path, Path, Path, list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With several workers a failure is printed and listed while the other shell is stored. With one worker the first error ends the run.
+
+    Arguments
+    ---------
+    fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
+        Source folder, data root, expected output and base command. The source holds step 487 only.
+    """
+    source, _, output, _ = fetch_fixture
+    folder, failures, config = output.parent, [], load()
+    shells = [475, 487]
+    results = list(
+        fetch_diffsky.read_shells(config, source, folder, shells, "test", 2, failures)
+    )
+    assert [result[0] for result in results] == [487]
+    assert failures == [475]
+    assert "Step 475 failed: FileNotFoundError: " in capsys.readouterr().out
+    assert verified_entry(folder / "manifest.json", output)
+    assert not (folder / "shell_475.parquet").exists()
+    
+    # One worker reads in this process and lets the first error through.
+    output.chmod(0o644)
+    output.unlink()
+    failures.clear()
+    with pytest.raises(FileNotFoundError):
+        list(
+            fetch_diffsky.read_shells(config, source, folder, shells, "test", 1, failures)
+        )
+    assert failures == []
+    assert not output.exists()
+
+
+def test_a_worker_reports_an_error_as_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An error raised in a worker becomes a ValueError that carries its name and text, which every process can receive."""
+    
+    def refuse(*arguments: object) -> None:
+        """Fail as an unreachable server does.
+
+        Arguments
+        ---------
+        *arguments : object
+            Arguments of store_shell, which the stub does not use.
+
+        Raises
+        ------
+        OSError
+            Always.
+        """
+        raise OSError("connection refused")
+    
+    monkeypatch.setattr(fetch_diffsky, "store_shell", refuse)
+    with pytest.raises(ValueError, match="^OSError: connection refused$") as error:
+        fetch_diffsky.store_shell_in_worker(
+            None,
+            "https://example.org/",
+            Path(),
+            487,
+            "test",
+        )
+    assert error.value.__cause__ is None
+
+
+@pytest.mark.parametrize("remote", [True, False])
+def test_fetch_reads_the_server_in_parallel_and_names_failed_shells(
+    fetch_fixture: tuple[Path, Path, Path, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    remote: bool,
+) -> None:
+    """Fetch gives the server several workers and a local folder one, and ends with the failed steps and the way to continue.
+
+    Arguments
+    ---------
+    fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
+        Source folder, data root, expected output and base command.
+    remote : bool
+        Whether the source is an HTTPS address. The stubs keep the test offline.
+    """
+    source, data_root, output, _ = fetch_fixture
+    seen = []
+    
+    def fail_every_shell(
+        config: SimpleNamespace,
+        location: str | Path,
+        folder: Path,
+        steps: Sequence[int],
+        command: str,
+        workers: int,
+        failures: list[int],
+    ) -> Iterator[tuple[int, dict[str, int], diffsky.TransferBudget, float]]:
+        """Record the number of workers and report every shell as failed.
+
+        Arguments
+        ---------
+        config : types.SimpleNamespace
+            Project settings forwarded by the fetch.
+        location : str | pathlib.Path
+            Source location forwarded by the fetch.
+        folder : pathlib.Path
+            Raw output folder forwarded by the fetch.
+        steps : collections.abc.Sequence[int]
+            Steps that the fetch found missing.
+        command : str
+            Command line forwarded by the fetch.
+        workers : int
+            Number of shells the fetch asks to read at the same time.
+        failures : list[int]
+            Receives every requested step.
+
+        Yields
+        ------
+        tuple[int, dict[str, int], diffsky.TransferBudget, float]
+            Nothing: no shell is stored.
+        """
+        seen.append(workers)
+        failures.extend(steps)
+        yield from ()
+    
+    monkeypatch.setattr(fetch_diffsky, "read_shells", fail_every_shell)
+    monkeypatch.setattr(fetch_diffsky, "fetch_curves", lambda *_, **__: "stub")
+    location = "https://example.org/mock/" if remote else str(source)
+    arguments = ["--data-root", str(data_root), "--location", location]
+    with pytest.raises(SystemExit) as error:
+        fetch_diffsky.main([*arguments, "--steps", "487", "--fetch"])
+    assert error.value.code == 1
+    assert seen == [fetch_diffsky.WORKERS if remote else 1]
+    assert fetch_diffsky.WORKERS == 3
+    captured = capsys.readouterr()
+    assert "Transfer: 0 payload bytes" in captured.out
+    assert (
+        "1 of 1 shells failed: [487]. Run the same command again to continue."
+        in captured.err
+    )
+    assert not output.exists()
 
 
 @pytest.mark.parametrize(

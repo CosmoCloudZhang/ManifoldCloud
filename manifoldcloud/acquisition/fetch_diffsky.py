@@ -1,12 +1,13 @@
 """Acquire the Diffsky shells from the public server and verify the stored rows.
 
-The mock stores each shell of a sky patch as two files, one for the resolved haloes and one for the synthetic haloes. The script reads the needed columns of both and keeps the rows below the acquisition limit in the i band. Each shell becomes one Parquet file under raw/diffsky/<catalogue>/ in the data root, with its checksum and source in manifest.json. A shell whose file already matches its recorded checksum is skipped, so an interrupted run can be restarted with the same command. The server needs no account.
+The mock stores each shell of a sky patch as two files, one for the resolved haloes and one for the synthetic haloes. The script reads the needed columns of both and keeps the rows below the acquisition limit in the i band. Each shell becomes one Parquet file under raw/diffsky/<catalogue>/ in the data root, with its checksum and source in manifest.json. A shell whose file already matches its recorded checksum is skipped, so an interrupted run can be restarted with the same command. Shells on the server are read three at a time, each in a process of its own. The server needs no account.
 
 Run python scripts/acquisition/fetch_diffsky.py with --check, --fetch or --verify. The fetch reads HDF5 shells and saves the filter transmission curves alongside the Parquet files. Verification uses the local copies.
 """
 
 import argparse
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from time import perf_counter, sleep
 from types import SimpleNamespace
@@ -54,6 +55,8 @@ DENSITY_CUT = 25.3
 DEPTH_CUT = 24.1
 # Seconds to wait before the second and third attempts at a remote shell.
 RETRY_WAITS = (30, 120)
+# Remote shells read at the same time, each in a process of its own. The first complete read of the patch, on 4 December 2026, used three.
+WORKERS = 3
 
 
 def diffsky_folder(root: str | Path, config: SimpleNamespace) -> Path:
@@ -413,6 +416,206 @@ def check(
         print("The total matches the size recorded for the catalogue.")
 
 
+def store_shell(
+    config: SimpleNamespace,
+    location: str | Path,
+    folder: Path,
+    step: int,
+    command: str,
+) -> tuple[int, dict[str, Any], TransferBudget, float]:
+    """Extract one shell, publish its Parquet file and record it in the manifest.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Project settings with the catalogue name, the patch, the requested columns and the i-band cut in mag.
+    location : str | pathlib.Path
+        Local folder or HTTPS address that holds the source files.
+    folder : pathlib.Path
+        Local raw output folder that holds the shells and manifest.
+    step : int
+        Simulation step identifying the shell.
+    command : str
+        Command line to record in the manifest.
+
+    Returns
+    -------
+    tuple[int, dict[str, Any], TransferBudget, float]
+        The step, the shell's counts before and after the cut, the transfer counter of this shell and the seconds taken.
+
+    Raises
+    ------
+    ValueError
+        The stored Parquet file has another row count than the selected table.
+    """
+    started = perf_counter()
+    budget = TransferBudget()
+    sources = shell_locations(location, step, config.diffsky.patch)
+    output = folder / f"shell_{step}.parquet"
+    selected, details = extract_with_retries(
+        config,
+        location,
+        step,
+        budget,
+        remote=not isinstance(sources[0], Path),
+    )
+    
+    # Check the completed Parquet data before publishing and recording it.
+    with atomic_path(output) as part:
+        selected.to_parquet(part, index=False)
+        if pq.ParquetFile(part).metadata.num_rows != len(selected):
+            raise ValueError(f"Step {step} has an inconsistent Parquet row count")
+    record_file(
+        folder / "manifest.json",
+        output,
+        source=[str(source) for source in sources],
+        command=command,
+        row_count=len(selected),
+        details=details,
+        raw=True,
+    )
+    return step, details, budget, perf_counter() - started
+
+
+def store_shell_in_worker(
+    config: SimpleNamespace,
+    location: str | Path,
+    folder: Path,
+    step: int,
+    command: str,
+) -> tuple[int, dict[str, Any], TransferBudget, float]:
+    """Run store_shell in a worker process and report a failure as text.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Project settings with the catalogue name, the patch, the requested columns and the i-band cut in mag.
+    location : str | pathlib.Path
+        Local folder or HTTPS address that holds the source files.
+    folder : pathlib.Path
+        Local raw output folder that holds the shells and manifest.
+    step : int
+        Simulation step identifying the shell.
+    command : str
+        Command line to record in the manifest.
+
+    Returns
+    -------
+    tuple[int, dict[str, Any], TransferBudget, float]
+        The step, the shell's counts before and after the cut, the transfer counter of this shell and the seconds taken.
+
+    Raises
+    ------
+    ValueError
+        The shell could not be stored. The message names the original error and its text.
+
+    Notes
+    -----
+    Some errors of the HTTP client hold objects that cannot be sent from one process to another, so the worker sends the text of the error instead.
+    """
+    try:
+        return store_shell(config, location, folder, step, command)
+    except (OSError, ValueError, aiohttp.ClientError) as error:
+        raise ValueError(f"{type(error).__name__}: {error}") from None
+
+
+def read_shells(
+    config: SimpleNamespace,
+    location: str | Path,
+    folder: Path,
+    steps: Sequence[int],
+    command: str,
+    workers: int,
+    failures: list[int],
+) -> Iterator[tuple[int, dict[str, Any], TransferBudget, float]]:
+    """Store the given shells and yield each one as it is completed.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Project settings with the catalogue name, the patch, the requested columns and the i-band cut in mag.
+    location : str | pathlib.Path
+        Local folder or HTTPS address that holds the source files.
+    folder : pathlib.Path
+        Local raw output folder that holds the shells and manifest.
+    steps : collections.abc.Sequence[int]
+        Simulation steps of the shells to store.
+    command : str
+        Command line to record in the manifest.
+    workers : int
+        Number of shells read at the same time. One reads them in this process, in the given order.
+    failures : list[int]
+        Receives the step of each shell that a worker process could not store.
+
+    Yields
+    ------
+    tuple[int, dict[str, Any], TransferBudget, float]
+        The step, the shell's counts before and after the cut, the transfer counter of this shell and the seconds taken.
+
+    Notes
+    -----
+    With one worker the first error ends the run. With several, the other shells are still read, each failure is printed, and the caller decides what to do with the failed steps.
+    """
+    if workers == 1:
+        for step in steps:
+            yield store_shell(config, location, folder, step, command)
+        return
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        jobs = {
+            pool.submit(
+                store_shell_in_worker,
+                config,
+                location,
+                folder,
+                step,
+                command,
+            ): step
+            for step in steps
+        }
+        for job in as_completed(jobs):
+            try:
+                result = job.result()
+            except ValueError as error:
+                failures.append(jobs[job])
+                print(f"Step {jobs[job]} failed: {error}", flush=True)
+                continue
+            yield result
+
+
+def report_shell(
+    step: int,
+    number: int,
+    total: int,
+    details: dict[str, Any],
+    action: str,
+) -> None:
+    """Print the counts of one shell on one line.
+
+    Arguments
+    ---------
+    step : int
+        Simulation step identifying the shell.
+    number : int
+        Position of the shell among those reported so far, starting at one.
+    total : int
+        Number of shells requested.
+    details : dict[str, Any]
+        Counts of the shell before and after the acquisition limit.
+    action : str
+        What was done: reused, or the bytes and seconds of the transfer.
+    """
+    print(
+        f"Step {step} ({number} of {total}): {details["rows_before"]:,} before, "
+        f"{details["rows_after"]:,} after, {details["synthetic_before"]:,} synthetic before; {action}",
+        flush=True,
+    )
+    if step == 300:
+        print(
+            f"Step 300: i < 25.3 and p_merge < 0.5: {details["bright_and_unmerged"]:,} rows",
+            flush=True,
+        )
+
+
 def fetch(args: argparse.Namespace, config: SimpleNamespace, root: str | Path) -> None:
     """Extract the selected shells and curves, reusing verified outputs by default.
 
@@ -424,6 +627,11 @@ def fetch(args: argparse.Namespace, config: SimpleNamespace, root: str | Path) -
         Project settings containing the catalogue location, columns, steps and magnitude limits.
     root : str | pathlib.Path
         Catalogue data root where the Parquet, curves and manifest files are stored.
+
+    Raises
+    ------
+    ValueError
+        One or more shells could not be stored, a stored shell fails its checksum, or an empty shell lies outside the highest redshifts. The stored shells are kept, so the same command continues the run.
     """
     location = args.location or config.diffsky.location
     steps, full = selected_steps(args.steps, config)
@@ -434,9 +642,14 @@ def fetch(args: argparse.Namespace, config: SimpleNamespace, root: str | Path) -
     folder = diffsky_folder(root, config)
     manifest = folder / "manifest.json"
     command = command_line(PROGRAM, args.arguments)
+    remote = not isinstance(
+        shell_locations(location, steps[0], config.diffsky.patch)[0],
+        Path,
+    )
     budget = TransferBudget()
     started = perf_counter()
-    empty_steps = []
+    empty_steps, pending, failures = [], [], []
+    number = 0
     
     # Fetch the support file before extracting or reusing the requested shells.
     try:
@@ -450,55 +663,44 @@ def fetch(args: argparse.Namespace, config: SimpleNamespace, root: str | Path) -
             required=full,
         )
         print(f"Transmission curves: {curves}", flush=True)
-        for number, step in enumerate(steps, start=1):
-            sources = shell_locations(location, step, config.diffsky.patch)
+        
+        # Reuse the shells whose files match their recorded checksums.
+        for step in steps:
             output = folder / f"shell_{step}.parquet"
             saved = None if args.refresh else verified_entry(manifest, output)
-            if saved:
-                details = saved["details"]
-                output.chmod(output.stat().st_mode & ~0o222)
-                action = "verified existing output"
-            else:
-                before = budget.bytes_received
-                shell_started = perf_counter()
-                selected, details = extract_with_retries(
-                    config,
-                    location,
-                    step,
-                    budget,
-                    remote=not isinstance(sources[0], Path),
-                )
-                
-                # Check the completed Parquet data before publishing and recording it.
-                with atomic_path(output) as part:
-                    selected.to_parquet(part, index=False)
-                    if pq.ParquetFile(part).metadata.num_rows != len(selected):
-                        raise ValueError(
-                            f"Step {step} has an inconsistent Parquet row count"
-                        )
-                record_file(
-                    manifest,
-                    output,
-                    source=[str(source) for source in sources],
-                    command=command,
-                    row_count=len(selected),
-                    details=details,
-                    raw=True,
-                )
-                action = f"{budget.bytes_received - before:,} bytes in {perf_counter() - shell_started:.2f} s"
+            if not saved:
+                pending.append(step)
+                continue
+            output.chmod(output.stat().st_mode & ~0o222)
+            number += 1
+            report_shell(step, number, len(steps), saved["details"], "verified existing output")
+            if saved["details"]["rows_after"] == 0:
+                empty_steps.append(step)
+        
+        # Read the other shells, several at a time when they come from the server.
+        for step, details, used, seconds in read_shells(
+            config,
+            location,
+            folder,
+            pending,
+            command,
+            WORKERS if remote else 1,
+            failures,
+        ):
+            budget.bytes_received += used.bytes_received
+            budget.bytes_reserved += used.bytes_reserved
+            budget.requests += used.requests
+            number += 1
+            report_shell(
+                step,
+                number,
+                len(steps),
+                details,
+                f"{used.bytes_received:,} bytes in {seconds:.2f} s",
+            )
             if details["rows_after"] == 0:
                 empty_steps.append(step)
-            print(
-                f"Step {step} ({number} of {len(steps)}): {details["rows_before"]:,} before, "
-                f"{details["rows_after"]:,} after, {details["synthetic_before"]:,} synthetic before; {action}",
-                flush=True,
-            )
-            if step == 300:
-                print(
-                    f"Step 300: i < 25.3 and p_merge < 0.5: {details["bright_and_unmerged"]:,} rows",
-                    flush=True,
-                )
-            if full and not verified_entry(manifest, output):
+            if full and not verified_entry(manifest, folder / f"shell_{step}.parquet"):
                 raise ValueError(f"Manifest checksum failed for step {step}")
     finally:
         elapsed = perf_counter() - started
@@ -507,6 +709,11 @@ def fetch(args: argparse.Namespace, config: SimpleNamespace, root: str | Path) -
             f"Transfer: {budget.bytes_received:,} payload bytes; {budget.bytes_reserved:,} reserved bytes; "
             f"{budget.requests} range requests; {elapsed:.2f} s; {rate:.3f} MB/s",
             flush=True,
+        )
+    if failures:
+        raise ValueError(
+            f"{len(failures)} of {len(steps)} shells failed: {sorted(failures)}. "
+            "Run the same command again to continue."
         )
     if full:
         check_empty_steps(steps, empty_steps)

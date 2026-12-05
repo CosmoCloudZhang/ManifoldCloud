@@ -113,9 +113,9 @@ caffeinate -i python scripts/acquisition/fetch_diffsky.py --fetch
 
 What to expect:
 
-- **Duration:** the stored rows were read on 4 December 2026 by a pilot tool that took three shells at a time. It needed 71 minutes and transferred 13.7 GB. The command above reads one shell at a time. On 5 December 2026 it was run on three shells and gave the same files, byte for byte. A run of all 67 shells has not been timed; expect about three and a half hours.
+- **Duration:** the command reads three shells at a time, each in a process of its own. A pilot tool that read the patch in the same way on 4 December 2026 needed 71 minutes and transferred 13.7 GB.
 - **Restarting:** run the same command again. Shells whose files match their recorded checksums are skipped.
-- **Outages:** a shell that fails is tried again after 30 s and after 120 s before the run stops.
+- **Outages:** a shell that fails is tried again after 30 s and after 120 s. If it still fails, the other shells are read to the end, the run names the failed steps, and the same command reads them again.
 - **Output:** `shell_<step>.parquet` for each shell, the filter transmission curves and `manifest.json` under `outputs/data/raw/diffsky/lsst_dp2_10_22_2026/`. Each shell keeps the rows within the acquisition limit, original i < 26.5. The 67 shells hold 9,906,507 rows in 2.2 GB.
 
 If you hold a local copy of the Diffsky files, add `--location /path/to/folder` to `--check` and `--fetch` to read them from disk.
