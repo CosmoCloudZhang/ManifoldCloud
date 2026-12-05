@@ -9,7 +9,7 @@ This repository holds the shared conda environment, the code that acquires the t
 | Module | Purpose | State |
 |---|---|---|
 | `manifoldcloud.core` | Settings, logging, provenance | Complete |
-| `manifoldcloud.acquisition` | Retrieve Flagship 2 and Diffsky | Complete and tested; the present catalogues were acquired on 4 and 5 December 2026 |
+| `manifoldcloud.acquisition` | Retrieve Flagship 2 and Diffsky | Complete and tested; the present catalogues were acquired on 5 December 2026 |
 | `manifoldcloud.catalogue` | Harmonisation, Rubin Year 1 noise, lensing selection and validation | Mentor's reference version, run on the full catalogues on 5 December 2026. Students write their own conversion and check it against this version. |
 | Map training, redshift calibration, evaluation | | Not started; developed by the students |
 

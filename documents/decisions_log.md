@@ -787,3 +787,54 @@ Run one after another from the main folder, the notebooks took 10.77, 14.20, 46.
 - The package fetch of the new build reads one shell at a time. Reading three at a time is a possible addition.
 - `hdf5plugin` is still in the environment recipe and its check.
 - The raw files of the September build and of the old Flagship 2 box stay in place until the mentor asks for their removal.
+
+## 2026-12-05 Production run of the acquisition
+
+On 5 December 2026 the mentor asked for the production to be finalised: the pilot stage is over, the stored Diffsky rows should come from the package's own command, and the pilot material and the September catalogues can go. No setting changed, and no measured number of the entry of 5 December changed. [Diffsky fetch](../manifoldcloud/acquisition/fetch_diffsky.py) · [Environment recipe](../environment.yml) · [Environment check](../scripts/check_environment.py)
+
+### Three shells at a time
+
+The fetch reads the shells of the server three at a time, each in a process of its own, as the pilot tool of 4 December did. A local folder is still read one shell at a time. A shell that fails after its three attempts no longer ends the run: the other shells are read, the run names the failed steps, and the same command reads them again. A worker reports its error as text, because some errors of the HTTP client cannot pass from one process to another. On 5 December 2026 the new code read eight shells from the server in 68 seconds, and they were the stored files, byte for byte.
+
+### The Blosc2 plug-in
+
+The September build stored its columns with the Blosc2 filter of `hdf5plugin`. The present build has no compression. The plug-in left the environment recipe, the package's dependencies, the versions recorded in the manifests and the environment check, which now round-trips an uncompressed HDF5 file.
+
+### The production fetch
+
+On 5 December 2026 the command `python scripts/acquisition/fetch_diffsky.py --fetch` read all 67 shells and the transmission curves into an empty folder. It took 78 minutes and transferred 13.6 GB in 76,361 range requests. The verification passed with 9,906,507 rows and 159,195 galaxies per deg² at i < 25.3. All 68 files have the SHA-256 of the files that the pilot tool stored on 4 December. The new folder replaced the old one under `outputs/data/raw/diffsky/lsst_dp2_10_22_2026/`, so every entry of its manifest records the package's command.
+
+### The products
+
+The samples, the combined catalogues and the validation were made again from the new folder. Each file has the SHA-256 that it had on 5 December.
+
+| File | SHA-256 |
+|---|---|
+| `flagship_sample.parquet` | `89c80337233e170cef4a2513d93656ec64c0e2df89e8535dd4edf968fa32778d` |
+| `diffsky_sample.parquet` | `a759c9593426cfafb92c76909a3dbba66d2be70d0199f83d0257c136e6101318` |
+| `flagship.hdf5` | `160af9bfe410840afca5d6827d17caca3d179efaae903235e5b94f6e9e38c29a` |
+| `diffsky.hdf5` | `cd3a4360022ee835987267f977d25444c1096affadfbf63489d60929c5137e89` |
+| `data_validation_summary.json` | `4ed774dda102fdf0a243bf46aafbbf994f866f3860faf8103eddeca6210377be` |
+
+The ten validation figures are unchanged as well, byte for byte. All five notebooks ran to the end, and their printed text and figures are those of 5 December.
+
+### Checks
+
+The full test suite passed 177 cases with two deselected. Five cases are new: two start worker processes on local files, one checks the text of a worker's error, and two check that the fetch gives the server three workers and a local folder one and names the failed shells. Ruff reported no finding and the style report counted 62 long code lines.
+
+### Removed
+
+At the mentor's word the following went to the Trash.
+
+- The raw files of the September build, `outputs/data/raw/diffsky/c260710_09_02_2026/`, and of the old Flagship 2 box, `outputs/data/raw/flagship2/mirror_843/`.
+- The data folders of the two pilots of 4 December. Their figures, tables and logs stay beside the reports that point to them.
+- The six pilot scripts.
+- The folder that the production fetch replaced, and the copy of the products made before they were built again.
+
+### Left open
+
+- The mentor has not yet decided whether the author's folder is an acceptable source for the student's project, or whether to ask the author or DESC first.
+- Nothing is pushed. A student who syncs must fetch both catalogues again.
+- The lesson files for 12 December quote numbers of the September catalogues.
+- `hdf5plugin` is still installed in the mentor's environment. `conda env update -n ManifoldConda -f environment.yml --prune` removes it.
+- 897 Diffsky rows, 420 of them in the lensing sample, lie up to 6.5 arcmin outside the box of the settings. The guides do not say so.

@@ -2,7 +2,7 @@
 
 The catalogues are Euclid Flagship 2, release 1.1 (CosmoHub catalogue 353), and Diffsky `lsst_dp2_10_22_2026`, patch 14. Both cover the same 32.2289 deg² of sky, at right ascension 180° to 210° and declination 75.6385° to 80.9313°.
 
-Sections 1 to 3 cover the acquisition, which is complete and tested. Flagship 2 was acquired this way on 5 December 2026. The Diffsky rows were read on 4 December 2026 with a pilot tool, as section 2.2 explains. Section 4 makes a sample of the raw rows. Section 5 runs the mentor's reference preparation on the full catalogues. Students write their own conversion and check it against the reference.
+Sections 1 to 3 cover the acquisition, which is complete and tested. Both catalogues were acquired this way on 5 December 2026. Section 4 makes a sample of the raw rows. Section 5 runs the mentor's reference preparation on the full catalogues. Students write their own conversion and check it against the reference.
 
 ## Before you start
 
@@ -113,7 +113,7 @@ caffeinate -i python scripts/acquisition/fetch_diffsky.py --fetch
 
 What to expect:
 
-- **Duration:** the command reads three shells at a time, each in a process of its own. A pilot tool that read the patch in the same way on 4 December 2026 needed 71 minutes and transferred 13.7 GB.
+- **Duration:** the command reads three shells at a time, each in a process of its own. On 5 December 2026 a complete run took 78 minutes and transferred 13.6 GB.
 - **Restarting:** run the same command again. Shells whose files match their recorded checksums are skipped.
 - **Outages:** a shell that fails is tried again after 30 s and after 120 s. If it still fails, the other shells are read to the end, the run names the failed steps, and the same command reads them again.
 - **Output:** `shell_<step>.parquet` for each shell, the filter transmission curves and `manifest.json` under `outputs/data/raw/diffsky/lsst_dp2_10_22_2026/`. Each shell keeps the rows within the acquisition limit, original i < 26.5. The 67 shells hold 9,906,507 rows in 2.2 GB.
