@@ -1,8 +1,8 @@
 # Acquire and reproduce the ManifoldCloud data
 
-The catalogues are Euclid Flagship 2, release 1.1 (CosmoHub catalogue 353), and Diffsky `c260710_09_02_2026`, patch 843. Both cover the same 34.3774 deg².
+The catalogues are Euclid Flagship 2, release 1.1 (CosmoHub catalogue 353), and Diffsky `lsst_dp2_10_22_2026`, patch 14. Both cover the same 32.2289 deg² of sky, at right ascension 180° to 210° and declination 75.6385° to 80.9313°.
 
-Sections 1 to 3 cover the acquisition, which is complete and tested. Both catalogues were acquired this way on 26 November 2026. Section 4 makes a sample of the raw rows. Section 5 runs the mentor's reference preparation on the full catalogues. Students write their own conversion and check it against the reference.
+Sections 1 to 3 cover the acquisition, which is complete and tested. Flagship 2 was acquired this way on 5 December 2026. The Diffsky rows were read on 4 December 2026 with a pilot tool, as section 2.2 explains. Section 4 makes a sample of the raw rows. Section 5 runs the mentor's reference preparation on the full catalogues. Students write their own conversion and check it against the reference.
 
 ## Before you start
 
@@ -14,7 +14,7 @@ Git ignores all of `outputs/`, including generated figures and tables. The defau
 2. The environment variable `MANIFOLDCLOUD_DATA_ROOT`.
 3. `data_root` in `config/local.toml` (copy `config/local.example.toml`).
 
-The acquired files take 3.5 GB: 1.5 GB for Flagship and 2.0 GB for Diffsky. The combined HDF5 files take an additional 1,567,577,708 bytes for Flagship 2 and 912,356,226 bytes for Diffsky.
+The acquired files take 3.6 GB: 1.4 GB for Flagship and 2.2 GB for Diffsky. The combined HDF5 files take an additional 1,461,953,873 bytes for Flagship 2 and 1,039,139,017 bytes for Diffsky.
 
 ## The same three steps for both catalogues
 
@@ -34,7 +34,7 @@ Both catalogues are fetched to the same faint limit, original i < 26.5. This gui
 
 Use your CosmoHub account to acquire Flagship 2. The script signs in through CosmoHub's web API and asks for the e-mail and password at a prompt. The password is not shown, and neither is stored. Keep the password out of commands and files.
 
-CosmoHub publishes no documentation for this API. The script makes the same calls as the CosmoHub website, and both queries ran this way on 26 November 2026. If CosmoHub changes the API, the script stops and names the step that failed.
+CosmoHub publishes no documentation for this API. The script makes the same calls as the CosmoHub website, and both queries ran this way on 26 November 2026 and again, for the present box, on 5 December 2026. If CosmoHub changes the API, the script stops and names the step that failed.
 
 ### 1.1 Check three column meanings
 
@@ -54,7 +54,7 @@ The count query is small and tests the whole route before the large download.
 python scripts/acquisition/fetch_flagship.py --check
 ```
 
-The command prints the query ID, waits for CosmoHub and stores `counts.parquet` under `outputs/data/raw/flagship2/mirror_843/`, beside the SQL it sent as `count_query.sql`. It then prints the counts, the number of rows the data query will return, and the density at i < 25.3 against the reference. Record the counts in the decisions log. If the density differs by more than 10%, review the box and the selection before going on.
+The command prints the query ID, waits for CosmoHub and stores `counts.parquet` under `outputs/data/raw/flagship2/patch_14/`, beside the SQL it sent as `count_query.sql`. It then prints the counts, the number of rows the data query will return, and the density at i < 25.3 against the reference. Record the counts in the decisions log. If the density differs by more than 10%, review the box and the selection before going on.
 
 ### 1.3 Fetch: run the data query
 
@@ -62,7 +62,7 @@ The command prints the query ID, waits for CosmoHub and stores `counts.parquet` 
 caffeinate -i python scripts/acquisition/fetch_flagship.py --fetch
 ```
 
-`caffeinate -i` keeps the Mac awake until the command ends. The result is stored as `flagship.parquet`, beside `query.sql`. On 26 November 2026 the query and the download of 1.5 GB took about eight minutes.
+`caffeinate -i` keeps the Mac awake until the command ends. The result is stored as `flagship.parquet`, beside `query.sql`. On 5 December 2026 the query and the download of 1.4 GB took about twelve minutes.
 
 If the run is interrupted, continue with the query ID that was printed. This waits for the same query and downloads its result without submitting again:
 
@@ -82,7 +82,7 @@ python scripts/acquisition/fetch_flagship.py --verify
 
 The check is offline. It recomputes both checksums and reads the catalogue in batches to confirm that:
 
-- every row lies inside the mirror box;
+- every row lies inside the box;
 - every row is a galaxy (`kind` 0 or 1);
 - every row has a positive i-band flux and passes the acquisition limit, original i < 26.5;
 - the row count equals the count query;
@@ -95,7 +95,7 @@ The check is offline. It recomputes both checksums and reads the catalogue in ba
 
 ## 2. Diffsky
 
-Diffsky is read from a public HTTPS server and needs no account. The 67 source files total 116,531,444,695 bytes, but the reader requests only the byte ranges that hold the 27 needed columns.
+Diffsky is read from a public HTTPS server and needs no account. Each of the 67 shells has two source files, one for the galaxies in resolved haloes and one for the synthetic galaxies. The 134 files total 109,599,166,088 bytes, but the reader requests only the byte ranges that hold the 27 needed columns.
 
 ### 2.1 Check: list the source files
 
@@ -113,10 +113,10 @@ caffeinate -i python scripts/acquisition/fetch_diffsky.py --fetch
 
 What to expect:
 
-- **Duration:** on 26 November 2026 a run of all 67 shells took 1 hour 42 minutes.
+- **Duration:** the stored rows were read on 4 December 2026 by a pilot tool that took three shells at a time. It needed 71 minutes and transferred 13.7 GB. The command above reads one shell at a time. On 5 December 2026 it was run on three shells and gave the same files, byte for byte. A run of all 67 shells has not been timed; expect about three and a half hours.
 - **Restarting:** run the same command again. Shells whose files match their recorded checksums are skipped.
 - **Outages:** a shell that fails is tried again after 30 s and after 120 s before the run stops.
-- **Output:** `shell_<step>.parquet` for each shell, the filter transmission curves and `manifest.json` under `outputs/data/raw/diffsky/c260710_09_02_2026/`. Each shell keeps the rows within the acquisition limit, original i < 26.5. The 67 shells hold 8,754,707 rows in 2.0 GB.
+- **Output:** `shell_<step>.parquet` for each shell, the filter transmission curves and `manifest.json` under `outputs/data/raw/diffsky/lsst_dp2_10_22_2026/`. Each shell keeps the rows within the acquisition limit, original i < 26.5. The 67 shells hold 9,906,507 rows in 2.2 GB.
 
 If you hold a local copy of the Diffsky files, add `--location /path/to/folder` to `--check` and `--fetch` to read them from disk.
 
@@ -130,8 +130,8 @@ The check is offline. It recomputes every checksum and reads each shell to confi
 
 - all 67 shells and the transmission curves are present and unchanged;
 - every shell has the needed columns and the row count in its manifest record;
-- every row carries the step of its shell and passes the acquisition limit, original i < 26.5;
-- the four reference shells (steps 487, 442, 392 and 300) have the source row counts given in the pipeline plan;
+- every row carries the step of its shell and the number of the patch, and passes the acquisition limit, original i < 26.5;
+- the four reference shells (steps 487, 442, 392 and 300) have the source row counts recorded in the package;
 - a shell without rows occurs only at the highest redshifts.
 
 It also prints the density at original i < 25.3. No reference value is set for Diffsky, so this number is reported and not judged.
@@ -146,18 +146,18 @@ The report is offline and covers both catalogues. It recomputes the checksum of 
 
 ### What the rows are
 
-In Flagship 2, `kind` 0 marks the central galaxy of a dark-matter halo and `kind` 1 marks a satellite orbiting inside it. The query keeps both kinds and removes no row by this rule in the mirror box. According to the Euclid data product description, higher values in its True Universe catalogues include 2 for quasars, 3 for high-redshift galaxies, 4 for strong lenses and 5 for globular clusters. The harmonised `is_central` flag is true for `kind == 0`. [Castander et al. (2025), A&A 697, A5](https://arxiv.org/abs/2405.13495)
+In Flagship 2, `kind` 0 marks the central galaxy of a dark-matter halo and `kind` 1 marks a satellite orbiting inside it. The query keeps both kinds and removes no row by this rule in the box. According to the Euclid data product description, higher values in its True Universe catalogues include 2 for quasars, 3 for high-redshift galaxies, 4 for strong lenses and 5 for globular clusters. The harmonised `is_central` flag is true for `kind == 0`. [Castander et al. (2025), A&A 697, A5](https://arxiv.org/abs/2405.13495)
 
-In Diffsky, `is_synthetic` marks a central galaxy added to a halo below the Last Journey simulation's mass resolution. The simulation resolves haloes above about 10^11.6 solar masses, and Diffsky adds haloes drawn from the halo mass function down to about 10^10.5 solar masses. The synthetic galaxies have modelled photometry, redshifts, sizes and lensing shear, with random positions inside the patch. Keeping them makes the sample complete to fainter magnitudes. Korytov et al. (2019), ApJS 245, 26, section 5.1.3, describes the corresponding approach in cosmoDC2. [Diffsky magnitude completeness](https://github.com/ArgonneCPAC/diffsky/pull/486)
+In Diffsky, `is_synthetic` marks a central galaxy added to a halo below the Last Journey simulation's mass resolution. The simulation resolves haloes above about 10^11.6 solar masses, and Diffsky adds haloes drawn from the halo mass function down to about 10^10.5 solar masses. The synthetic galaxies have modelled photometry, redshifts, sizes and lensing shear, with random positions inside the patch. Each shell keeps them in a file of their own, and the fetch sets the flag from the file a row came from. Keeping them makes the sample complete to fainter magnitudes. Korytov et al. (2019), ApJS 245, 26, section 5.1.3, describes the corresponding approach in cosmoDC2. [Diffsky magnitude completeness](https://github.com/ArgonneCPAC/diffsky/pull/486)
 
 Diffsky stores the drawn merger outcome in `p_merge`. A value of 0 marks an existing galaxy, and a value near 1 marks a merged satellite whose light and mass have moved to its central. The merged row is about 15 magnitudes fainter, so the acquisition limit removed these rows. Every stored Diffsky row has `p_merge` equal to 0, and a cut on it would keep the same rows. The Diffsky demonstration `docs/source/demo_diffsky_recompute_from_mock_opencosmo.ipynb` uses `p_merge < 0.5` on its input. Flagship 2 stores `NaN` for this column. [Diffsky source repository](https://github.com/ArgonneCPAC/diffsky)
 
 | Measure | Flagship 2 | Diffsky |
 |---|---:|---:|
-| Stored rows | 15,393,044 | 8,754,707 |
-| Centrals | 9,922,045 | 7,879,821 |
-| Satellites | 5,470,999 (35.54%) | 874,886 (9.99%) |
-| Synthetic galaxies | 0 | 4,276,878 (48.85%), all centrals |
+| Stored rows | 14,324,734 | 9,906,507 |
+| Centrals | 9,284,477 | 9,268,719 |
+| Satellites | 5,040,257 (35.19%) | 637,788 (6.44%) |
+| Synthetic galaxies | 0 | 6,088,243 (61.46%), all centrals |
 | Largest `p_merge` | — | 0 |
 
 ## 4. A sample of the raw catalogues
@@ -167,7 +167,7 @@ python scripts/acquisition/sample.py --make
 python scripts/acquisition/sample.py --verify
 ```
 
-The command works offline with verified raw files and writes the samples to `outputs/data/sample/`. At the default fraction of 0.01, Flagship keeps 154,354 rows where `random_index < fraction`. Diffsky keeps 87,804 rows where `uniform_from_id(gal_id) < fraction`.
+The command works offline with verified raw files and writes the samples to `outputs/data/sample/`. At the default fraction of 0.01, Flagship keeps 142,502 rows where `random_index < fraction`. Diffsky keeps 99,005 rows where `uniform_from_id(gal_id) < fraction`.
 
 These files are for use within the project. Do not pass them on or publish them.
 
@@ -180,12 +180,12 @@ python scripts/catalogue/build.py
 python scripts/catalogue/validate.py
 ```
 
-On 3 December 2026, the full build took 78.80 seconds. The build writes `flagship.hdf5`, `diffsky.hdf5` and their manifest to `outputs/data/catalogue/`. Both commands accept `--catalogue flagship` or `--catalogue diffsky` to process one catalogue and `--data-root` to locate the data.
+On 5 December 2026, the full build took 79.75 seconds. The build writes `flagship.hdf5`, `diffsky.hdf5` and their manifest to `outputs/data/catalogue/`. Both commands accept `--catalogue flagship` or `--catalogue diffsky` to process one catalogue and `--data-root` to locate the data.
 
 | File | Total rows | Year 1 lensing rows | Size in bytes |
 |---|---:|---:|---:|
-| `flagship.hdf5` | 15,393,044 | 1,710,751 | 1,567,729,431 |
-| `diffsky.hdf5` | 8,754,707 | 1,585,555 | 912,379,205 |
+| `flagship.hdf5` | 14,324,734 | 1,569,857 | 1,461,953,873 |
+| `diffsky.hdf5` | 9,906,507 | 1,703,836 | 1,039,139,017 |
 
 Validation writes its summary to `outputs/tables/data_validation_summary.json`. For both catalogues, it includes `comparison` for counts, densities, mean redshifts and distances at each stage, `composition` for the kinds of galaxy, `sensitivity` for changes to the limit on the squared size ratio and the synthetic galaxy population, and `reference` for the comparison with Rubin Year 1. With one catalogue, validation writes the summary for that catalogue alone and reports that the comparison requires both catalogues.
 
@@ -247,7 +247,7 @@ shape_noise = 1.58 / sqrt(sum((s / (1 + (5.03 * p**2 / R**2)**0.39))**2))
 
 The `sample` flag requires `16 < mag_i_obs < 24.1`, `0 < z_true < 3`, `snr > 10`, `resolution > 0.1` and `shape_noise < 0.26`, with all three lensing quantities finite. In symbols, the three lensing cuts are μ > 10, η > 0.1 and σ_γ < σ_ε, where σ_ε = 0.26 is the intrinsic shape noise. The faint limit is the gold-sample limit, `cuts.year1_i`. The other thresholds come from `selection` in `config/default.toml`. Effective number density sums `0.26**2 / (0.26**2 + shape_noise**2)` over the selected galaxies and divides by the area in square arcminutes (Chang et al. 2013, equation 9).
 
-The limit of 0.1 on η is the criterion of Zhang et al. (2026), where it guards against unresolved sources. The shear-noise cut already selects on size: at η = 0.1 it requires μ above 34. Acting after the other cuts, the limit on η therefore removes only 52,470 Flagship 2 and 847 Diffsky galaxies. The effective densities are 11.041 and 10.076 per square arcminute, against the Rubin Year 1 target of 10. [LSST DESC Science Requirements Document](https://arxiv.org/abs/1809.01669)
+The limit of 0.1 on η is the criterion of Zhang et al. (2026), where it guards against unresolved sources. The shear-noise cut already selects on size: at η = 0.1 it requires μ above 34. Acting after the other cuts, the limit on η therefore removes only 48,231 Flagship 2 and 1,056 Diffsky galaxies. The effective densities are 10.799 and 11.686 per square arcminute, against the Rubin Year 1 target of 10. [LSST DESC Science Requirements Document](https://arxiv.org/abs/1809.01669)
 
 Two points qualify this limit. In the samples, 4.7% of the Flagship 2 galaxies and 0.7% of the Diffsky galaxies have η below 0.2, the lower end of the range of 0.2 to 43 over which Chang et al. fitted the shear-noise formula. The shear catalogues of real surveys use stricter limits, about 0.43 for HSC and 0.5 for DES in these units, with an approximate correspondence because those surveys use weighted size measurements (Mandelbaum et al. 2018, Zuntz et al. 2018 and Gatti et al. 2021).
 
@@ -290,4 +290,4 @@ first_rows = tables_io.read(
 
 ## Data terms
 
-The project notes record that Flagship is distributed under CC BY-NC 3.0 IGO and asks users to cite the Flagship papers and CosmoHub. No redistribution licence has been identified for Diffsky. Check the providers' current terms before sharing any file derived from either catalogue.
+The project notes record that Flagship is distributed under CC BY-NC 3.0 IGO and asks users to cite the Flagship papers and CosmoHub. No redistribution licence has been identified for Diffsky. The Diffsky build used here is read from its author's working folder on the NERSC portal and has not been announced as a release, so its files can change. The checks of section 2 would report such a change. Check the providers' current terms before sharing any file derived from either catalogue.

@@ -623,3 +623,167 @@ The rebuild was first made in a scratch folder that links the raw catalogues, an
 All five notebooks ran to the end on the rebuilt catalogues, and every figure was looked at. Six sentences that read the figures were rewritten for the new limit. Their run times were not measured again. The Mac was using 7 of its 8 GB of swap space during the runs, and the unchanged dataset notebook took 21.7 s against 11.6 s earlier in the day. The notebooks do the same work as before, apart from one cell in the selection notebook that counts the galaxies on each side of the boundary. Run from the main folder on the production files in the same state, they took 22.88, 30.38, 102.13, 49.64 and 44.71 s and printed the same 1,126 lines as the scratch runs.
 
 The cSpell and markdownlint checks need Node.js, so they remain for the editor. Three colour names were added to `cspell.json`.
+
+## 2026-12-05 Diffsky DP2 and a common footprint
+
+The mentor decided that Flagship 2 stays the application sample and that Diffsky stays the reference sample in its latest build, `lsst_dp2_10_22_2026`. Both catalogues now cover the same box of sky. This entry replaces the build, the patch, the area, the Flagship 2 box and every measured number in the entries above. The settings for the cuts, the noise and the selection are unchanged. [Default settings](../config/default.toml) · [Diffsky reader](../manifoldcloud/acquisition/diffsky.py) · [Diffsky fetch](../manifoldcloud/acquisition/fetch_diffsky.py)
+
+### The decision
+
+A pilot on 4 December compared three mocks with two benchmarks, COSMOS2020 and pop-cosmos, in the Rubin bands at 21 < i < 24.1. The measures and the rule were fixed before the run. The primary measure is the difference in the median colours at given redshift, in magnitudes.
+
+| Pair | COSMOS2020 | pop-cosmos | Outcome by the rule |
+|---|---|---|---|
+| Flagship 2 and the September Diffsky build | Flagship 2 is closer | Flagship 2 is closer | Flagship 2 is closer |
+| Flagship 2 and Diffsky DP2 | No clear difference | No clear difference, not stable | No clear difference |
+| Diffsky DP2 and the September build | No clear difference | No clear difference | No clear difference |
+
+In the primary measure Flagship 2 and DP2 lie 0.0816 and 0.0879 from COSMOS2020 and 0.0872 and 0.0981 from pop-cosmos. For COSMOS2020 the uncertainty from the handling of the bands is 0.0136, more than the difference itself. Most of it comes from the choice between the two u filters of COSMOS2020. The pilot therefore gives no reason to change the roles. It does not show that Flagship 2 is closer to the benchmarks than DP2.
+
+The mentor kept Flagship 2 as the application sample because it was built for Euclid. A transfer from Diffsky to Flagship 2 that works would support the same transfer from Flagship 2 to Euclid data. In the primary measure DP2 lies 0.118 from Flagship 2, farther than Flagship 2 lies from either benchmark. The pilot measured the Rubin bands only and says nothing about the Euclid bands. The plan and the report of the pilot are kept outside the repository.
+
+### The new build
+
+The build is read from its author's folder on the NERSC portal, which needs no account. It is a working folder and has not been announced as a release, so its files can change. The checks of the fetch would report a change.
+
+| Item | September build | DP2 |
+|---|---|---|
+| Name | `c260710_09_02_2026` | `lsst_dp2_10_22_2026` |
+| Patch | 843 of 1,200 | 14 of 1,280 |
+| Area of a patch | 34.3774 deg² | 32.2289 deg² |
+| Source files of a shell | One, with two groups | Two, one for resolved haloes and one for synthetic haloes |
+| Compression | Blosc2 | None |
+| Magnitudes | Columns of the group | The group `unlensed_magnitudes` |
+| Positions | `ra`, `dec` | `ra_nfw`, `dec_nfw` |
+| Source size of the patch | 116,531,444,695 bytes in 67 files | 109,599,166,088 bytes in 134 files |
+
+The reader translates the names, so the stored shells keep the column names of the settings. It sets `is_synthetic` from the file a row came from and checks the version label of each file before it reads a column. The verification also checks that every row carries the number of the patch. The reader for the September layout is removed. The package no longer imports `hdf5plugin`, which stays in the environment recipe for now.
+
+The source row counts of the four reference shells, the bright count of step 300, the source size and the three depth references of the validation were measured on patch 14. The depth references give, for each of three shells, the magnitude bin where the counts peak and the share of the galaxies in the smallest haloes that are brighter than the gold-sample limit. They are 22.5 to 23.0 and 71.2% for step 442, 24.5 to 25.0 and 2.9% for step 392, and 26.5 to 27.0 and 0.1% for step 300. [Catalogue validation](../manifoldcloud/catalogue/validate.py)
+
+The halo masses of the stored rows agree with the description in the reproduction guide. The synthetic galaxies lie between 10^10.5 and 10^11.5 solar masses and are all centrals, and every stored `p_merge` is zero.
+
+### The common footprint
+
+Patch 14 covers right ascension 180° to 210° and declination 75.6385° to 80.9313°. It lies inside the Flagship 2 octant, so the Flagship 2 box is now the same piece of sky. Before, the box was the September patch reflected in declination, with the same area and another place. The Flagship 2 raw files are stored under `patch_14`. [Flagship fetch](../manifoldcloud/acquisition/fetch_flagship.py)
+
+### Acquisition
+
+The Diffsky rows were read on 4 December by a pilot tool that took three shells at a time. It needed 71 minutes and transferred 13.7 GB. On 5 December the package reader read steps 487, 442 and 475 from the server and gave the same files, byte for byte. The 67 shells, the curves and the manifest were then copied into the production folder, where the verification passed with 9,906,507 rows and 159,195 galaxies per deg² at i < 25.3. A run of all 67 shells with the package, which reads one shell at a time, has not been timed.
+
+The mentor ran the two Flagship 2 queries on 5 December. The count query, number 28315, gave the row below. The data query and its download of 1,441,309,826 bytes took about twelve minutes, and the verification passed.
+
+| Count | All rows | `kind` 0 or 1 |
+|---|---:|---:|
+| In the box | 29,818,857 | 29,818,857 |
+| i < 26.5 | 14,324,734 | 14,324,734 |
+| i < 25.5 | 7,159,918 | 7,159,918 |
+| i < 25.3 | 6,199,161 | 6,199,161 |
+| i < 24.5 | 3,419,208 | 3,419,208 |
+| i < 24.1 | 2,513,218 | 2,513,218 |
+
+The density at i < 25.3 is 192,348 per deg², 0.2% below the reference of 192,700. The 1% samples hold 142,502 Flagship 2 rows and 99,005 Diffsky rows.
+
+### Composition
+
+| Rows | Catalogue | Centrals | Satellites | Synthetic |
+|---|---|---:|---:|---:|
+| All | Flagship 2 | 9,284,477 | 5,040,257 (35.19%) | 0 |
+| All | Diffsky | 9,268,719 | 637,788 (6.44%) | 6,088,243 (61.46%) |
+| Original | Flagship 2 | 1,633,594 | 879,177 (34.99%) | 0 |
+| Original | Diffsky | 2,075,378 | 236,366 (10.22%) | 975,767 (42.21%) |
+| Observed | Flagship 2 | 1,660,227 | 893,369 (34.98%) | 0 |
+| Observed | Diffsky | 2,103,312 | 238,659 (10.19%) | 991,084 (42.32%) |
+| Sample | Flagship 2 | 1,019,516 | 550,341 (35.06%) | 0 |
+| Sample | Diffsky | 1,525,644 | 178,192 (10.46%) | 657,665 (38.60%) |
+
+### Measured comparisons on the new catalogues
+
+Each stage uses 16 < i < 24.1 and 0 < z_true < 3, and each catalogue covers 32.2289 deg².
+
+| Stage | Catalogue | Rows | Per arcmin² | Mean z_true |
+|---|---|---:|---:|---:|
+| Original | Flagship 2 | 2,512,771 | 21.657331 | 0.767905 |
+| Original | Diffsky | 2,311,744 | 19.924698 | 0.835193 |
+| Observed | Flagship 2 | 2,553,596 | 22.009197 | 0.773939 |
+| Observed | Diffsky | 2,341,971 | 20.185222 | 0.843253 |
+| Sample | Flagship 2 | 1,569,857 | 13.530446 | 0.680801 |
+| Sample | Diffsky | 1,703,836 | 14.685198 | 0.790214 |
+
+| Cut, applied in order | Flagship 2 | Diffsky |
+|---|---:|---:|
+| 16 < observed i < 24.1 | 2,553,596 | 2,351,031 |
+| 0 < z_true < 3 | 2,553,596 | 2,341,971 |
+| μ > 10 | 2,284,764 | 2,147,079 |
+| η > 0.1 | 2,136,809 | 2,143,017 |
+| σ_γ < 0.26 | 1,569,857 | 1,703,836 |
+
+Acting after the other cuts, the limit on η removes 48,231 Flagship 2 and 1,056 Diffsky galaxies. In the samples, 4.7% of the Flagship 2 galaxies and 0.7% of the Diffsky galaxies have η below 0.2.
+
+| Quantity | Original KS distance | Observed KS distance | Sample KS distance |
+|---|---:|---:|---:|
+| z_true | 0.090385 | 0.090635 | 0.127185 |
+| i | 0.028605 | 0.029466 | 0.050429 |
+| u − g | 0.114152 | 0.050031 | 0.035410 |
+| g − r | 0.088097 | 0.076491 | 0.117279 |
+| r − i | 0.097539 | 0.087839 | 0.104385 |
+| i − z | 0.085966 | 0.043924 | 0.045621 |
+| z − y | 0.122036 | 0.041090 | 0.058981 |
+| log₁₀(a/arcsec) | 0.111408 | 0.109809 | 0.068005 |
+| b/a | 0.068446 | 0.069133 | 0.066018 |
+
+| Sample | Effective per arcmin² | Weighted mean z_true | Weighted median z_true |
+|---|---:|---:|---:|
+| Flagship 2 | 10.799272 | 0.650416 | 0.578958 |
+| Diffsky | 11.686357 | 0.755760 | 0.687284 |
+| Rubin Year 1 reference | 10 | 0.757024 | 0.650775 |
+
+| Limit on η | Sample rows, Flagship 2; Diffsky | Effective per arcmin² | Mean z_true |
+|---|---:|---:|---:|
+| 0.1 | 1,569,857; 1,703,836 | 10.799; 11.686 | 0.6808; 0.7902 |
+| 0.5 | 1,289,748; 1,568,973 | 8.997; 10.868 | 0.6717; 0.7882 |
+| 1.0 | 1,037,831; 1,296,510 | 7.337; 9.137 | 0.6595; 0.7815 |
+
+Diffsky without synthetic galaxies has 1,046,171 rows, 9.016847 galaxies and 7.348146 effective galaxies per square arcminute. Its mean redshift is 0.894750 and its median is 0.835559. Synthetic galaxies are 38.60% of the Diffsky sample.
+
+The entry of 3 December used the September build and the old Flagship 2 box. Against it, the two catalogues are closer at every stage in z_true, u − g, g − r and i − z. The sample distance in g − r falls from 0.215 to 0.117 and that in z_true from 0.154 to 0.127. The distances in r − i and z − y are lower at the original stage and within 0.01 of the earlier values after noise. The distances in size and axis ratio are higher by up to 0.013, and that in i is higher by 0.006 and 0.008 at the first two stages and lower by 0.029 in the sample. The Diffsky sample is now the larger one, and its weighted mean redshift is within 0.002 of that of the Rubin Year 1 reference.
+
+### Sentences of the notebooks that no longer hold
+
+All five notebooks ran to the end on the new catalogues, and every figure was looked at. The sentences below read the old catalogues. They were reported to the mentor and are not changed here, because the notebooks are teaching material.
+
+| Notebook | Sentence | What the new catalogues give |
+|---|---|---|
+| Dataset | "The largest distances are for g − r and z − y." | z − y (0.122) and u − g (0.114); g − r is 0.088 |
+| Noise | "The distance falls for every quantity here. The largest drops are in z − y and i − z." | It falls for the five colours and rises by less than 0.001 for z_true and i. The largest drops are in z − y and u − g |
+| Selection | "Flagship 2 has the larger count at every step." | Diffsky is larger after the cut on η and after the cut on σ_γ |
+| Selection | The cut on the shear noise "brings the two counts closer together." | The counts differ by 6,208 before that cut and by 133,979 after it |
+| Selection | "The redshift curves peak in the same bin, and the Flagship 2 peak is higher." | Flagship 2 peaks at 0.55 to 0.60 with 16.53, Diffsky at 0.45 to 0.50 with 16.61 |
+| Selection | "The distance grows for redshift, i magnitude and all five colours, with the largest increases in g − r and i magnitude." | The distance in u − g falls. The largest increases are in g − r and z_true |
+| Validation | "The sample's g − r bar is the tallest." | The sample's z_true bar is the tallest |
+| Validation | Noise: "the largest decreases in z − y and i − z." Lensing cuts: "They also increase all five colour distances." | The largest decreases are in z − y and u − g. The cuts lower the distance in u − g |
+| Validation | "The effective count of the Diffsky sample is very close to the reference, and that of the Flagship 2 sample is about a tenth higher." | Flagship 2 is 8% above the reference and Diffsky 17% above |
+
+In the chart of the distances at the three stages, the legend now lies over the sample bar of z_true, which has become the tallest bar. The chart is drawn by `plot_mismatch` of the shared comparison module, for the validation notebook and for `mismatch.pdf`. This is reported and not changed here. [Shared comparison module](../manifoldcloud/core/comparison.py)
+
+### Checks
+
+The full test suite passed 172 cases with two deselected. Seventeen cases are new and cover the layout of the new build. Ruff reported no finding.
+
+The build took 79.75 seconds and the validation 49.73 seconds. The three depth shells passed with shares of 71.1910%, 2.8512% and 0.0749%, and the six transmission curves equal those of `lsst2023`. Validation wrote its ten figures.
+
+| Catalogue | Stored rows | Sample rows | File size (bytes) | SHA-256 |
+|---|---:|---:|---:|---|
+| Flagship 2 | 14,324,734 | 1,569,857 | 1,461,953,873 | `160af9bfe410840afca5d6827d17caca3d179efaae903235e5b94f6e9e38c29a` |
+| Diffsky | 9,906,507 | 1,703,836 | 1,039,139,017 | `cd3a4360022ee835987267f977d25444c1096affadfbf63489d60929c5137e89` |
+
+Run one after another from the main folder, the notebooks took 10.77, 14.20, 46.19, 23.03 and 21.06 s. The table of the notebook guide holds these times. The first cell of each notebook still gives the earlier time in whole seconds, which differs by at most three seconds.
+
+### Left open
+
+- The mentor has not yet decided whether the author's folder is an acceptable source for the student's project, or whether to ask the author or DESC first.
+- The lesson files for 5 and 12 December quote numbers of the September catalogues.
+- Nothing is pushed. A student who syncs must fetch both catalogues again.
+- The package fetch of the new build reads one shell at a time. Reading three at a time is a possible addition.
+- `hdf5plugin` is still in the environment recipe and its check.
+- The raw files of the September build and of the old Flagship 2 box stay in place until the mentor asks for their removal.

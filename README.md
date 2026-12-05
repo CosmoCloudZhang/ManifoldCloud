@@ -1,6 +1,6 @@
 # ManifoldCloud
 
-ManifoldCloud supports a mentored student research project on photometric-redshift calibration for the Rubin Observatory Legacy Survey of Space and Time. The project asks how a map of galaxy colours learned on one simulated sky behaves on a different simulation. The mentor's reference catalogue preparation ran on the full Flagship 2 and Diffsky catalogues on 2 December 2026. Students write their own conversion and check it against this reference.
+ManifoldCloud supports a mentored student research project on photometric-redshift calibration for the Rubin Observatory Legacy Survey of Space and Time. The project asks how a map of galaxy colours learned on one simulated sky behaves on a different simulation. The mentor's reference catalogue preparation ran on the full Flagship 2 and Diffsky catalogues on 5 December 2026. Students write their own conversion and check it against this reference.
 
 This repository holds the shared conda environment, the code that acquires the two simulated catalogues and the reference preparation. The students develop the analysis that follows.
 
@@ -9,8 +9,8 @@ This repository holds the shared conda environment, the code that acquires the t
 | Module | Purpose | State |
 |---|---|---|
 | `manifoldcloud.core` | Settings, logging, provenance | Complete |
-| `manifoldcloud.acquisition` | Retrieve Flagship 2 and Diffsky | Complete and tested; both catalogues were acquired on 26 November 2026 |
-| `manifoldcloud.catalogue` | Harmonisation, Rubin Year 1 noise, lensing selection and validation | Mentor's reference version, run on the full catalogues on 2 December 2026. Students write their own conversion and check it against this version. |
+| `manifoldcloud.acquisition` | Retrieve Flagship 2 and Diffsky | Complete and tested; the present catalogues were acquired on 4 and 5 December 2026 |
+| `manifoldcloud.catalogue` | Harmonisation, Rubin Year 1 noise, lensing selection and validation | Mentor's reference version, run on the full catalogues on 5 December 2026. Students write their own conversion and check it against this version. |
 | Map training, redshift calibration, evaluation | | Not started; developed by the students |
 
 ## Install
@@ -45,23 +45,23 @@ Catalogue data are not part of the repository. They are written to `outputs/data
 
 ```bash
 python scripts/acquisition/fetch_flagship.py --check    # small count query through CosmoHub
-python scripts/acquisition/fetch_flagship.py --fetch    # the Flagship rows, 1.5 GB
+python scripts/acquisition/fetch_flagship.py --fetch    # the Flagship rows, 1.4 GB
 python scripts/acquisition/fetch_flagship.py --verify   # checks the stored Flagship rows
 
-python scripts/acquisition/fetch_diffsky.py --check     # sizes of the 67 Diffsky source files
-python scripts/acquisition/fetch_diffsky.py --fetch     # the Diffsky rows, 2.0 GB
+python scripts/acquisition/fetch_diffsky.py --check     # sizes of the 134 Diffsky source files
+python scripts/acquisition/fetch_diffsky.py --fetch     # the Diffsky rows, 2.2 GB
 python scripts/acquisition/fetch_diffsky.py --verify    # checks the stored Diffsky rows
 
 python scripts/acquisition/status.py                   # both catalogues: what is present and intact
 ```
 
-The only difference is the sign-in. Flagship 2 needs a CosmoHub account; the script asks for the e-mail and password at a prompt and stores neither. Diffsky is read from a public HTTPS server and needs no account: the reader requests only the byte ranges that hold the needed columns, so only a small part of the 117 GB of source files is transferred.
+The only difference is the sign-in. Flagship 2 needs a CosmoHub account; the script asks for the e-mail and password at a prompt and stores neither. Diffsky is read from a public HTTPS server and needs no account: the reader requests only the byte ranges that hold the needed columns, so only a small part of the 110 GB of source files is transferred.
 
 Both fetch steps skip what is already stored and intact, so the same command can be run again after an interruption.
 
 Every stored file is listed in a `manifest.json` beside it, with its SHA-256, its source, the command that made it and the package versions.
 
-A 1% sample of both raw catalogues is available for lessons and quick tests. It writes 154,354 Flagship rows and 87,804 Diffsky rows to `outputs/data/sample/` and takes about 40 MB in total.
+A 1% sample of both raw catalogues is available for lessons and quick tests. It writes 142,502 Flagship rows and 99,005 Diffsky rows to `outputs/data/sample/` and takes about 40 MB in total.
 
 ```bash
 python scripts/acquisition/sample.py --make
@@ -76,7 +76,7 @@ The [dataset notebook](notebooks/acquisition/dataset.ipynb) describes the rows o
 manifoldcloud/        the Python package
   core/               settings, logging, provenance, sampling, figure style and catalogue comparisons
   acquisition/        Diffsky reader and fetch, Flagship queries, CosmoHub client, status, a sample of the raw rows
-  catalogue/          mentor's reference preparation, run on the full catalogues on 2 December 2026
+  catalogue/          mentor's reference preparation, run on the full catalogues on 5 December 2026
                       students check their own conversion against this version
 scripts/              command-line entry points
   acquisition/        fetch the raw data, check acquisition and make a sample
@@ -117,9 +117,9 @@ To keep data elsewhere, pass `--data-root`, set `MANIFOLDCLOUD_DATA_ROOT`, or co
 ## Data sources
 
 - **Euclid Flagship 2** mock galaxy catalogue, release 1.1, served by [CosmoHub](https://cosmohub.pic.es) as catalogue 353.
-- **Diffsky** synthetic galaxy catalogue `c260710_09_02_2026`, patch 843.
+- **Diffsky** synthetic galaxy catalogue `lsst_dp2_10_22_2026`, patch 14, read from its author's folder on the [NERSC portal](https://portal.nersc.gov/cfs/hacc/aphearin/diffsky_data/lsst_dp2_10_22_2026/).
 
-Both are used over the same 34.3774 deg² of sky. The catalogues belong to their providers and carry their own terms of use and citation requirements. Check those terms before sharing any file derived from them.
+Both are used over the same 32.2289 deg² of sky, at right ascension 180° to 210° and declination 75.6385° to 80.9313°. The catalogues belong to their providers and carry their own terms of use and citation requirements. Check those terms before sharing any file derived from them.
 
 ## Tools this project builds on
 
