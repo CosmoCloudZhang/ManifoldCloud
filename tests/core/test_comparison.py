@@ -433,8 +433,13 @@ def test_plot_mismatch_draws_one_bar_per_quantity_and_stage() -> None:
     for index, colour in enumerate(("darkblue", "olive", "darkred")):
         for bar in axis.patches[9 * index:9 * (index + 1)]:
             assert bar.get_edgecolor() == pytest.approx(to_rgba(colour))
-    labels = [text.get_text() for text in axis.get_legend().get_texts()]
+    legend, = figure.legends
+    labels = [text.get_text() for text in legend.get_texts()]
     assert labels == ["Original", "Observed", "Sample"]
+    # The legend lies above the panel, clear of the tallest bar.
+    assert axis.get_legend() is None
+    figure.canvas.draw()
+    assert legend.get_window_extent().y0 >= axis.get_window_extent().y1
     # Each tick label is level and centred under the three bars of its quantity.
     centres = np.reshape([bar.get_center()[0] for bar in axis.patches], (3, 9))
     assert axis.get_xticks() == pytest.approx(centres.mean(axis=0))

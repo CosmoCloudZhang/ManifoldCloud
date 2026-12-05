@@ -845,7 +845,8 @@ def plot_mismatch(stages: Mapping[str, pd.DataFrame]) -> Figure:
     # A level label is centred under the three bars of its quantity.
     axis.set_xticks(x, [_TICK_LABELS[name] for name in names])
     axis.set_ylabel("Kolmogorov–Smirnov distance")
-    axis.legend()
+    # The legend sits above the panel, where no bar can reach it.
+    figure.legend(loc="outside upper center", ncols=len(STAGE_COLOURS))
     return figure
 
 

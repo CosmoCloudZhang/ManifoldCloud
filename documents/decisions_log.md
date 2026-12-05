@@ -748,9 +748,9 @@ Diffsky without synthetic galaxies has 1,046,171 rows, 9.016847 galaxies and 7.3
 
 The entry of 3 December used the September build and the old Flagship 2 box. Against it, the two catalogues are closer at every stage in z_true, u − g, g − r and i − z. The sample distance in g − r falls from 0.215 to 0.117 and that in z_true from 0.154 to 0.127. The distances in r − i and z − y are lower at the original stage and within 0.01 of the earlier values after noise. The distances in size and axis ratio are higher by up to 0.013, and that in i is higher by 0.006 and 0.008 at the first two stages and lower by 0.029 in the sample. The Diffsky sample is now the larger one, and its weighted mean redshift is within 0.002 of that of the Rubin Year 1 reference.
 
-### Sentences of the notebooks that no longer hold
+### Sentences of the notebooks that were rewritten
 
-All five notebooks ran to the end on the new catalogues, and every figure was looked at. The sentences below read the old catalogues. They were reported to the mentor and are not changed here, because the notebooks are teaching material.
+All five notebooks ran to the end on the new catalogues, and every figure was looked at. The sentences below read the old catalogues. They were reported to the mentor, who asked the same afternoon for them to be rewritten. The table gives the old wording and what the new catalogues show, which is what the notebooks now say.
 
 | Notebook | Sentence | What the new catalogues give |
 |---|---|---|
@@ -764,7 +764,7 @@ All five notebooks ran to the end on the new catalogues, and every figure was lo
 | Validation | Noise: "the largest decreases in z − y and i − z." Lensing cuts: "They also increase all five colour distances." | The largest decreases are in z − y and u − g. The cuts lower the distance in u − g |
 | Validation | "The effective count of the Diffsky sample is very close to the reference, and that of the Flagship 2 sample is about a tenth higher." | Flagship 2 is 8% above the reference and Diffsky 17% above |
 
-In the chart of the distances at the three stages, the legend now lies over the sample bar of z_true, which has become the tallest bar. The chart is drawn by `plot_mismatch` of the shared comparison module, for the validation notebook and for `mismatch.pdf`. This is reported and not changed here. [Shared comparison module](../manifoldcloud/core/comparison.py)
+In the chart of the distances at the three stages, the legend lay over the sample bar of z_true, which has become the tallest bar. The chart is drawn by `plot_mismatch` of the shared comparison module, for the validation notebook and for `mismatch.pdf`. At the mentor's word the legend now sits in one row above the panel, where no bar can reach it, and its test checks that. [Shared comparison module](../manifoldcloud/core/comparison.py)
 
 ### Checks
 
