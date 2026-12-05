@@ -138,7 +138,6 @@ def _versions() -> dict[str, str]:
         "pandas",
         "pyarrow",
         "h5py",
-        "hdf5plugin",
         "fsspec",
         "aiohttp",
         "requests",

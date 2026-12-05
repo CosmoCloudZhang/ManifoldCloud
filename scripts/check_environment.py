@@ -169,7 +169,7 @@ def check_package() -> str:
 
 
 def check_catalogue_files(folder: Path) -> str:
-    """Round-trip small Blosc2 HDF5, Parquet and combined catalogue files.
+    """Round-trip small HDF5, Parquet and combined catalogue files.
 
     Arguments
     ---------
@@ -183,34 +183,21 @@ def check_catalogue_files(folder: Path) -> str:
 
     Raises
     ------
-    RuntimeError
-        HDF5 cannot use the Blosc2 filter.
     AssertionError
         Values read from one of the files differ from the input.
     """
     import h5py
-    import hdf5plugin
     import numpy as np
     import pandas as pd
     import tables_io
     
     from manifoldcloud.catalogue.build import write_catalogue
     
-    if not h5py.h5z.filter_avail(32026):
-        raise RuntimeError(
-            "HDF5 filter 32026 (Blosc2) is unavailable, so Diffsky shells cannot be read"
-        )
+    # Check an uncompressed HDF5 file, the form of the Diffsky source files.
     values = np.arange(1024, dtype=np.int64)
-    path = folder / "blosc2.hdf5"
+    path = folder / "source.hdf5"
     with h5py.File(path, "w") as handle:
-        dataset = handle.create_dataset(
-            "values",
-            data=values,
-            **hdf5plugin.Blosc2(cname="lz4", filters=hdf5plugin.Blosc2.BITSHUFFLE),
-        )
-        filter_mask, _ = dataset.id.read_direct_chunk((0,))
-        if filter_mask != 0:
-            raise RuntimeError("HDF5 skipped the Blosc2 filter")
+        handle.create_dataset("values", data=values)
     with h5py.File(path) as handle:
         np.testing.assert_array_equal(handle["values"][:], values)
     
@@ -222,7 +209,7 @@ def check_catalogue_files(folder: Path) -> str:
     combined = folder / "catalogue.hdf5"
     write_catalogue(combined, frame, {})
     np.testing.assert_array_equal(tables_io.read(str(combined))["values"], values)
-    return "Blosc2 HDF5, Parquet and combined catalogue round trips"
+    return "HDF5, Parquet and combined catalogue round trips"
 
 
 def check_remote_access() -> str:

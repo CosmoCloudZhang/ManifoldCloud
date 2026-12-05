@@ -24,7 +24,6 @@ dependencies:
   - matplotlib
   # --- catalogue files -------------------------------------------------------
   - h5py=3.16            # Diffsky HDF5 shells
-  - hdf5plugin=7.1       # Blosc2 filter used by the Diffsky files
   - pyarrow=26           # Parquet tables
   # --- remote access ---------------------------------------------------------
   - fsspec               # HTTP byte ranges for the Diffsky shells
