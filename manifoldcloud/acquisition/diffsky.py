@@ -1,6 +1,6 @@
-"""Read selected columns from local or HTTPS Diffsky HDF5 shells.
+"""Read selected columns from local or HTTPS Diffsky HDF5 files.
 
-A shell is several gigabytes. Over HTTPS, the reader requests only the byte ranges needed to load the requested columns.
+A redshift shell of one sky patch is stored as two files: the galaxies of the haloes the simulation resolves, and the galaxies of the synthetic haloes added below its mass resolution. The two files of a shell hold several gigabytes. Over HTTPS, the reader requests only the byte ranges needed to load the requested columns.
 """
 
 import asyncio
@@ -15,12 +15,16 @@ from urllib.parse import urlsplit
 
 import aiohttp
 import h5py
-import hdf5plugin  # noqa: F401  Registers the Blosc2 filter with h5py.
 import pandas as pd
 from fsspec.asyn import sync
 from fsspec.implementations.http import HTTPFile, HTTPFileSystem
 
-GROUPS = ("cores", "synth_cores")
+# Name, file name suffix and is_synthetic value for the two files of a shell, resolved haloes first.
+KINDS = (("cores", "", False), ("synth_cores", ".synthetic_halos", True))
+# The mock publishes the positions with satellites placed inside their haloes under these names.
+POSITIONS = {"ra": "ra_nfw", "dec": "dec_nfw"}
+# Subgroup of the data group that holds the magnitudes before lensing, one dataset per band or component.
+MAGNITUDE_GROUP = "unlensed_magnitudes"
 BLOCK_BYTES = 128 * 1024
 COALESCE_GAP = 64 * 1024
 MAX_RANGE_BYTES = 8 * 1024 * 1024
@@ -98,8 +102,12 @@ def _resource(location: Path | str, name: str) -> Path | str:
     return f"{location.rstrip('/')}/{name}"
 
 
-def shell_location(location: Path | str, step: int | str) -> Path | str:
-    """Return the path or URL of a shell in a catalogue directory.
+def shell_locations(
+    location: Path | str,
+    step: int | str,
+    patch: int | str,
+) -> tuple[Path | str, Path | str]:
+    """Return the paths or URLs of the two files of a shell in a catalogue directory.
 
     Arguments
     ---------
@@ -107,13 +115,37 @@ def shell_location(location: Path | str, step: int | str) -> Path | str:
         Local catalogue directory or HTTPS base URL.
     step : int | str
         Simulation step number or its integer spelling.
+    patch : int | str
+        Sky patch number or its integer spelling.
 
     Returns
     -------
-    Path | str
-        Local path or HTTPS URL for the shell HDF5 file.
+    tuple[Path | str, Path | str]
+        Local paths or HTTPS URLs of the file of the resolved haloes and of the file of the synthetic haloes, in the order of KINDS.
     """
-    return _resource(location, f"lc_cores-{int(step)}.diffsky_gals.hdf5")
+    first, second = (
+        _resource(location, f"lc_cores-{int(step)}.{int(patch)}.diffsky_gals{suffix}.hdf5")
+        for _, suffix, _ in KINDS
+    )
+    return first, second
+
+
+def source_name(column: str) -> str:
+    """Translate a stored column name into its dataset below the data group.
+
+    Arguments
+    ---------
+    column : str
+        Column name of the stored raw files.
+
+    Returns
+    -------
+    str
+        Path of the dataset below the data group of a source file.
+    """
+    if column.endswith("_unlensed"):
+        return f"{MAGNITUDE_GROUP}/{column.removesuffix('_unlensed')}"
+    return POSITIONS.get(column, column)
 
 
 def curves_location(location: Path | str, catalogue: str) -> Path | str:
@@ -688,32 +720,28 @@ class _RangeFile(HTTPFile):
 
 
 @contextmanager
-def open_shell(
-    location: Path | str,
-    step: int | str,
+def open_file(
+    path: Path | str,
     *,
     budget: TransferBudget | None = None,
 ) -> Iterator[h5py.File]:
-    """Open one shell, using only bounded HTTP byte ranges for a remote file.
+    """Open one source file, using only bounded HTTP byte ranges for a remote file.
 
     Arguments
     ---------
-    location : Path | str
-        Local catalogue directory or HTTPS base URL.
-    step : int | str
-        Simulation step number or its integer spelling.
+    path : Path | str
+        Local path or HTTPS URL of the file, as returned by shell_locations.
     budget : TransferBudget | None, default None
-        Shared counter for remote range requests, or None to use an unlimited counter for this shell.
+        Shared counter for remote range requests, or None to use an unlimited counter for this file.
 
     Yields
     ------
     h5py.File
-        Read-only shell file handle, valid until the surrounding context exits.
+        Read-only file handle, valid until the surrounding context exits. Its attribute _source_bytes holds the size of the file in bytes.
     """
-    path = shell_location(location, step)
     if isinstance(path, Path):
         with h5py.File(path, "r") as handle:
-            handle._catalogue_folder = path.parent.name
+            handle._source_bytes = path.stat().st_size
             yield handle
         return
     
@@ -725,110 +753,86 @@ def open_shell(
             _RangeFile(fs, path, session, size, budget) as remote,
             h5py.File(remote, "r") as handle,
         ):
-            handle._catalogue_folder = Path(urlsplit(path).path).parent.name
+            handle._source_bytes = size
             handle._range_file = remote
             yield handle
 
 
 def read_columns(file: h5py.File, columns: Iterable[str]) -> pd.DataFrame:
-    """Return the requested columns, with simulated rows before synthetic rows.
+    """Return the requested columns of one source file under their stored names.
 
     Arguments
     ---------
     file : h5py.File
-        Open shell file containing the simulated and synthetic data groups.
+        Open source file with its data group.
     columns : Iterable[str]
-        Dataset names in the desired order. The is_synthetic flag is added by this function.
+        Stored column names in the desired order. A name ending in _unlensed is read from the magnitudes before lensing, and ra and dec from the positions with satellites placed inside their haloes.
 
     Returns
     -------
     pd.DataFrame
-        Table of shape (rows, len(columns) + 1), with one row per galaxy, the requested columns in input order and a final is_synthetic column.
+        Table of shape (rows, len(columns)), with one row per galaxy and the requested columns in input order.
 
     Raises
     ------
     ValueError
-        If names occur more than once or include is_synthetic.
+        If names occur more than once or include is_synthetic, or the datasets differ in length or are not one-dimensional.
     KeyError
-        If a requested group or dataset is missing.
+        If a requested dataset is missing.
     """
     columns = list(columns)
     if len(set(columns)) != len(columns) or "is_synthetic" in columns:
         raise ValueError(
             "Requested Diffsky columns must be unique and exclude is_synthetic",
         )
+    names = {column: source_name(column) for column in columns}
+    data = file["data"]
     
-    # Locate the groups and identify the datasets before reading their values.
-    groups = [file[f"{name}/data"] for name in GROUPS]
+    # Fetch the headers of the wanted datasets together, group by group.
     remote = getattr(file, "_range_file", None)
     if remote is not None:
-        remote.prefetch_headers(groups, columns)
-    datasets = []
-    for group in groups:
+        magnitudes = [name.split("/")[1] for name in names.values() if "/" in name]
+        remote.prefetch_headers([data], [name for name in names.values() if "/" not in name])
+        if magnitudes:
+            remote.prefetch_headers([data[MAGNITUDE_GROUP]], magnitudes)
+    datasets = {}
+    for column, name in names.items():
         try:
-            datasets.append([group[column] for column in columns])
+            datasets[column] = data[name]
         except KeyError as error:
-            missing = next(column for column in columns if column not in group)
             raise KeyError(
-                f"Missing Diffsky column {missing!r} in {group.name}",
+                f"Missing Diffsky column {column!r} ({data.name}/{name})",
             ) from error
-    row_counts = [
-        len(items[0] if items else next(iter(group.values())))
-        for items, group in zip(datasets, groups, strict=True)
-    ]
-    
-    def frames() -> list[pd.DataFrame]:
-        """Read each group into a table carrying its synthetic-row flag."""
-        return [
-            pd.DataFrame(
-                {
-                    **{column: dataset[:] for column, dataset in zip(columns, group)},
-                    "is_synthetic": synthetic,
-                },
-                index=range(count),
-            )
-            for group, count, synthetic in zip(datasets, row_counts, (False, True))
-        ]
+    shapes = {dataset.shape for dataset in datasets.values()}
+    if len(shapes) > 1 or any(len(shape) != 1 for shape in shapes):
+        raise ValueError(f"Unequal or nested Diffsky columns: {sorted(shapes)}")
     
     # Read the columns from local datasets or from prefetched remote ranges.
     if remote is None:
-        parts = frames()
-    else:
-        with remote.prefetch(dataset for group in datasets for dataset in group):
-            parts = frames()
-    return pd.concat(parts, ignore_index=True)
+        return pd.DataFrame({column: dataset[:] for column, dataset in datasets.items()})
+    with remote.prefetch(datasets.values()):
+        return pd.DataFrame({column: dataset[:] for column, dataset in datasets.items()})
 
 
-def shell_info(file: h5py.File) -> dict[str, str | tuple[float, ...] | dict[str, int]]:
-    """Return the redshift bounds, row and column counts, and catalogue label.
+def file_info(file: h5py.File) -> dict[str, str | int]:
+    """Return the version label, the size and the number of data members of a source file.
 
     Arguments
     ---------
     file : h5py.File
-        Open shell file containing the header and both data groups.
+        Open source file with its metadata and data groups.
 
     Returns
     -------
-    dict[str, str | tuple[float, ...] | dict[str, int]]
-        Catalogue label, dimensionless shell redshift bounds and counts per data group.
+    dict[str, str | int]
+        Version label of the mock, size of the file in bytes and number of members of its data group.
     """
-    header = file["header"]
-    groups = {name: file[f"{name}/data"] for name in GROUPS}
-    catalogue = header.attrs.get("catalogue", header.attrs.get("catalog_name"))
-    if catalogue is None:
-        catalogue = getattr(file, "_catalogue_folder", "")
-    if isinstance(catalogue, bytes):
-        catalogue = catalogue.decode()
+    label = file["metadata"].attrs.get("mock_version_name", "")
+    if isinstance(label, bytes):
+        label = label.decode()
     return {
-        "catalogue": str(catalogue),
-        "z_range": tuple(
-            float(value) for value in header["lightcone"].attrs["z_range"]
-        ),
-        "rows": {
-            name: len(
-                group["gal_id"] if "gal_id" in group else next(iter(group.values()))
-            )
-            for name, group in groups.items()
-        },
-        "columns": {name: len(group) for name, group in groups.items()},
+        "catalogue": str(label),
+        "bytes": int(getattr(file, "_source_bytes", 0)),
+        # Count the members without opening them: each opening costs a request.
+        "members": int(file["data"].id.get_num_objs()),
     }

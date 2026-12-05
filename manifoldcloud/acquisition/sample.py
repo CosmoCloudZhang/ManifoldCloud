@@ -243,9 +243,9 @@ Made by `python scripts/acquisition/sample.py --make`. Each file keeps a fixed f
 | File | Source | Rule | Rows |
 |---|---|---|---|
 | `{FLAGSHIP_NAME}` | Euclid Flagship 2, release 1.1, CosmoHub catalogue 353 | `{FLAGSHIP_RULE}` | {flagship_rows:,} |
-| `{DIFFSKY_NAME}` | Diffsky `c260710_09_02_2026`, patch 843 | `{DIFFSKY_RULE}` | {diffsky_rows:,} |
+| `{DIFFSKY_NAME}` | Diffsky `lsst_dp2_10_22_2026`, patch 14 | `{DIFFSKY_RULE}` | {diffsky_rows:,} |
 
-Both cover the same 34.3774 deg². Check the files with `python scripts/acquisition/sample.py --verify`.
+Both cover the same 32.2289 deg². Check the files with `python scripts/acquisition/sample.py --verify`.
 
 ## Terms
 

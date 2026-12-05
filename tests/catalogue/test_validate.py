@@ -408,9 +408,9 @@ def validation_root(comparison_files: dict[str, Path]) -> Path:
     source.mkdir(parents=True)
     manifest = {
         "files": {
-            "shell_442.parquet": _depth_entry(22.0, 100, 63),
-            "shell_392.parquet": _depth_entry(24.5, 1000, 14),
-            "shell_300.parquet": _depth_entry(26.5, 100, 0),
+            "shell_442.parquet": _depth_entry(22.5, 1000, 712),
+            "shell_392.parquet": _depth_entry(24.5, 1000, 29),
+            "shell_300.parquet": _depth_entry(26.5, 1000, 1),
         }
     }
     (source / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -545,22 +545,22 @@ def test_diffsky_depth_enforces_peak_and_percentage_point_tolerance() -> None:
     """Depth validation enforces the reference peak and percentage-point tolerance."""
     manifest = {
         "files": {
-            "shell_442.parquet": _depth_entry(22.0, 100, 65),
-            "shell_392.parquet": _depth_entry(24.5, 1000, 14),
-            "shell_300.parquet": _depth_entry(26.5, 100, 0),
+            "shell_442.parquet": _depth_entry(22.5, 1000, 732),
+            "shell_392.parquet": _depth_entry(24.5, 1000, 29),
+            "shell_300.parquet": _depth_entry(26.5, 1000, 1),
         }
     }
     matches = diffsky_depth(manifest)
     assert matches["passed"]
     assert [row["floor_halo_bright_percent"] for row in matches["rows"]] == [
-        65.0,
-        1.4,
-        0.0,
+        73.2,
+        2.9,
+        0.1,
     ]
     assert matches["rows"][0]["difference_percentage_points"] == 2.0
     
-    manifest["files"]["shell_442.parquet"] = _depth_entry(22.0, 100, 66)
-    manifest["files"]["shell_392.parquet"] = _depth_entry(24.0, 1000, 14)
+    manifest["files"]["shell_442.parquet"] = _depth_entry(22.5, 1000, 733)
+    manifest["files"]["shell_392.parquet"] = _depth_entry(24.0, 1000, 29)
     del manifest["files"]["shell_300.parquet"]
     different = diffsky_depth(manifest)
     assert not different["passed"]

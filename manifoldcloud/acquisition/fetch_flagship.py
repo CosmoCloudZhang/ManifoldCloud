@@ -1,6 +1,6 @@
 """Acquire the Flagship counts and catalogue from CosmoHub and verify the stored rows.
 
-The script signs in to CosmoHub's web API, submits the SQL, waits for the query and downloads its Parquet result. It leaves counts.parquet, flagship.parquet, the SQL and manifest.json under raw/flagship2/mirror_843/ in the data root. A result that is already stored and matches its checksum is not queried again. The e-mail and password are asked for at a prompt and are never stored.
+The script signs in to CosmoHub's web API, submits the SQL, waits for the query and downloads its Parquet result. It leaves counts.parquet, flagship.parquet, the SQL and manifest.json under raw/flagship2/patch_14/ in the data root. A result that is already stored and matches its checksum is not queried again. The e-mail and password are asked for at a prompt and are never stored.
 
 Run python scripts/acquisition/fetch_flagship.py with --check, --fetch, --verify or --columns. The catalogue settings supply the table, columns, footprint and magnitude cut.
 """
@@ -68,9 +68,9 @@ def flagship_folder(root: Path | str) -> Path:
     Returns
     -------
     Path
-        Flagship mirror box folder under the raw data directory.
+        Folder of the Flagship box, named after the Diffsky patch whose footprint it shares, under the raw data directory.
     """
-    return Path(root) / "raw" / "flagship2" / "mirror_843"
+    return Path(root) / "raw" / "flagship2" / "patch_14"
 
 
 def _count_label(cut: float) -> str:
@@ -217,7 +217,7 @@ def _validate_parquet(path: Path, config: SimpleNamespace, count: bool) -> int:
 
 
 def _query(config: SimpleNamespace, count: bool) -> str:
-    """Construct the SQL for the configured mirror box.
+    """Construct the SQL for the configured box.
 
     Arguments
     ---------
@@ -590,7 +590,7 @@ def verify(
             & (box.dec_min <= dec)
             & (dec < box.dec_max)
         ):
-            raise ValueError("The Flagship catalogue has rows outside the mirror box.")
+            raise ValueError("The Flagship catalogue has rows outside the box.")
         if not np.isin(kind, (0, 1)).all():
             raise ValueError(
                 "The Flagship catalogue has rows that are not galaxies (kind 0 or 1)."

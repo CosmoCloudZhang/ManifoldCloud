@@ -96,8 +96,8 @@ def flagship_parquet(tmp_path: Path) -> tuple[Path, pd.DataFrame]:
     """
     config = load()
     table = pd.DataFrame({name: [1] for name in config.flagship.columns})
-    table["ra_gal"] = 230.0
-    table["dec_gal"] = 25.0
+    table["ra_gal"] = 195.0
+    table["dec_gal"] = 78.0
     table["lsst_i_el_model3_ext"] = 1e-29
     path = tmp_path / "downloaded.parquet"
     table.to_parquet(path, index=False)
@@ -312,7 +312,7 @@ def test_mocked_cli_api_flow_keeps_credentials_out_of_artifacts_and_errors(
     args = ["--data-root", str(data)]
     with caplog.at_level(logging.DEBUG):
         main([*args, "--fetch", "--poll-interval", "0"], environ=ENV.copy())
-    raw = data / "raw" / "flagship2" / "mirror_843"
+    raw = data / "raw" / "flagship2" / "patch_14"
     output = raw / "flagship.parquet"
     pd.testing.assert_frame_equal(pd.read_parquet(output), table)
     assert verified_entry(raw / "manifest.json", output)["row_count"] == len(table)
@@ -360,7 +360,7 @@ def test_a_result_that_is_not_the_requested_table_is_refused(
         )
     assert error.value.code == 1
     assert "missing required columns" in capsys.readouterr().err
-    raw = data / "raw" / "flagship2" / "mirror_843"
+    raw = data / "raw" / "flagship2" / "patch_14"
     assert (raw / "count_query.sql").is_file()
     assert not list(raw.glob("*.parquet*"))  # Includes temporary Parquet copies.
 
@@ -418,7 +418,7 @@ def test_columns_compares_the_request_with_the_catalogue_metadata(
         assert error.value.code == 1
     else:
         main(args, environ=ENV.copy())
-        raw = tmp_path / "raw" / "flagship2" / "mirror_843"
+        raw = tmp_path / "raw" / "flagship2" / "patch_14"
         assert json.loads((raw / "catalog_metadata.json").read_text()) == metadata
 
 
@@ -574,7 +574,7 @@ def test_verify_compares_rows_with_the_count_query_offline(
     "change, message",
     [
         ({"count": 5}, "count query found 5"),
-        ({"ra_gal": 240.0}, "outside the mirror box"),
+        ({"ra_gal": 240.0}, "outside the box"),
         ({"kind": 2}, "not galaxies"),
         ({"lsst_i_el_model3_ext": 1e-31}, "fail the acquisition limit i < 26.5"),
         ({"lsst_i_el_model3_ext": 0.0}, "without a positive i-band flux"),

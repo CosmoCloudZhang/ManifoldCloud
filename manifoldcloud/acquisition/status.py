@@ -120,7 +120,7 @@ def report(root: str | Path, config: SimpleNamespace) -> bool:
     # Report the Flagship queries and results.
     rows = f", {flagship["rows"]:,} rows" if flagship["rows"] is not None else ""
     print(
-        f"Flagship 2 mirror box: {len(flagship["verified"])} of {len(FLAGSHIP_FILES)} files verified{rows}"
+        f"Flagship 2 box: {len(flagship["verified"])} of {len(FLAGSHIP_FILES)} files verified{rows}"
     )
     if flagship["missing"]:
         print(f"  missing or changed: {", ".join(flagship["missing"])}")

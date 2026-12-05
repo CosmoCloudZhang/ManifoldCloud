@@ -12,6 +12,7 @@ import pytest
 from manifoldcloud.acquisition import sample
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
+from manifoldcloud.core.config import load
 from manifoldcloud.core.provenance import load_manifest, record_file
 from manifoldcloud.core.sampling import uniform_from_id
 
@@ -28,7 +29,7 @@ CONFIG = SimpleNamespace(
         catalogue="c_test",
         steps=[97, 487],
         columns=DIFFSKY_COLUMNS,
-        area_deg2=34.3774,
+        area_deg2=32.2289,
     ),
 )
 
@@ -89,7 +90,7 @@ def raw_files(tmp_path: Path) -> dict[str, Path]:
         shell = pa.table(
             {
                 "gal_id": identifiers,
-                "ra": [230.1, 230.2, 230.3],
+                "ra": [195.1, 195.2, 195.3],
                 "is_synthetic": [True, False, False],
                 "step": pa.array([step] * 3, type=pa.int16()),
             },
@@ -178,6 +179,24 @@ def test_sample_verifies_without_the_raw_files(
     offline_root = tmp_path / "offline"
     copytree(tmp_path / "sample", offline_root / "sample")
     assert sample.verify(CONFIG, offline_root) is True
+
+
+def test_readme_names_the_build_patch_and_area_of_the_settings(
+    tmp_path: Path,
+    raw_files: dict[str, Path],
+) -> None:
+    """The sample README names the Diffsky build, patch and area of the default settings.
+
+    Arguments
+    ---------
+    raw_files : dict[str, pathlib.Path]
+        Fabricated raw catalogues used to create the sample.
+    """
+    sample.make(CONFIG, tmp_path, 0.6, "test")
+    text = (tmp_path / "sample" / "README.md").read_text(encoding="utf-8")
+    diffsky = load().diffsky
+    assert f"Diffsky `{diffsky.catalogue}`, patch {diffsky.patch} |" in text
+    assert f"Both cover the same {diffsky.area_deg2} deg²." in text
 
 
 def test_repeated_make_has_identical_parquet_digests(

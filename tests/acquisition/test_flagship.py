@@ -14,10 +14,10 @@ from manifoldcloud.acquisition.flagship import build_count_query, build_data_que
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = "euclid_fs2_mock_dr_v1_1_phz"
 BOX = {
-    "ra_min": 226.66667,
-    "ra_max": 233.33333,
-    "dec_min": 23.16209,
-    "dec_max": 28.90335,
+    "ra_min": 180.0,
+    "ra_max": 210.0,
+    "dec_min": 75.6385,
+    "dec_max": 80.9313,
 }
 COLUMNS = [
     "galaxy_id",
@@ -91,8 +91,8 @@ def _connection(
     return connection
 
 
-def test_mirror_data_query_selects_the_approved_columns() -> None:
-    """The configured mirror query selects the approved columns in order."""
+def test_box_data_query_selects_the_approved_columns() -> None:
+    """The configured box query selects the approved columns in order."""
     with (ROOT / "config" / "default.toml").open("rb") as source:
         config = tomllib.load(source)
     flagship = config["flagship"]
@@ -122,11 +122,11 @@ def test_data_query_filters_both_boxes_with_half_open_bounds() -> None:
     data_query = build_data_query(TABLE, COLUMNS, [BOX, second])
     rows = [
         (1, BOX["ra_min"], BOX["dec_min"], 0, _flux(24.0)),
-        (2, BOX["ra_max"], 25, 0, _flux(24.0)),
-        (3, 230, BOX["dec_max"], 0, _flux(24.0)),
-        (4, 232, 25, 2, _flux(24.0)),
-        (5, 232, 25, 1, _flux(26.6)),
-        (6, 232, 25, 1, 0.0),
+        (2, BOX["ra_max"], 78, 0, _flux(24.0)),
+        (3, 195, BOX["dec_max"], 0, _flux(24.0)),
+        (4, 196, 78, 2, _flux(24.0)),
+        (5, 196, 78, 1, _flux(26.6)),
+        (6, 196, 78, 1, 0.0),
         (7, 209, 24, 1, _flux(25.0)),
         (8, 213, 24, 1, _flux(25.0)),
         (9, 213, 24, 2, _flux(25.0)),
@@ -142,15 +142,15 @@ def test_count_query_reports_all_and_galaxy_counts_at_every_cut() -> None:
     """The count query reports total and galaxy-only counts at each magnitude cut."""
     magnitudes = (26.0, 25.4, 25.0, 24.3, 23.8)
     rows = [
-        (2 * index + kind, 230, 25, kind, _flux(magnitude))
+        (2 * index + kind, 195, 78, kind, _flux(magnitude))
         for index, magnitude in enumerate(magnitudes)
         for kind in (0, 2)
     ]
     rows.extend(
         (
-            (100, 230, 25, 1, 0.0),
-            (101, 230, 25, 3, -1.0),
-            (102, BOX["ra_max"], 25, 0, _flux(23.8)),
+            (100, 195, 78, 1, 0.0),
+            (101, 195, 78, 3, -1.0),
+            (102, BOX["ra_max"], 78, 0, _flux(23.8)),
         )
     )
     with closing(_connection(rows)) as connection:

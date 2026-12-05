@@ -1,13 +1,12 @@
-"""Exercise the Diffsky fetch command using an entirely local shell."""
+"""Exercise the Diffsky fetch command using the two local files of a shell."""
 
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
 import h5py
-import hdf5plugin
 import numpy as np
 import pandas as pd
 import pytest
@@ -29,44 +28,71 @@ CONFIG = SimpleNamespace(
     diffsky=SimpleNamespace(
         catalogue="c_test",
         steps=[97, 100, 102],
+        patch=14,
         area_deg2=2.0,
-        columns=["gal_id", "lsst_i_unlensed"],
+        columns=["gal_id", "lc_patch", "lsst_i_unlensed"],
     ),
     cuts=SimpleNamespace(preselection_i=26.5),
 )
+# The two source files of step 487: the resolved haloes, then the synthetic haloes.
+SOURCES = (
+    "lc_cores-487.14.diffsky_gals.hdf5",
+    "lc_cores-487.14.diffsky_gals.synthetic_halos.hdf5",
+)
+
+
+def _write_source(path: Path, label: str, columns: Mapping[str, np.ndarray]) -> None:
+    """Write one uncompressed source file in the published layout.
+
+    Arguments
+    ---------
+    path : pathlib.Path
+        Destination HDF5 file.
+    label : str
+        Version label stored in the metadata group.
+    columns : collections.abc.Mapping[str, numpy.ndarray]
+        Values of shape (rows,) keyed by stored column name. The positions go to ra_nfw and dec_nfw, and a name ending in _unlensed to the group of magnitudes.
+    """
+    with h5py.File(path, "w") as file:
+        file.create_group("metadata").attrs["mock_version_name"] = label
+        data = file.create_group("data")
+        for column, values in columns.items():
+            if column.endswith("_unlensed"):
+                name = f"unlensed_magnitudes/{column.removesuffix("_unlensed")}"
+            else:
+                name = {"ra": "ra_nfw", "dec": "dec_nfw"}.get(column, column)
+            data.create_dataset(name, data=values)
 
 
 @pytest.fixture
 def fetch_fixture(tmp_path: Path) -> tuple[Path, Path, Path, list[str]]:
-    """Create a local compressed Diffsky shell and a command to fetch it.
+    """Create the two local files of a Diffsky shell and a command to fetch it.
 
     Returns
     -------
     tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Raw source path, empty data root, expected Parquet path and base command.
+        Source folder, empty data root, expected Parquet path and base command.
     """
     config = load()
     source = tmp_path / "source" / config.diffsky.catalogue
     source.mkdir(parents=True)
-    path = source / "lc_cores-487.diffsky_gals.hdf5"
-    compression = hdf5plugin.Blosc2(cname="lz4", filters=hdf5plugin.Blosc2.BITSHUFFLE)
-    with h5py.File(path, "w") as shell:
-        shell.create_group("header/lightcone").attrs["z_range"] = [0.0, 0.0245]
-        shell["header"].attrs["catalogue"] = config.diffsky.catalogue
-        groups = (
-            ("cores", [1, 2, 3], [20.0, 26.5, 26.6]),
-            ("synth_cores", [4, 5], [26.0, np.nan]),
-        )
-        for name, ids, magnitudes in groups:
-            group = shell.create_group(f"{name}/data")
-            values = {
-                "gal_id": np.array(ids, dtype=np.int64),
-                "lsst_i_unlensed": np.array(magnitudes, dtype=np.float32),
-                "p_merge": np.zeros(len(ids), dtype=np.float32),
-            }
-            for column in config.diffsky.columns:
-                data = values.get(column, np.ones(len(ids), dtype=np.float32))
-                group.create_dataset(column, data=data, **compression)
+    files = (
+        ([1, 2, 3], [20.0, 26.5, 26.6], [0.0, 0.5, 0.0], [0.011, 0.012, 0.02]),
+        ([4, 5], [26.0, np.nan], [0.5, 0.0], [0.005, 0.015]),
+    )
+    for name, (ids, magnitudes, merged, redshifts) in zip(SOURCES, files, strict=True):
+        values = {
+            "gal_id": np.array(ids, dtype=np.int64),
+            "lc_patch": np.full(len(ids), 14, dtype=np.int64),
+            "redshift_true": np.array(redshifts, dtype=np.float32),
+            "lsst_i_unlensed": np.array(magnitudes, dtype=np.float32),
+            "p_merge": np.array(merged, dtype=np.float32),
+        }
+        columns = {
+            column: values.get(column, np.ones(len(ids), dtype=np.float32))
+            for column in config.diffsky.columns
+        }
+        _write_source(source / name, config.diffsky.catalogue, columns)
     
     data_root = tmp_path / "data"
     data_root.mkdir()
@@ -84,7 +110,7 @@ def fetch_fixture(tmp_path: Path) -> tuple[Path, Path, Path, list[str]]:
         "--steps",
         "487",
     ]
-    return path, data_root, output, command
+    return source, data_root, output, command
 
 
 def _run(command: Sequence[str], *options: str) -> str:
@@ -118,6 +144,7 @@ def _store_shell(
     magnitudes: Sequence[float],
     *,
     labels: list[int] | None = None,
+    patches: list[int] | None = None,
     rows: int | None = None,
     columns: list[str] | None = None,
 ) -> Path:
@@ -133,6 +160,8 @@ def _store_shell(
         Unlensed i-band magnitudes in mag, one per galaxy.
     labels : list[int] | None, default None
         Simulation step per galaxy, in row order. None uses the shell step for every row.
+    patches : list[int] | None, default None
+        Sky patch number per galaxy, in row order. None uses patch 14 for every row.
     rows : int | None, default None
         Row count to record in the manifest. None uses the table's row count.
     columns : list[str] | None, default None
@@ -147,6 +176,11 @@ def _store_shell(
     table = pd.DataFrame(
         {
             "gal_id": np.arange(len(magnitudes), dtype=np.int64),
+            "lc_patch": (
+                np.full(len(magnitudes), 14, dtype=np.int64)
+                if patches is None
+                else patches
+            ),
             "lsst_i_unlensed": np.array(magnitudes, dtype=np.float32),
             "is_synthetic": np.zeros(len(magnitudes), dtype=bool),
             "step": (
@@ -198,48 +232,104 @@ def _store_curves(folder: Path) -> Path:
 def test_check_leaves_data_root_empty(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
 ) -> None:
-    """The check operation reports the source size and writes no data.
+    """The check operation reports the source size of the shell and writes no data.
 
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Local shell path, empty data root, expected output and base command.
+        Source folder, empty data root, expected output and base command.
     """
     source, data_root, _, command = fetch_fixture
     text = _run(command, "--check")
-    assert "487" in text
-    assert str(source.stat().st_size) in text.replace(",", "")
+    size = sum((source / name).stat().st_size for name in SOURCES)
+    assert f"Step 487: {size:,} source bytes" in text
+    assert f"Total source size: {size:,} bytes across 2 files of 1 shells" in text
     assert not list(data_root.iterdir())
+
+
+def test_check_adds_the_two_files_of_each_shell(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The check lists each shell with the size of its two files and compares a whole catalogue with the recorded size."""
+    lengths = {475: (10, 20), 487: (300, 4_000)}
+    for step, pair in lengths.items():
+        for suffix, length in zip(("", ".synthetic_halos"), pair, strict=True):
+            path = tmp_path / f"lc_cores-{step}.14.diffsky_gals{suffix}.hdf5"
+            path.write_bytes(bytes(length))
+    
+    fetch_diffsky.check(tmp_path, [475, 487], False, 14)
+    assert capsys.readouterr().out.splitlines() == [
+        "Step 475: 30 source bytes",
+        "Step 487: 4,300 source bytes",
+        "Total source size: 4,330 bytes across 4 files of 2 shells",
+    ]
+    
+    # The files of another patch are absent, so the patch is part of their names.
+    with pytest.raises(FileNotFoundError, match=r"lc_cores-487\.15\.diffsky_gals"):
+        fetch_diffsky.check(tmp_path, [487], False, 15)
+    
+    # A whole catalogue must also match the recorded total.
+    with pytest.raises(ValueError, match="Full Diffsky source size differs"):
+        fetch_diffsky.check(tmp_path, [475, 487], True, 14)
+    monkeypatch.setattr(fetch_diffsky, "FULL_SOURCE_BYTES", 4_330)
+    capsys.readouterr()
+    fetch_diffsky.check(tmp_path, [475, 487], True, 14)
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "The total matches the size recorded for the catalogue."
+    )
 
 
 def test_fetch_filters_rows_and_repairs_a_corrupt_resume(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
 ) -> None:
-    """Fetch applies the magnitude cut, reuses intact output and repairs corruption.
+    """Fetch joins the two files, applies the magnitude cut, reuses intact output and repairs corruption.
 
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Local shell path, data root, expected output and base command.
+        Source folder, data root, expected output and base command.
     """
-    _, _, output, command = fetch_fixture
+    source, _, output, command = fetch_fixture
     manifest = output.with_name("manifest.json")
+    config = load()
     _run(command, "--fetch")
     
-    # Check the selected values and the raw counts recorded in the manifest.
+    # Check the selected values, with the rows of the resolved haloes first.
     table = pd.read_parquet(output)
+    assert list(table.columns) == [*config.diffsky.columns, "is_synthetic", "step"]
     assert table["gal_id"].tolist() == [1, 4]
     assert table["is_synthetic"].tolist() == [False, True]
     assert table["step"].tolist() == [487, 487]
+    assert table["lc_patch"].tolist() == [14, 14]
     assert table["lsst_i_unlensed"].tolist() == [20.0, 26.0]
     
+    # Check the two sources and the raw counts recorded in the manifest.
     original = verified_entry(manifest, output)
     assert original is not None
     assert original["row_count"] == 2
-    assert original["details"]["rows_before"] == 5
-    assert original["details"]["rows_after"] == 2
-    assert original["details"]["synthetic_before"] == 2
-    assert original["details"]["synthetic_after"] == 1
+    assert [Path(item).name for item in original["source"]] == list(SOURCES)
+    assert not any(item.startswith("/") for item in original["source"])
+    details = original["details"]
+    assert details["catalogue"] == config.diffsky.catalogue
+    assert details["patch"] == 14
+    assert details["source_bytes"] == sum(
+        (source / name).stat().st_size for name in SOURCES
+    )
+    assert details["z_range"] == pytest.approx([0.005, 0.02])
+    assert details["rows"] == {"cores": 3, "synth_cores": 2}
+    members = 1 + sum(
+        not column.endswith("_unlensed") for column in config.diffsky.columns
+    )
+    assert details["members"] == {"cores": members, "synth_cores": members}
+    assert details["rows_before"] == 5
+    assert details["rows_after"] == 2
+    assert details["synthetic_before"] == 2
+    assert details["synthetic_after"] == 1
+    assert details["merged_before"] == 2
+    assert details["merged_after"] == 1
+    assert details["bright_and_unmerged"] == 1
     assert not output.stat().st_mode & 0o222
     original_stat = output.stat()
     
@@ -260,6 +350,42 @@ def test_fetch_filters_rows_and_repairs_a_corrupt_resume(
     assert not output.stat().st_mode & 0o222
 
 
+@pytest.mark.parametrize("changed", [SOURCES[:1], SOURCES[1:], SOURCES])
+def test_fetch_rejects_a_file_of_another_version(
+    fetch_fixture: tuple[Path, Path, Path, list[str]],
+    capsys: pytest.CaptureFixture[str],
+    changed: tuple[str, ...],
+) -> None:
+    """Fetch stores nothing for a shell whose files carry another version label than the configured catalogue.
+
+    Arguments
+    ---------
+    fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
+        Source folder, data root, expected output and base command.
+    changed : tuple[str, ...]
+        Names of the source files that are given another version label.
+    """
+    source, data_root, output, _ = fetch_fixture
+    config = load()
+    for name in changed:
+        with h5py.File(source / name, "r+") as file:
+            file["metadata"].attrs["mock_version_name"] = "another_build"
+    with pytest.raises(
+        ValueError,
+        match=f"Step 487 carries the version label 'another_build', expected {config.diffsky.catalogue}$",
+    ):
+        fetch_diffsky.extract_shell(config, source, 487, None)
+    
+    # The command reports the same error and publishes no shell.
+    arguments = ["--data-root", str(data_root), "--location", str(source)]
+    with pytest.raises(SystemExit) as error:
+        fetch_diffsky.main([*arguments, "--steps", "487", "--fetch"])
+    assert error.value.code == 1
+    assert "Step 487 carries the version label" in capsys.readouterr().err
+    assert not output.exists()
+    assert not list(output.parent.glob("shell_*"))
+
+
 def test_local_transmission_curves_are_published_once(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
 ) -> None:
@@ -268,11 +394,11 @@ def test_local_transmission_curves_are_published_once(
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Local shell path, data root, expected output and base command.
+        Source folder, data root, expected output and base command.
     """
     source, _, output, command = fetch_fixture
     name = f"diffsky_{load().diffsky.catalogue}_transmission_curves.hdf5"
-    (source.parent / name).write_bytes(b"filter curves")
+    (source / name).write_bytes(b"filter curves")
     assert "Transmission curves: 13 bytes" in _run(command, "--fetch")
     curves = output.with_name(name)
     assert curves.read_bytes() == b"filter curves"
@@ -405,7 +531,7 @@ def test_verify_checks_a_fetched_shell_offline(
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Local shell path, data root, expected output and base command.
+        Source folder, data root, expected output and base command.
     """
     _, data_root, output, command = fetch_fixture
     _run(command, "--fetch")
@@ -416,7 +542,7 @@ def test_verify_checks_a_fetched_shell_offline(
         fetch_diffsky.main(arguments)
     assert error.value.code == 1
     assert (
-        "Step 487 has rows/synthetic (5, 2), expected (880, 183)"
+        "Step 487 has rows/synthetic (5, 2), expected (207, 140)"
         in capsys.readouterr().err
     )
     
@@ -424,7 +550,7 @@ def test_verify_checks_a_fetched_shell_offline(
     fetch_diffsky.main(arguments)
     text = capsys.readouterr().out
     assert f"Shells: 1 of {len(load().diffsky.steps)}, 2 rows" in text
-    assert "Reference shells 487: source counts match" in text
+    assert "Reference shells 487: source counts match the recorded values" in text
     assert (
         "Checked a subset of the shells." in text
         and "Diffsky acquisition verified." not in text
@@ -494,15 +620,19 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
             "shell 102 has rows labelled with another step",
         ),
         (
+            {"magnitudes": [24.0, 25.0], "patches": [14, 15]},
+            "shell 102 has rows from another patch than 14",
+        ),
+        (
             {"magnitudes": [24.0], "rows": 2},
             "shell 102 has 1 rows; the manifest records 2",
         ),
         (
             {
                 "magnitudes": [24.0],
-                "columns": ["gal_id", "lsst_i_unlensed", "step"],
+                "columns": ["gal_id", "lc_patch", "lsst_i_unlensed", "step"],
             },
-            "missing columns: is_synthetic",
+            "missing columns: is_synthetic$",
         ),
         ({"magnitudes": []}, "Empty outputs outside the highest-redshift prefix"),
     ],
@@ -517,7 +647,7 @@ def test_verify_names_the_failed_check(
     Arguments
     ---------
     change : dict[str, list[float] | list[int] | list[str] | int]
-        Fixture inputs that alter the i-band magnitudes in mag, step labels, columns or recorded row count.
+        Fixture inputs that alter the i-band magnitudes in mag, step labels, patch numbers, columns or recorded row count.
     message : str
         Expected error text identifying the failed check.
     """

@@ -72,7 +72,7 @@ def test_complete_root_and_a_changed_file(
     text = capsys.readouterr().out
     assert (
         "2 of 2 shells verified, 12 rows" in text
-        and "4 of 4 files verified, 11 rows" in text
+        and "Flagship 2 box: 4 of 4 files verified, 11 rows" in text
     )
     
     shell.write_bytes(b"changed after acquisition")

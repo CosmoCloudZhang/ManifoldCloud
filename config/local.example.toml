@@ -4,4 +4,4 @@ data_root = "/Volumes/Catalogues/ManifoldCloud"
 
 # A local Diffsky directory can replace the public HTTPS location.
 # [diffsky]
-# location = "/path/to/Diffsky/c260710_09_02_2026"
+# location = "/path/to/Diffsky/lsst_dp2_10_22_2026"

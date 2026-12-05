@@ -62,10 +62,11 @@ from manifoldcloud.core.provenance import (
 )
 
 PROGRAM = "scripts/catalogue/validate.py"
+# Three shells of Diffsky lsst_dp2_10_22_2026, patch 14: redshift range, magnitude bin with the most galaxies, and the share in per cent of the galaxies in haloes at the mass floor that are brighter than the depth cut.
 DEPTH_REFERENCE = {
-    442: ((0.10, 0.13), (22.0, 22.5), 63.0),
-    392: ((0.24, 0.27), (24.5, 25.0), 1.4),
-    300: ((0.62, 0.66), (26.5, 27.0), 0.0),
+    442: ((0.10, 0.13), (22.5, 23.0), 71.2),
+    392: ((0.24, 0.27), (24.5, 25.0), 2.9),
+    300: ((0.62, 0.66), (26.5, 27.0), 0.1),
 }
 DEPTH_TOLERANCE_PP = 2.0
 # The LSST DESC Science Requirements Document's Rubin Year 1 source sample.
@@ -306,7 +307,7 @@ def summarise_catalogue(
 
 
 def diffsky_depth(manifest: dict[str, Any]) -> dict[str, bool | list[dict[str, Any]]]:
-    """Compare pre-cut Diffsky measurements with the plan's three reference shells.
+    """Compare pre-cut Diffsky measurements with the three reference shells.
 
     Arguments
     ---------

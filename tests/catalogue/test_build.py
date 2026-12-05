@@ -86,7 +86,7 @@ def test_catalogue_layout_and_round_trip(tmp_path: Path) -> None:
     table = pd.DataFrame(
         {
             "id": np.array([3, 2**60], dtype=np.int64),
-            "ra": np.array([230.2, 231.1], dtype=np.float64),
+            "ra": np.array([195.2, 195.9], dtype=np.float64),
             "mag_i": np.array([23.0, np.nan], dtype=np.float32),
             "sample": np.array([True, False], dtype=np.bool_),
         }
