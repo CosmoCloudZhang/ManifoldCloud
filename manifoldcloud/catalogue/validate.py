@@ -1,6 +1,6 @@
 """Summarise the combined catalogues and check Diffsky's raw depth and filters.
 
-Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifest and filter curves. It writes the validation summary and plots under outputs/tables and outputs/figures/data_validation with their manifests.
+Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifest and filter curves. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots under outputs/tables and outputs/figures/data_validation with their manifests.
 """
 
 import argparse
@@ -21,7 +21,7 @@ from scipy.optimize import brentq
 from speclite.filters import load_filter
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
-from manifoldcloud.catalogue.build import catalogue_path, read_catalogue
+from manifoldcloud.catalogue.build import check_catalogue, read_catalogue
 from manifoldcloud.catalogue.harmonise import BANDS, CATALOGUES, MAG_COLUMNS
 from manifoldcloud.catalogue.selection import (
     INTRINSIC_SHAPE_NOISE,
@@ -975,20 +975,16 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> No
     )
     args = parser.parse_args(argv)
     
-    # Measure each requested combined catalogue.
+    # Check that each requested combined catalogue belongs to the present settings, then measure it.
     try:
         config = load()
         root = resolve_data_root(args.data_root, config)
         command = command_line(PROGRAM, argv)
         names = CATALOGUES if args.catalogue == "both" else (args.catalogue,)
         summary = {"catalogues": {}, "year1_i": config.cuts.year1_i}
-        combined = {name: catalogue_path(root, name) for name in names}
+        combined = {name: check_catalogue(name, root, config) for name in names}
         inputs = list(combined.values())
         for name, path in combined.items():
-            if not path.is_file():
-                raise ValueError(
-                    f"Missing combined catalogue: {path}. Run python scripts/catalogue/build.py."
-                )
             result = summarise_catalogue(path, config.diffsky.area_deg2, config)
             summary["catalogues"][name] = result
             print(

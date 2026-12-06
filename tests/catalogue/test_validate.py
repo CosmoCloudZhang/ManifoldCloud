@@ -13,9 +13,11 @@ from speclite.filters import load_filters
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.catalogue.build import (
     catalogue_path,
+    preparation_attributes,
     read_catalogue,
     write_catalogue,
 )
+from manifoldcloud.catalogue.harmonise import raw_paths
 from manifoldcloud.catalogue.validate import (
     compare_stages,
     composition,
@@ -28,7 +30,7 @@ from manifoldcloud.catalogue.validate import (
 )
 from manifoldcloud.core.comparison import PHOTOMETRY, STRUCTURE
 from manifoldcloud.core.config import OUTPUTS, load
-from manifoldcloud.core.provenance import verified_entry
+from manifoldcloud.core.provenance import record_file, verified_entry
 
 COMPARISON_KEYS = {"comparison", "composition", "sensitivity", "reference"}
 
@@ -404,6 +406,17 @@ def validation_root(comparison_files: dict[str, Path]) -> Path:
     """
     root = comparison_files["diffsky"].parent.parent
     config = load()
+    
+    # Record each combined file as built from the present raw files with the present settings.
+    for name, path in comparison_files.items():
+        record_file(
+            path.with_name("manifest.json"),
+            path,
+            source=raw_paths(name, root, config),
+            command="test",
+            row_count=6,
+            details=preparation_attributes(name, config),
+        )
     source = diffsky_folder(root, config)
     source.mkdir(parents=True)
     manifest = {
@@ -507,6 +520,34 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
         entry = verified_entry(figures_folder / "manifest.json", figure)
         assert entry is not None
         assert entry["row_count"] == 12
+
+
+def test_main_stops_at_a_catalogue_built_with_other_settings(
+    tmp_path: Path,
+    validation_root: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The command names a catalogue recorded with another area and writes nothing.
+
+    Arguments
+    ---------
+    validation_root : Path
+        Root containing the fabricated catalogues and Diffsky fixtures.
+    """
+    manifest = validation_root / "catalogue" / "manifest.json"
+    records = json.loads(manifest.read_text(encoding="utf-8"))
+    records["files"]["diffsky.hdf5"]["details"]["area_deg2"] = 34.3774
+    manifest.write_text(json.dumps(records), encoding="utf-8")
+    outputs = tmp_path / "outputs"
+    with pytest.raises(SystemExit) as failure:
+        main(["--data-root", str(validation_root)], outputs=outputs)
+    assert failure.value.code == 1
+    message = capsys.readouterr().err
+    assert len(message.splitlines()) == 1
+    assert "other settings (area_deg2)" in message
+    assert "diffsky.hdf5" in message
+    assert "scripts/catalogue/build.py" in message
+    assert not outputs.exists()
 
 
 def _depth_entry(

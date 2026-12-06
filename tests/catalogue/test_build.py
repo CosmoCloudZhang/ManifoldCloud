@@ -1,6 +1,7 @@
 """Check the combined catalogue files using small, verified raw inputs."""
 
 import json
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -203,6 +204,55 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
     for name, digest in digests.items():
         build.build_catalogue(name, tmp_path, config, command="test repeat")
         assert sha256(build.catalogue_path(tmp_path, name)) == digest
+
+
+def test_check_accepts_a_fresh_catalogue_and_names_what_went_stale(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+) -> None:
+    """The check passes a fresh build and names other settings, other raw files and changed bytes.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    """
+    config, _ = raw_files
+    for name in ("flagship", "diffsky"):
+        build.build_catalogue(name, tmp_path, config, command="test check")
+        path = build.catalogue_path(tmp_path, name)
+        assert build.check_catalogue(name, tmp_path, config) == path
+    remedy = r"scripts/catalogue/build\.py"
+    
+    # A changed limit, seed or area is named by its stored key.
+    changed = deepcopy(config)
+    changed.selection.resolution_min = 0.5
+    with pytest.raises(ValueError, match=rf"other settings \(selection\).*{remedy}"):
+        build.check_catalogue("flagship", tmp_path, changed)
+    changed = deepcopy(config)
+    changed.seeds.noise_diffsky = 7
+    changed.diffsky.area_deg2 = 34.3774
+    with pytest.raises(ValueError, match=r"other settings \(seed, area_deg2\)"):
+        build.check_catalogue("diffsky", tmp_path, changed)
+    
+    # Another Diffsky build names other raw files for Diffsky alone.
+    changed = deepcopy(config)
+    changed.diffsky.catalogue = "c260710_09_02_2026"
+    with pytest.raises(ValueError, match=rf"other raw files.*{remedy}"):
+        build.check_catalogue("diffsky", tmp_path, changed)
+    assert build.check_catalogue("flagship", tmp_path, changed) == path.with_name(
+        "flagship.hdf5"
+    )
+    
+    # A changed byte and a missing file each have their own message.
+    path = build.catalogue_path(tmp_path, "flagship")
+    with path.open("ab") as stream:
+        stream.write(b"0")
+    with pytest.raises(ValueError, match=r"differs from its recorded checksum"):
+        build.check_catalogue("flagship", tmp_path, config)
+    path.unlink()
+    with pytest.raises(ValueError, match=rf"Missing combined catalogue.*{remedy}"):
+        build.check_catalogue("flagship", tmp_path, config)
 
 
 def test_missing_shell_leaves_no_output(

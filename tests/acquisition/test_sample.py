@@ -241,6 +241,35 @@ def test_verify_rejects_a_changed_byte(
     assert sample.verify(CONFIG, tmp_path) is False
 
 
+def test_verify_rejects_a_sample_of_other_raw_files(
+    tmp_path: Path,
+    raw_files: dict[str, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Sample verification fails when the settings name another Diffsky build than the sample came from.
+
+    Arguments
+    ---------
+    raw_files : dict[str, pathlib.Path]
+        Fabricated raw catalogue paths used to create the sample.
+    """
+    sample.make(CONFIG, tmp_path, 0.6, "test")
+    capsys.readouterr()
+    other = SimpleNamespace(
+        flagship=CONFIG.flagship,
+        diffsky=SimpleNamespace(**{**vars(CONFIG.diffsky), "catalogue": "c_other"}),
+    )
+    assert sample.verify(other, tmp_path) is False
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith(f"{sample.FLAGSHIP_NAME}: ")
+    assert lines[0].endswith("rows verified")
+    assert lines[1].startswith(
+        f"{sample.DIFFSKY_NAME}: made from other raw files than the settings name now"
+    )
+    assert "scripts/acquisition/sample.py --make" in lines[1]
+    assert len(lines) == 2
+
+
 @pytest.mark.parametrize("name, missing", [("flagship", True), ("shell_487", False)])
 def test_make_rejects_raw_files_that_fail_manifest_verification(
     tmp_path: Path,

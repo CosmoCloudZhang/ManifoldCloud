@@ -221,6 +221,28 @@ def _portable(source: Any, folder: Path) -> Any:
     return source
 
 
+def portable_source(manifest_path: str | Path, source: Any) -> Any:
+    """Express a source in the form that a manifest entry stores it.
+
+    Arguments
+    ---------
+    manifest_path : str | Path
+        Path to the JSON manifest.
+    source : Any
+        Source label, URL, local file path or nested list or tuple of these values.
+
+    Returns
+    -------
+    Any
+        Source with local paths made relative to the manifest folder and sequences converted to lists.
+
+    Notes
+    -----
+    A command compares this value with the source of a stored entry to tell whether a file was made from the inputs that the settings name now.
+    """
+    return _portable(source, Path(manifest_path).parent.resolve())
+
+
 def verified_entry(
     manifest_path: str | Path,
     output: str | Path,
@@ -284,7 +306,7 @@ def record_file(
     output = Path(output)
     key = _entry_key(manifest_path, output)
     entry = {
-        "source": _portable(source, manifest_path.parent.resolve()),
+        "source": portable_source(manifest_path, source),
         "command": command,
         "row_count": row_count,
         "package_versions": _versions(),

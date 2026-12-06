@@ -169,6 +169,8 @@ python scripts/acquisition/sample.py --verify
 
 The command works offline with verified raw files and writes the samples to `outputs/data/sample/`. At the default fraction of 0.01, Flagship keeps 142,502 rows where `random_index < fraction`. Diffsky keeps 99,005 rows where `uniform_from_id(gal_id) < fraction`.
 
+`--verify` also checks that each sample was made from the raw files that the settings name now. It compares the source recorded in the sample's manifest with the present raw folders and does not need the raw files themselves. A sample of an earlier build of Diffsky or an earlier box fails this check, and `--make` writes it again.
+
 These files are for use within the project. Do not pass them on or publish them.
 
 ## 5. Catalogue preparation
@@ -186,6 +188,8 @@ On 5 December 2026, the full build took 79.75 seconds. The build writes `flagshi
 |---|---:|---:|---:|
 | `flagship.hdf5` | 14,324,734 | 1,569,857 | 1,461,953,873 |
 | `diffsky.hdf5` | 9,906,507 | 1,703,836 | 1,039,139,017 |
+
+A combined file keeps its path when the settings change. Validation and the notebooks therefore check each combined file before they read it. The file must match the checksum in its manifest, its recorded sources must be the raw files that the settings name now, and its recorded settings for the noise, the seed, the selection and the area must equal the present ones. If one of these fails, the command names it and asks for `python scripts/catalogue/build.py`. [Catalogue build](../manifoldcloud/catalogue/build.py)
 
 Validation writes its summary to `outputs/tables/data_validation_summary.json`. For both catalogues, it includes `comparison` for counts, densities, mean redshifts and distances at each stage, `composition` for the kinds of galaxy, `sensitivity` for changes to the limit on the squared size ratio and the synthetic galaxy population, and `reference` for the comparison with Rubin Year 1. With one catalogue, validation writes the summary for that catalogue alone and reports that the comparison requires both catalogues.
 

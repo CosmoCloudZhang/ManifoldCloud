@@ -1,6 +1,6 @@
 """Make and verify deterministic samples of the two stored raw catalogues.
 
-Run python scripts/acquisition/sample.py with --make to write two sample Parquet files, their manifest and a README from the verified raw catalogues. Run the same command with --verify to check the stored sample files offline.
+Run python scripts/acquisition/sample.py with --make to write two sample Parquet files, their manifest and a README from the verified raw catalogues. Run the same command with --verify to check the stored sample files offline, including that they were made from the raw files that the settings name now.
 """
 
 import argparse
@@ -19,6 +19,7 @@ from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.provenance import (
     atomic_path,
     command_line,
+    portable_source,
     record_file,
     verified_entry,
     write_text,
@@ -342,7 +343,13 @@ def make(
     )
 
 
-def _verify_file(path: Path, columns: Iterable[str], column: str, rule: str) -> int:
+def _verify_file(
+    path: Path,
+    columns: Iterable[str],
+    column: str,
+    rule: str,
+    source: Path,
+) -> int:
     """Verify the metadata and sampled rows of one Parquet file.
 
     Arguments
@@ -355,6 +362,8 @@ def _verify_file(path: Path, columns: Iterable[str], column: str, rule: str) -> 
         Column used to compute each row's sampling value.
     rule : str
         Sampling rule expected in the manifest details.
+    source : pathlib.Path
+        Raw file or folder that the settings name now. It need not exist.
 
     Returns
     -------
@@ -364,11 +373,17 @@ def _verify_file(path: Path, columns: Iterable[str], column: str, rule: str) -> 
     Raises
     ------
     ValueError
-        The checksum, schema, row count or sampling rule fails verification.
+        The checksum, source, schema, row count or sampling rule fails verification.
     """
-    entry = verified_entry(path.parent / "manifest.json", path)
+    manifest = path.parent / "manifest.json"
+    entry = verified_entry(manifest, path)
     if entry is None:
         raise ValueError("missing or changed since sampling")
+    if entry["source"] != portable_source(manifest, source):
+        raise ValueError(
+            "made from other raw files than the settings name now. "
+            "Run python scripts/acquisition/sample.py --make"
+        )
     details = entry["details"]
     fraction = _fraction(details["fraction"])
     if details["rule"] != rule:
@@ -394,9 +409,9 @@ def verify(config: SimpleNamespace, root: str | Path) -> bool:
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings containing the required raw columns for both catalogues.
+        Project settings containing the required raw columns for both catalogues and the Diffsky catalogue name.
     root : str | pathlib.Path
-        Data root containing the sample folder.
+        Data root containing the sample folder. The raw files need not be present.
 
     Returns
     -------
@@ -410,17 +425,24 @@ def verify(config: SimpleNamespace, root: str | Path) -> bool:
     """
     directory = sample_folder(root)
     complete = True
-    for name, columns, column, rule in (
-        (FLAGSHIP_NAME, config.flagship.columns, "random_index", FLAGSHIP_RULE),
+    for name, columns, column, rule, source in (
+        (
+            FLAGSHIP_NAME,
+            config.flagship.columns,
+            "random_index",
+            FLAGSHIP_RULE,
+            flagship_folder(root) / "flagship.parquet",
+        ),
         (
             DIFFSKY_NAME,
             [*config.diffsky.columns, "is_synthetic", "step"],
             "gal_id",
             DIFFSKY_RULE,
+            diffsky_folder(root, config),
         ),
     ):
         try:
-            rows = _verify_file(directory / name, columns, column, rule)
+            rows = _verify_file(directory / name, columns, column, rule, source)
         except (OSError, ValueError, KeyError, TypeError) as error:
             print(f"{name}: {error}")
             complete = False

@@ -12,6 +12,7 @@ from typing import Any
 
 import h5py
 import pandas as pd
+from photerr import LsstErrorModel
 
 from manifoldcloud.catalogue.harmonise import (
     BANDS,
@@ -35,7 +36,13 @@ from manifoldcloud.catalogue.selection import (
 )
 from manifoldcloud.catalogue.sizes import SIZE_RULE
 from manifoldcloud.core.config import load, resolve_data_root
-from manifoldcloud.core.provenance import atomic_path, command_line, record_file
+from manifoldcloud.core.provenance import (
+    atomic_path,
+    command_line,
+    portable_source,
+    record_file,
+    verified_entry,
+)
 
 PROGRAM = "scripts/catalogue/build.py"
 CHUNK_ROWS = 262_144
@@ -148,6 +155,125 @@ def read_attributes(path: str | Path) -> dict[str, Any]:
         return dict(file.attrs)
 
 
+def preparation_attributes(
+    name: str,
+    config: SimpleNamespace,
+    model: LsstErrorModel | None = None,
+) -> dict[str, Any]:
+    """Return the settings that a combined catalogue is built with.
+
+    Arguments
+    ---------
+    name : str
+        Catalogue key, flagship or diffsky.
+    config : types.SimpleNamespace
+        Photometry seed, area and selection settings.
+    model : photerr.LsstErrorModel | None, default None
+        Photometry model. None creates the Rubin Year 1 model.
+
+    Returns
+    -------
+    dict[str, Any]
+        Catalogue key, size rule, noise model, seed, batch size, seeing in arcseconds, selection limits, coefficients and area in square degrees, in the order in which they are stored.
+
+    Notes
+    -----
+    The build stores these values with the catalogue. A later command compares them with the present settings to tell whether a stored catalogue still belongs to them.
+    """
+    model = make_noise_model() if model is None else model
+    settings = {
+        key: getattr(model.params, key)
+        for key in (
+            "nYrObs",
+            "extendedType",
+            "majorCol",
+            "minorCol",
+            "sigLim",
+            "ndMode",
+            "absFlux",
+            "decorrelate",
+        )
+    }
+    a, b, c = SHAPE_COEFFICIENTS
+    return {
+        "catalogue": name,
+        "size_rule": SIZE_RULE,
+        "noise_model": {
+            "class": "photerr.LsstErrorModel",
+            **settings,
+            "renameDict": {band: f"mag_{band}" for band in BANDS},
+        },
+        "seed": getattr(config.seeds, f"noise_{name}"),
+        "batch_rows": BATCH_ROWS,
+        "seeing": seeing(model),
+        "selection": {**vars(config.selection), "year1_i": config.cuts.year1_i},
+        "coefficients": {
+            "a": a,
+            "b": b,
+            "c": c,
+            "disk_radius_factor": DISK_RADIUS_FACTOR,
+            "bulge_radius_factor": BULGE_RADIUS_FACTOR,
+            "intrinsic_shape_noise": INTRINSIC_SHAPE_NOISE,
+        },
+        "area_deg2": config.diffsky.area_deg2,
+    }
+
+
+def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Path:
+    """Return a combined catalogue after checking that it belongs to the present settings.
+
+    Arguments
+    ---------
+    name : str
+        Catalogue key, flagship or diffsky.
+    root : str | Path
+        Data root containing the combined catalogue and its manifest.
+    config : types.SimpleNamespace
+        Settings that name the raw files and hold the photometry seed, area and selection limits.
+
+    Returns
+    -------
+    Path
+        Path of the combined HDF5 catalogue.
+
+    Raises
+    ------
+    ValueError
+        The catalogue is missing, differs from its manifest record, was built from other raw files than the settings name, or was built with other settings.
+
+    Notes
+    -----
+    A combined catalogue keeps its path when the settings change, so a file built from an earlier build of Diffsky or an earlier box would otherwise be read as the present one. The check reads the file once for its checksum and makes no other use of the raw files.
+    """
+    path = catalogue_path(root, name)
+    remedy = "Run python scripts/catalogue/build.py."
+    if not path.is_file():
+        raise ValueError(f"Missing combined catalogue: {path}. {remedy}")
+    manifest = path.with_name("manifest.json")
+    entry = verified_entry(manifest, path)
+    if entry is None:
+        raise ValueError(
+            "The combined catalogue has no manifest record or differs from its "
+            f"recorded checksum: {path}. {remedy}"
+        )
+    if entry["source"] != portable_source(manifest, raw_paths(name, root, config)):
+        raise ValueError(
+            "The combined catalogue was built from other raw files than the settings "
+            f"name now: {path}. {remedy}"
+        )
+    
+    # Compare the stored settings with the present ones in their JSON form.
+    present = json.loads(json.dumps(preparation_attributes(name, config)))
+    stored = entry.get("details", {})
+    changed = [key for key, value in present.items() if stored.get(key) != value]
+    if changed:
+        raise ValueError(
+            "The combined catalogue was built with other settings "
+            f"({', '.join(changed)}): {path}. {remedy}"
+        )
+    return path
+
+
 def build_catalogue(
     name: str,
     root: str | Path,
@@ -183,46 +309,14 @@ def build_catalogue(
     table = observe(table, seed, model)
     table = select(lensing_quantities(table, model), config)
     
-    # Collect model settings and measure the selected sample.
+    # Collect the settings and measure the selected sample.
     cuts = selection_steps(table, config)
-    area_deg2 = config.diffsky.area_deg2
-    area_arcmin2 = area_deg2 * 3600
-    settings = {
-        key: getattr(model.params, key)
-        for key in (
-            "nYrObs",
-            "extendedType",
-            "majorCol",
-            "minorCol",
-            "sigLim",
-            "ndMode",
-            "absFlux",
-            "decorrelate",
-        )
-    }
-    a, b, c = SHAPE_COEFFICIENTS
+    settings = preparation_attributes(name, config, model)
+    area_arcmin2 = settings["area_deg2"] * 3600
     attributes = {
         "catalogue": name,
         "rows": len(table),
-        "size_rule": SIZE_RULE,
-        "noise_model": {
-            "class": "photerr.LsstErrorModel",
-            **settings,
-            "renameDict": {band: f"mag_{band}" for band in BANDS},
-        },
-        "seed": seed,
-        "batch_rows": BATCH_ROWS,
-        "seeing": seeing(model),
-        "selection": {**vars(config.selection), "year1_i": config.cuts.year1_i},
-        "coefficients": {
-            "a": a,
-            "b": b,
-            "c": c,
-            "disk_radius_factor": DISK_RADIUS_FACTOR,
-            "bulge_radius_factor": BULGE_RADIUS_FACTOR,
-            "intrinsic_shape_noise": INTRINSIC_SHAPE_NOISE,
-        },
-        "area_deg2": area_deg2,
+        **settings,
         "selection_steps": cuts,
         "density": cuts["shape_noise"] / area_arcmin2,
         "effective_density": effective_density(
