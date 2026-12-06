@@ -138,6 +138,8 @@ The check is offline. It recomputes every checksum and reads each shell to confi
 
 It also prints the density at original i < 25.3. No reference value is set for Diffsky, so this number is reported and not judged.
 
+The check prints the number of rows outside the Flagship 2 box as well, 897 of 9,906,507. This number is reported and not judged. Section 3 explains these rows.
+
 ## 3. Check what has been acquired
 
 ```bash
@@ -161,6 +163,23 @@ Diffsky stores the drawn merger outcome in `p_merge`. A value of 0 marks an exis
 | Satellites | 5,040,257 (35.19%) | 637,788 (6.44%) |
 | Synthetic galaxies | 0 | 6,088,243 (61.46%), all centrals |
 | Largest `p_merge` | — | 0 |
+
+### Where the rows lie
+
+The two catalogues are cut to the footprint in different ways. The Flagship 2 query keeps a galaxy when its own position lies inside the box, so every stored row is inside it. Diffsky stores a patch as a whole, with each row labelled by `lc_patch`, and its positions are not cut at the box. The stored positions are `ra_nfw` and `dec_nfw`, which place the satellites around their halo.
+
+| Diffsky rows | Outside the box | Of |
+|---|---:|---:|
+| Stored | 897 | 9,906,507 |
+| Original stage | 512 | 2,311,744 |
+| Observed stage | 513 | 2,341,971 |
+| Lensing sample | 420 | 1,703,836 |
+
+Of the 897 rows, 686 are satellites and 211 are centrals, 43 of them synthetic. Half of them lie within 0.16 arcmin of the box and the farthest lies 6.45 arcmin from it. They are 0.009% of the stored rows and about 0.02% of each stage. By the same rule, rows of the neighbouring patches can lie inside the box. They are not in the files of patch 14 and have not been counted.
+
+The combined catalogues keep these rows, as they keep every raw row, and every density divides by 32.2289 deg² for both catalogues. The stages and the cuts are those of section 5.
+
+In the combined Flagship 2 file, 21 rows lie up to 0.013 arcsec outside the box. CosmoHub returns the positions as 32-bit numbers, and these rows sit on an edge within the rounding of that precision.
 
 ## 4. A sample of the raw catalogues
 

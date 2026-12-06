@@ -32,7 +32,15 @@ CONFIG = SimpleNamespace(
         steps=[97, 100, 102],
         patch=14,
         area_deg2=2.0,
-        columns=["gal_id", "lc_patch", "lsst_i_unlensed"],
+        columns=["gal_id", "lc_patch", "ra", "dec", "lsst_i_unlensed"],
+    ),
+    flagship=SimpleNamespace(
+        box=SimpleNamespace(
+            ra_min=180.0,
+            ra_max=210.0,
+            dec_min=75.6385,
+            dec_max=80.9313,
+        ),
     ),
     cuts=SimpleNamespace(preselection_i=26.5),
 )
@@ -174,6 +182,7 @@ def _store_shell(
     *,
     labels: list[int] | None = None,
     patches: list[int] | None = None,
+    positions: list[tuple[float, float]] | None = None,
     rows: int | None = None,
     columns: list[str] | None = None,
 ) -> Path:
@@ -191,6 +200,8 @@ def _store_shell(
         Simulation step per galaxy, in row order. None uses the shell step for every row.
     patches : list[int] | None, default None
         Sky patch number per galaxy, in row order. None uses patch 14 for every row.
+    positions : list[tuple[float, float]] | None, default None
+        Right ascension and declination per galaxy in degrees, in row order. None puts every row at the middle of the box.
     rows : int | None, default None
         Row count to record in the manifest. None uses the table's row count.
     columns : list[str] | None, default None
@@ -202,6 +213,7 @@ def _store_shell(
         Path to the generated Parquet shell.
     """
     folder.mkdir(parents=True, exist_ok=True)
+    positions = [(195.0, 78.0)] * len(magnitudes) if positions is None else positions
     table = pd.DataFrame(
         {
             "gal_id": np.arange(len(magnitudes), dtype=np.int64),
@@ -210,6 +222,8 @@ def _store_shell(
                 if patches is None
                 else patches
             ),
+            "ra": np.array([ra for ra, _ in positions], dtype=np.float64),
+            "dec": np.array([dec for _, dec in positions], dtype=np.float64),
             "lsst_i_unlensed": np.array(magnitudes, dtype=np.float32),
             "is_synthetic": np.zeros(len(magnitudes), dtype=bool),
             "step": (
@@ -771,8 +785,14 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
     with pytest.raises(ValueError, match="shell 97 has not been acquired yet"):
         fetch_diffsky.verify(CONFIG, folder)
     _store_shell(folder, 97, [])  # No selected rows at the highest redshift.
-    _store_shell(folder, 100, [20.0, 25.0])
-    shell = _store_shell(folder, 102, [24.0, 26.25])
+    # One row lies beyond the upper edge in right ascension and one below the box.
+    _store_shell(folder, 100, [20.0, 25.0], positions=[(195.0, 78.0), (210.0, 78.0)])
+    shell = _store_shell(
+        folder,
+        102,
+        [24.0, 26.25],
+        positions=[(180.0, 75.6385), (195.0, 75.6)],
+    )
     with pytest.raises(
         ValueError,
         match="transmission curves have not been acquired yet",
@@ -785,6 +805,7 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
         "shells": 3,
         "rows": 4,
         "bright_rows": 3,
+        "outside_box": 2,
         "faintest_i": 26.25,
         "empty_steps": [97],
         "density": 1.5,
@@ -793,6 +814,9 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
     assert (
         "Shells: 3 of 3, 4 rows" in text
         and "Empty highest-redshift steps: [97]" in text
+    )
+    assert (
+        "Rows outside the Flagship 2 box: 2 of 4 (reported and not judged)" in text
     )
     assert text.endswith("Diffsky acquisition verified.\n")
     
@@ -830,7 +854,14 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
         (
             {
                 "magnitudes": [24.0],
-                "columns": ["gal_id", "lc_patch", "lsst_i_unlensed", "step"],
+                "columns": [
+                    "gal_id",
+                    "lc_patch",
+                    "ra",
+                    "dec",
+                    "lsst_i_unlensed",
+                    "step",
+                ],
             },
             "missing columns: is_synthetic$",
         ),

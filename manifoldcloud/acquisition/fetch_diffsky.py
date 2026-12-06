@@ -732,7 +732,7 @@ def verify(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings containing the Diffsky steps, columns, area in deg² and magnitude cut in mag.
+        Project settings containing the Diffsky steps, columns, area in deg² and magnitude cut in mag, and the bounds of the Flagship box in degrees.
     folder : pathlib.Path
         Local folder with the extracted shells, curves and manifest.
     steps : collections.abc.Iterable[int] | None, default None
@@ -741,7 +741,7 @@ def verify(
     Returns
     -------
     dict[str, int | float | list[int]]
-        Shell and galaxy counts, faintest i-band magnitude in mag and empty steps. A full check also returns bright galaxy density per deg².
+        Shell and galaxy counts, the number of rows outside the Flagship box, faintest i-band magnitude in mag and empty steps. A full check also returns bright galaxy density per deg².
 
     Raises
     ------
@@ -750,14 +750,16 @@ def verify(
 
     Notes
     -----
-    The check reads one shell at a time and makes no network requests.
+    The check reads one shell at a time and makes no network requests. A patch holds whole haloes, and the satellites of a halo near its edge can lie beyond the edge. Rows outside the Flagship box are therefore counted and reported, and they do not fail the check.
     """
     full = steps is None
     steps = list(config.diffsky.steps) if full else list(steps)
     manifest = folder / "manifest.json"
     limit = config.cuts.preselection_i
-    required = {*config.diffsky.columns, "is_synthetic", "step", "lc_patch"}
-    rows = bright = 0
+    box = config.flagship.box
+    checked = ["lsst_i_unlensed", "step", "lc_patch", "ra", "dec"]
+    required = {*config.diffsky.columns, "is_synthetic", *checked}
+    rows = bright = outside = 0
     faintest = -np.inf
     empty_steps, reference_steps = [], []
     
@@ -778,8 +780,9 @@ def verify(
             raise ValueError(
                 f"Diffsky shell {step} is missing columns: {", ".join(sorted(missing))}"
             )
-        table = shell.read(columns=["lsst_i_unlensed", "step", "lc_patch"])
+        table = shell.read(columns=checked)
         magnitudes = table.column("lsst_i_unlensed").to_numpy()
+        ra, dec = table.column("ra").to_numpy(), table.column("dec").to_numpy()
         details = entry["details"]
         if not len(magnitudes) == entry["row_count"] == details["rows_after"]:
             raise ValueError(
@@ -808,11 +811,23 @@ def verify(
             empty_steps.append(step)
         rows += len(magnitudes)
         bright += int(np.count_nonzero(magnitudes < DENSITY_CUT))
+        outside += len(magnitudes) - int(
+            np.count_nonzero(
+                (box.ra_min <= ra)
+                & (ra < box.ra_max)
+                & (box.dec_min <= dec)
+                & (dec < box.dec_max)
+            )
+        )
     
     # Report the checked rows and stop here when only a subset was requested.
     print(
         f"Shells: {len(steps)} of {len(config.diffsky.steps)}, {rows:,} rows, all within the acquisition limit i < {limit}, "
         f"faintest i = {faintest:.4f}"
+    )
+    print(
+        f"Rows outside the Flagship 2 box: {outside:,} of {rows:,} "
+        "(reported and not judged)"
     )
     if reference_steps:
         print(
@@ -822,6 +837,7 @@ def verify(
         "shells": len(steps),
         "rows": rows,
         "bright_rows": bright,
+        "outside_box": outside,
         "faintest_i": faintest,
         "empty_steps": empty_steps,
     }
