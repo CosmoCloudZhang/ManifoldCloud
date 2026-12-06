@@ -2,19 +2,19 @@
 
 Short tutorial notebooks for anyone who has the `ManifoldConda` environment.
 
-Read the notebooks in the order shown. All five notebooks use the full catalogues. Have about 8 GB of free memory before you run them.
+Read the notebooks in the order shown. All five use patches 14 and 13, which span right ascension 150° to 210° over 64.4578 deg². Have about 8 GB of free memory before you run them.
 
 | Notebook | Inputs | What it shows and measures | Measured run time |
 |---|---|---|---:|
-| [acquisition/dataset.ipynb](acquisition/dataset.ipynb) | Full raw Parquet catalogues | Describes the kinds of galaxies in each catalogue. Compares redshift, magnitude and colour after the same cuts. | 10.77 s |
-| [catalogue/harmonisation.ipynb](catalogue/harmonisation.ipynb) | Full raw Parquet and combined HDF5 catalogues | Works through flux, identifiers and galaxy sizes. Checks the row counts and photometry and compares sizes and shapes. | 14.20 s |
-| [catalogue/noise.ipynb](catalogue/noise.ipynb) | Combined HDF5 catalogues | Replays the measurements and compares magnitude errors and detection limits. Counts which galaxies enter or leave the window and measures how their colours change. | 46.19 s |
-| [catalogue/selection.ipynb](catalogue/selection.ipynb) | Combined HDF5 catalogues | Explains the cuts on the signal-to-noise ratio, the squared size ratio and the shear noise. Measures how many galaxies each cut removes and compares the resulting samples. | 23.03 s |
-| [catalogue/validation.ipynb](catalogue/validation.ipynb) | Combined HDF5 catalogues | Measures the differences at each stage and compares the samples with Rubin Year 1. Shows how the limit on the squared size ratio and the synthetic galaxies change the samples. | 21.06 s |
+| [acquisition/dataset.ipynb](acquisition/dataset.ipynb) | Full raw Parquet catalogues | Describes the kinds of galaxies in each catalogue. Compares redshift, magnitude and colour after the same cuts. | 17 s |
+| [catalogue/harmonisation.ipynb](catalogue/harmonisation.ipynb) | Full raw Parquet and combined HDF5 catalogues | Works through flux, identifiers and galaxy sizes. Checks the row counts and photometry and compares sizes and shapes. | 29 s |
+| [catalogue/noise.ipynb](catalogue/noise.ipynb) | Full raw Parquet and combined HDF5 catalogues | Replays the measurements with each patch's seed and checks them against the combined files. Compares magnitude errors and detection limits. Counts which galaxies enter or leave the window and measures how their colours change. | 116 s |
+| [catalogue/selection.ipynb](catalogue/selection.ipynb) | Combined HDF5 catalogues | Explains the cuts on the signal-to-noise ratio, the squared size ratio and the shear noise. Measures how many galaxies each cut removes and compares the resulting samples. | 44 s |
+| [catalogue/validation.ipynb](catalogue/validation.ipynb) | Combined HDF5 catalogues | Measures the differences at each stage and compares the samples with Rubin Year 1. Shows how the limit on the squared size ratio and the synthetic galaxies change the samples. | 42 s |
 
 ## The full catalogue files
 
-Check that the raw catalogues are present with `python scripts/acquisition/status.py` before running the dataset and harmonisation notebooks. Run `python scripts/catalogue/build.py` to prepare the combined files for harmonisation, noise, selection and validation.
+Check that the raw catalogues for both patches are present with `python scripts/acquisition/status.py` before running the dataset, harmonisation and noise notebooks. The dataset and harmonisation notebooks read the raw files in the configured patch order, patch 14 before patch 13. Run `python scripts/catalogue/build.py` to prepare one combined file per catalogue for harmonisation, noise, selection and validation. Each file contains both patches in the same order. [Raw folders and fetch commands](../documents/reproduce_data.md)
 
 ## The sample files
 
