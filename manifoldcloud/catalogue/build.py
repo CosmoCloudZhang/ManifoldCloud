@@ -14,6 +14,7 @@ import h5py
 import pandas as pd
 from photerr import LsstErrorModel
 
+from manifoldcloud.acquisition.fetch_flagship import check_footprint
 from manifoldcloud.catalogue.harmonise import (
     BANDS,
     CATALOGUES,
@@ -357,6 +358,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     try:
         config = load()
+        check_footprint(config)
         root = resolve_data_root(args.data_root, config)
         command = command_line(PROGRAM, argv)
         for name in CATALOGUES if args.catalogue == "both" else (args.catalogue,):

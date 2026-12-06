@@ -69,7 +69,7 @@ def raw_files(
     config = load()
     config.diffsky.steps = [487, 97]
     flagship, diffsky = raw_catalogues
-    _store_raw(flagship_folder(tmp_path), "flagship.parquet", flagship)
+    _store_raw(flagship_folder(tmp_path, config), "flagship.parquet", flagship)
     folder = diffsky_folder(tmp_path, config)
     for index, step in ((1, 487), (0, 97)):
         _store_raw(
@@ -253,6 +253,31 @@ def test_check_accepts_a_fresh_catalogue_and_names_what_went_stale(
     path.unlink()
     with pytest.raises(ValueError, match=rf"Missing combined catalogue.*{remedy}"):
         build.check_catalogue("flagship", tmp_path, config)
+
+
+def test_cli_stops_at_a_box_of_another_area(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The build writes nothing when the area of the settings is not that of the box.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    """
+    config = deepcopy(raw_files[0])
+    config.diffsky.area_deg2 = 34.3774
+    monkeypatch.setattr(build, "load", lambda: config)
+    with pytest.raises(SystemExit) as failure:
+        build.main(["--data-root", str(tmp_path)])
+    assert failure.value.code == 1
+    message = capsys.readouterr().err
+    assert len(message.splitlines()) == 1
+    assert "Both catalogues must cover the same sky" in message
+    assert not (tmp_path / "catalogue").exists()
 
 
 def test_missing_shell_leaves_no_output(

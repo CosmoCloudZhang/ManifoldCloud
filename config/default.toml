@@ -26,7 +26,7 @@ columns = [
   "log_stellar_mass", "log_sfr", "color_kind", "euclid_nisp_h",
 ]
 
-# The Flagship box is the footprint of the Diffsky patch, which lies inside the Flagship 2 octant.
+# The Flagship box is the footprint of the Diffsky patch, which lies inside the Flagship 2 octant. Its area must equal diffsky.area_deg2 to within 0.001 deg²; the fetch, the build and the validation stop if it does not. The raw Flagship 2 files are stored in a folder named after diffsky.patch.
 [flagship.box]
 ra_min = 180.0
 ra_max = 210.0

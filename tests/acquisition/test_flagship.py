@@ -5,11 +5,18 @@ import sqlite3
 import tomllib
 from collections.abc import Iterable
 from contextlib import closing
-from math import log10
+from math import log10, pi
 from pathlib import Path
 from types import SimpleNamespace
 
-from manifoldcloud.acquisition.flagship import build_count_query, build_data_query
+import pytest
+
+from manifoldcloud.acquisition.fetch_flagship import AREA_TOLERANCE
+from manifoldcloud.acquisition.flagship import (
+    box_area_deg2,
+    build_count_query,
+    build_data_query,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = "euclid_fs2_mock_dr_v1_1_phz"
@@ -89,6 +96,23 @@ def _connection(
         rows,
     )
     return connection
+
+
+def test_box_area_is_the_solid_angle_between_the_bounds() -> None:
+    """The area of a box follows from its bounds, for a mapping and for a namespace."""
+    whole_sky = {"ra_min": 0.0, "ra_max": 360.0, "dec_min": -90.0, "dec_max": 90.0}
+    assert box_area_deg2(whole_sky) == pytest.approx(4 * pi * (180 / pi) ** 2)
+    northern_cap = SimpleNamespace(ra_min=0.0, ra_max=360.0, dec_min=30.0, dec_max=90.0)
+    assert box_area_deg2(northern_cap) == pytest.approx(pi * (180 / pi) ** 2)
+    assert box_area_deg2(BOX) == pytest.approx(32.228892, abs=1e-6)
+
+
+def test_default_box_covers_the_area_of_the_settings() -> None:
+    """The box of the default settings has the area that the settings give for both catalogues."""
+    with (ROOT / "config" / "default.toml").open("rb") as source:
+        config = tomllib.load(source)
+    area = box_area_deg2(config["flagship"]["box"])
+    assert abs(area - config["diffsky"]["area_deg2"]) < AREA_TOLERANCE
 
 
 def test_box_data_query_selects_the_approved_columns() -> None:

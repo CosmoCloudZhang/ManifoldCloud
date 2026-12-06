@@ -60,20 +60,25 @@ def diffsky_status(
     }
 
 
-def flagship_status(root: str | Path) -> dict[str, Path | list[str] | int | None]:
+def flagship_status(
+    root: str | Path,
+    config: SimpleNamespace,
+) -> dict[str, Path | list[str] | int | None]:
     """Check which Flagship files match their recorded checksums.
 
     Arguments
     ---------
     root : str | pathlib.Path
         Catalogue data root.
+    config : types.SimpleNamespace
+        Project settings containing the number of the Diffsky patch that names the Flagship folder.
 
     Returns
     -------
     dict[str, pathlib.Path | list[str] | int | None]
         Raw folder, labels of verified and missing files, and the galaxy count if the catalogue verifies. None marks an unavailable count.
     """
-    folder = flagship_folder(root)
+    folder = flagship_folder(root, config)
     manifest = folder / "manifest.json"
     entries = {
         label: verified_entry(manifest, folder / name)
@@ -103,7 +108,7 @@ def report(root: str | Path, config: SimpleNamespace) -> bool:
     bool
         True when all Flagship files, Diffsky shells and transmission curves match their checksums.
     """
-    diffsky, flagship = diffsky_status(root, config), flagship_status(root)
+    diffsky, flagship = diffsky_status(root, config), flagship_status(root, config)
     print(f"Data root: {root}")
     
     # Report the Diffsky shells and curves.

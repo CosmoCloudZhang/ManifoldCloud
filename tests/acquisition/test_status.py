@@ -10,7 +10,9 @@ from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
 from manifoldcloud.core.provenance import record_file
 
-CONFIG = SimpleNamespace(diffsky=SimpleNamespace(catalogue="c_test", steps=[300, 487]))
+CONFIG = SimpleNamespace(
+    diffsky=SimpleNamespace(catalogue="c_test", patch=7, steps=[300, 487]),
+)
 
 
 def _store(folder: Path, name: str, rows: int | None) -> Path:
@@ -62,7 +64,9 @@ def test_complete_root_and_a_changed_file(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The report totals verified rows and detects a changed shell."""
-    diffsky, flagship = diffsky_folder(tmp_path, CONFIG), flagship_folder(tmp_path)
+    diffsky = diffsky_folder(tmp_path, CONFIG)
+    flagship = flagship_folder(tmp_path, CONFIG)
+    assert flagship == tmp_path / "raw" / "flagship2" / "patch_7"
     shell = _store(diffsky, "shell_300.parquet", 7)
     _store(diffsky, "shell_487.parquet", 5)
     _store(diffsky, "diffsky_c_test_transmission_curves.hdf5", None)

@@ -38,6 +38,8 @@ from manifoldcloud.core.provenance import (
 )
 
 PROGRAM = "scripts/acquisition/fetch_diffsky.py"
+# Build and patch on which the reference values below and DEPTH_REFERENCE of the validation were measured. A test compares them with the default settings, so a change of build or patch asks for new measurements.
+MEASURED_ON = ("lsst_dp2_10_22_2026", 14)
 # Rows and synthetic rows of four source shells of patch 14 before the selection, read from the server on 4 December 2026.
 REFERENCE_COUNTS = {
     487: (207, 140),

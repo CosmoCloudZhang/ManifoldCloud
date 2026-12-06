@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Iterable, Mapping
-from math import isfinite
+from math import isfinite, pi, radians, sin
 from types import SimpleNamespace
 
 I_FLUX = "lsst_i_el_model3_ext"
@@ -92,6 +92,25 @@ def _footprint(boxes: Iterable[Mapping[str, float] | SimpleNamespace]) -> str:
     if not clauses:
         raise ValueError("Supply at least one Flagship box")
     return clauses[0] if len(clauses) == 1 else "(" + "\n  OR ".join(clauses) + ")"
+
+
+def box_area_deg2(box: Mapping[str, float] | SimpleNamespace) -> float:
+    """Return the area of a sky box in square degrees.
+
+    Arguments
+    ---------
+    box : Mapping[str, float] | SimpleNamespace
+        Box with `ra_min`, `ra_max`, `dec_min` and `dec_max` in degrees.
+
+    Returns
+    -------
+    float
+        Solid angle between the two right ascensions and the two declinations, in square degrees.
+    """
+    fields = box if isinstance(box, Mapping) else vars(box)
+    width = radians(fields["ra_max"] - fields["ra_min"])
+    height = sin(radians(fields["dec_max"])) - sin(radians(fields["dec_min"]))
+    return width * height * (180 / pi) ** 2
 
 
 def build_data_query(

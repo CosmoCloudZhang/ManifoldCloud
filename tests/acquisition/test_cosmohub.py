@@ -393,6 +393,29 @@ def test_the_command_rejects_invalid_combinations_of_options(
     assert error.value.code == 2
 
 
+def test_the_command_stops_at_a_box_of_another_area(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The footprint check passes the default settings and stops the command at another area."""
+    config = load()
+    assert fetch_flagship.check_footprint(config) == pytest.approx(32.228892, abs=1e-6)
+    config.diffsky.area_deg2 = 34.3774
+    with pytest.raises(ValueError, match=r"covers 32\.2289 deg\^2.*is 34\.3774"):
+        fetch_flagship.check_footprint(config)
+    
+    # The command reports it on one line before it looks at any file or signs in.
+    monkeypatch.setattr(fetch_flagship, "load", lambda: config)
+    with pytest.raises(SystemExit) as error:
+        main(["--data-root", str(tmp_path), "--verify"], environ={})
+    assert error.value.code == 1
+    message = capsys.readouterr().err
+    assert len(message.splitlines()) == 1
+    assert "Both catalogues must cover the same sky" in message
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("missing", [False, True])
 @responses.activate
 def test_columns_compares_the_request_with_the_catalogue_metadata(
@@ -486,7 +509,7 @@ def test_a_stored_result_is_not_queried_again(
     data = tmp_path / "data"
     data.mkdir()
     config = _acquire(tmp_path, data, row, {"n_i265_kind_01": 1})
-    folder = fetch_flagship.flagship_folder(data)
+    folder = fetch_flagship.flagship_folder(data, config)
     capsys.readouterr()
     # Remove all fabricated replies so a sign-in attempt would fail.
     responses.reset()
@@ -553,7 +576,7 @@ def test_verify_compares_rows_with_the_count_query_offline(
     )
     main(["--verify", "--data-root", str(data)])
     assert "Flagship acquisition verified." in capsys.readouterr().out
-    result = fetch_flagship.verify(config, fetch_flagship.flagship_folder(data))
+    result = fetch_flagship.verify(config, fetch_flagship.flagship_folder(data, config))
     assert result["rows"] == result["bright_rows"] == 4
     assert 25.1 < result["faintest_i"] < 25.3
     
@@ -566,7 +589,7 @@ def test_verify_compares_rows_with_the_count_query_offline(
         ValueError,
         match="density differs from the reference by more than 10%",
     ):
-        fetch_flagship.verify(config, fetch_flagship.flagship_folder(data))
+        fetch_flagship.verify(config, fetch_flagship.flagship_folder(data, config))
     assert not responses.calls
 
 
@@ -613,7 +636,7 @@ def test_verify_names_the_failed_check(
         {"n_i265_kind_01": change.get("count", 2)},
     )
     with pytest.raises(ValueError, match=message):
-        fetch_flagship.verify(config, fetch_flagship.flagship_folder(data))
+        fetch_flagship.verify(config, fetch_flagship.flagship_folder(data, config))
 
 
 @responses.activate
@@ -634,7 +657,7 @@ def test_verify_ties_the_stored_sql_to_the_settings(
     data = tmp_path / "data"
     data.mkdir()
     config = _acquire(tmp_path, data, row, {"n_i265_kind_01": 1})
-    folder = fetch_flagship.flagship_folder(data)
+    folder = fetch_flagship.flagship_folder(data, config)
     monkeypatch.setattr(
         fetch_flagship,
         "REFERENCE_DENSITY",
@@ -683,7 +706,7 @@ def test_verify_tells_a_missing_file_from_a_changed_one(
     data = tmp_path / "data"
     data.mkdir()
     config = _acquire(tmp_path, data, row, {"n_i265_kind_01": 1})
-    folder = fetch_flagship.flagship_folder(data)
+    folder = fetch_flagship.flagship_folder(data, config)
     (folder / "flagship.parquet").unlink()
     with pytest.raises(ValueError, match="catalogue has not been acquired yet"):
         fetch_flagship.verify(config, folder)

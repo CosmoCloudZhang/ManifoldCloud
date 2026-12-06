@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -40,6 +41,19 @@ SOURCES = (
     "lc_cores-487.14.diffsky_gals.hdf5",
     "lc_cores-487.14.diffsky_gals.synthetic_halos.hdf5",
 )
+
+
+def test_reference_values_belong_to_the_default_settings() -> None:
+    """The recorded reference values were measured on the build and patch of the default settings."""
+    settings = SCRIPT.parents[2] / "config" / "default.toml"
+    with settings.open("rb") as source:
+        default = tomllib.load(source)["diffsky"]
+    assert (default["catalogue"], default["patch"]) == fetch_diffsky.MEASURED_ON, (
+        "Measure REFERENCE_COUNTS, REFERENCE_STEP_300_BRIGHT and FULL_SOURCE_BYTES "
+        "of the Diffsky fetch and DEPTH_REFERENCE of the validation on the new build "
+        "or patch."
+    )
+    assert f"lc_cores-487.{fetch_diffsky.MEASURED_ON[1]}." in SOURCES[0]
 
 
 def _write_source(path: Path, label: str, columns: Mapping[str, np.ndarray]) -> None:

@@ -81,7 +81,7 @@ def raw_paths(name: str, root: str | Path, config: SimpleNamespace) -> list[Path
     root : str | Path
         Data root containing the raw acquisition files.
     config : types.SimpleNamespace
-        Configuration identifying the Diffsky release and shell steps.
+        Configuration identifying the Diffsky release, patch and shell steps.
 
     Returns
     -------
@@ -94,7 +94,7 @@ def raw_paths(name: str, root: str | Path, config: SimpleNamespace) -> list[Path
         The catalogue name is unknown.
     """
     if name == "flagship":
-        return [flagship_folder(root) / "flagship.parquet"]
+        return [flagship_folder(root, config) / "flagship.parquet"]
     if name != "diffsky":
         raise ValueError(f"Unknown catalogue: {name}")
     folder = diffsky_folder(root, config)

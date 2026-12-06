@@ -8,6 +8,8 @@ Sections 1 to 3 cover the acquisition, which is complete and tested. Both catalo
 
 Create and check the environment as described in the [README](../README.md), then work from the repository root with `ManifoldConda` active.
 
+The settings write the footprint once: the Diffsky patch and its area under `[diffsky]`, and the same piece of sky as the Flagship 2 box. The Flagship 2 fetch, the build and the validation stop if the area of the box differs from `diffsky.area_deg2` by more than 0.001 deg². The folder of the raw Flagship 2 files and the text of the sample README take the patch, the build and the area from the settings. The reference values of the Diffsky fetch and of the validation were measured on `lsst_dp2_10_22_2026`, patch 14, and a test fails if the settings name another build or patch. [Default settings](../config/default.toml)
+
 Git ignores all of `outputs/`, including generated figures and tables. The default data folder, `outputs/data/`, is created on first use. To keep the data elsewhere, choose an existing folder in one of three ways; the first that is set wins:
 
 1. `--data-root /path/to/folder` on a command.

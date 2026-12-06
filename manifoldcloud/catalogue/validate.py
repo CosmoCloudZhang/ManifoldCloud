@@ -21,6 +21,7 @@ from scipy.optimize import brentq
 from speclite.filters import load_filter
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
+from manifoldcloud.acquisition.fetch_flagship import check_footprint
 from manifoldcloud.catalogue.build import check_catalogue, read_catalogue
 from manifoldcloud.catalogue.harmonise import BANDS, CATALOGUES, MAG_COLUMNS
 from manifoldcloud.catalogue.selection import (
@@ -62,7 +63,7 @@ from manifoldcloud.core.provenance import (
 )
 
 PROGRAM = "scripts/catalogue/validate.py"
-# Three shells of Diffsky lsst_dp2_10_22_2026, patch 14: redshift range, magnitude bin with the most galaxies, and the share in per cent of the galaxies in haloes at the mass floor that are brighter than the depth cut.
+# Three shells of the build and patch named by MEASURED_ON of the Diffsky fetch (lsst_dp2_10_22_2026, patch 14): redshift range, magnitude bin with the most galaxies, and the share in per cent of the galaxies in haloes at the mass floor that are brighter than the depth cut.
 DEPTH_REFERENCE = {
     442: ((0.10, 0.13), (22.5, 23.0), 71.2),
     392: ((0.24, 0.27), (24.5, 25.0), 2.9),
@@ -978,6 +979,7 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> No
     # Check that each requested combined catalogue belongs to the present settings, then measure it.
     try:
         config = load()
+        check_footprint(config)
         root = resolve_data_root(args.data_root, config)
         command = command_line(PROGRAM, argv)
         names = CATALOGUES if args.catalogue == "both" else (args.catalogue,)

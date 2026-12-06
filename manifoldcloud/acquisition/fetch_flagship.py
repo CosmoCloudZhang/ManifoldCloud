@@ -1,6 +1,6 @@
 """Acquire the Flagship counts and catalogue from CosmoHub and verify the stored rows.
 
-The script signs in to CosmoHub's web API, submits the SQL, waits for the query and downloads its Parquet result. It leaves counts.parquet, flagship.parquet, the SQL and manifest.json under raw/flagship2/patch_14/ in the data root. A result that is already stored and matches its checksum is not queried again. The e-mail and password are asked for at a prompt and are never stored.
+The script signs in to CosmoHub's web API, submits the SQL, waits for the query and downloads its Parquet result. It leaves counts.parquet, flagship.parquet, the SQL and manifest.json under raw/flagship2/patch_<number>/ in the data root, named after the Diffsky patch whose footprint the box shares. A result that is already stored and matches its checksum is not queried again. The e-mail and password are asked for at a prompt and are never stored.
 
 Run python scripts/acquisition/fetch_flagship.py with --check, --fetch, --verify or --columns. The catalogue settings supply the table, columns, footprint and magnitude cut.
 """
@@ -22,6 +22,7 @@ from manifoldcloud.acquisition.cosmohub import CosmoHubClient, CosmoHubError
 from manifoldcloud.acquisition.flagship import (
     COUNT_CUTS,
     I_FLUX,
+    box_area_deg2,
     build_count_query,
     build_data_query,
 )
@@ -55,22 +56,58 @@ PRIVATE_KEYS = {
 REFERENCE_CUT = 25.3
 REFERENCE_DENSITY = 192_700
 DENSITY_TOLERANCE = 0.10
+# Largest difference in square degrees between the area of the box and the area in the settings. The settings give the bounds of the box and the area to four decimals.
+AREA_TOLERANCE = 0.001
 
 
-def flagship_folder(root: Path | str) -> Path:
+def flagship_folder(root: Path | str, config: SimpleNamespace) -> Path:
     """Return the folder that holds the Flagship queries and their results.
 
     Arguments
     ---------
     root : Path | str
         Catalogue data root.
+    config : SimpleNamespace
+        Settings with the number of the Diffsky patch whose footprint the box shares.
 
     Returns
     -------
     Path
-        Folder of the Flagship box, named after the Diffsky patch whose footprint it shares, under the raw data directory.
+        Folder of the Flagship box, named after that patch, under the raw data directory.
     """
-    return Path(root) / "raw" / "flagship2" / "patch_14"
+    return Path(root) / "raw" / "flagship2" / f"patch_{int(config.diffsky.patch)}"
+
+
+def check_footprint(config: SimpleNamespace) -> float:
+    """Confirm that the Flagship box covers the area that the settings give for both catalogues.
+
+    Arguments
+    ---------
+    config : SimpleNamespace
+        Settings with the bounds of the Flagship box in degrees and the common area in square degrees.
+
+    Returns
+    -------
+    float
+        Area of the box in square degrees.
+
+    Raises
+    ------
+    ValueError
+        The area of the box differs from the area in the settings by more than AREA_TOLERANCE.
+
+    Notes
+    -----
+    Every density of either catalogue divides by the one area of the settings, so a box of another size would give wrong densities without any other sign.
+    """
+    area = box_area_deg2(config.flagship.box)
+    if abs(area - config.diffsky.area_deg2) > AREA_TOLERANCE:
+        raise ValueError(
+            f"The Flagship box covers {area:.4f} deg^2, but diffsky.area_deg2 is "
+            f"{config.diffsky.area_deg2}. Both catalogues must cover the same sky: "
+            "correct config/default.toml."
+        )
+    return area
 
 
 def _count_label(cut: float) -> str:
@@ -708,7 +745,8 @@ def main(
     # Check local results before opening a CosmoHub session.
     try:
         config = load()
-        folder = flagship_folder(resolve_data_root(args.data_root, config))
+        check_footprint(config)
+        folder = flagship_folder(resolve_data_root(args.data_root, config), config)
         command = command_line(PROGRAM, argv)
         if args.verify:
             verify(config, folder)

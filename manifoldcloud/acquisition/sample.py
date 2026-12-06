@@ -220,11 +220,18 @@ def _write_sample(
     pq.write_table(table.replace_schema_metadata(metadata), path, compression="zstd")
 
 
-def _readme(fraction: float, flagship_rows: int, diffsky_rows: int) -> str:
+def _readme(
+    config: SimpleNamespace,
+    fraction: float,
+    flagship_rows: int,
+    diffsky_rows: int,
+) -> str:
     """Describe the two sample files and their terms of use in Markdown.
 
     Arguments
     ---------
+    config : types.SimpleNamespace
+        Project settings with the CosmoHub catalogue number and the Diffsky build, patch and area in square degrees.
     fraction : float
         Dimensionless sampling fraction for both catalogues.
     flagship_rows : int
@@ -237,16 +244,17 @@ def _readme(fraction: float, flagship_rows: int, diffsky_rows: int) -> str:
     str
         Sample README text with the catalogue sources, sampling rules and row counts.
     """
+    diffsky = config.diffsky
     return f"""# A sample of the raw ManifoldCloud catalogues
 
 Made by `python scripts/acquisition/sample.py --make`. Each file keeps a fixed fraction ({fraction}) of the rows of the raw catalogue, chosen by a rule that gives the same rows on every machine.
 
 | File | Source | Rule | Rows |
 |---|---|---|---|
-| `{FLAGSHIP_NAME}` | Euclid Flagship 2, release 1.1, CosmoHub catalogue 353 | `{FLAGSHIP_RULE}` | {flagship_rows:,} |
-| `{DIFFSKY_NAME}` | Diffsky `lsst_dp2_10_22_2026`, patch 14 | `{DIFFSKY_RULE}` | {diffsky_rows:,} |
+| `{FLAGSHIP_NAME}` | Euclid Flagship 2, release 1.1, CosmoHub catalogue {config.flagship.catalogue} | `{FLAGSHIP_RULE}` | {flagship_rows:,} |
+| `{DIFFSKY_NAME}` | Diffsky `{diffsky.catalogue}`, patch {diffsky.patch} | `{DIFFSKY_RULE}` | {diffsky_rows:,} |
 
-Both cover the same 32.2289 deg². Check the files with `python scripts/acquisition/sample.py --verify`.
+Both cover the same {diffsky.area_deg2} deg². Check the files with `python scripts/acquisition/sample.py --verify`.
 
 ## Terms
 
@@ -271,7 +279,7 @@ def make(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings containing the Diffsky catalogue name and simulation steps.
+        Project settings containing the CosmoHub catalogue number and the Diffsky catalogue name, patch, area and simulation steps.
     root : str | pathlib.Path
         Data root containing the raw inputs and the sample output folder.
     fraction : float
@@ -286,7 +294,7 @@ def make(
     """
     fraction = _fraction(fraction)
     destination = sample_folder(root)
-    flagship = flagship_folder(root) / "flagship.parquet"
+    flagship = flagship_folder(root, config) / "flagship.parquet"
     diffsky = diffsky_folder(root, config)
     steps = list(config.diffsky.steps)
     if not steps:
@@ -339,7 +347,7 @@ def make(
         print(f"{output.name}: {sample.num_rows:,} rows")
     write_text(
         destination / "README.md",
-        _readme(fraction, flagship_sample.num_rows, diffsky_sample.num_rows),
+        _readme(config, fraction, flagship_sample.num_rows, diffsky_sample.num_rows),
     )
 
 
@@ -431,7 +439,7 @@ def verify(config: SimpleNamespace, root: str | Path) -> bool:
             config.flagship.columns,
             "random_index",
             FLAGSHIP_RULE,
-            flagship_folder(root) / "flagship.parquet",
+            flagship_folder(root, config) / "flagship.parquet",
         ),
         (
             DIFFSKY_NAME,

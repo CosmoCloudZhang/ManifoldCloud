@@ -12,7 +12,6 @@ import pytest
 from manifoldcloud.acquisition import sample
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
-from manifoldcloud.core.config import load
 from manifoldcloud.core.provenance import load_manifest, record_file
 from manifoldcloud.core.sampling import uniform_from_id
 
@@ -24,12 +23,13 @@ FLAGSHIP_COLUMNS = (
 )
 DIFFSKY_COLUMNS = ("gal_id", "ra")
 CONFIG = SimpleNamespace(
-    flagship=SimpleNamespace(columns=FLAGSHIP_COLUMNS),
+    flagship=SimpleNamespace(catalogue=7, columns=FLAGSHIP_COLUMNS),
     diffsky=SimpleNamespace(
         catalogue="c_test",
+        patch=3,
         steps=[97, 487],
         columns=DIFFSKY_COLUMNS,
-        area_deg2=32.2289,
+        area_deg2=2.5,
     ),
 )
 
@@ -83,7 +83,11 @@ def raw_files(tmp_path: Path) -> dict[str, Path]:
         metadata={b"comments": b"Someone <someone@example.org>"},
     )
     files = {
-        "flagship": _store(flagship_folder(tmp_path), "flagship.parquet", flagship)
+        "flagship": _store(
+            flagship_folder(tmp_path, CONFIG),
+            "flagship.parquet",
+            flagship,
+        )
     }
     diffsky = diffsky_folder(tmp_path, CONFIG)
     for step, identifiers in ((97, [2, 0, 1]), (487, [-1, 12345, 987654321012345])):
@@ -185,7 +189,7 @@ def test_readme_names_the_build_patch_and_area_of_the_settings(
     tmp_path: Path,
     raw_files: dict[str, Path],
 ) -> None:
-    """The sample README names the Diffsky build, patch and area of the default settings.
+    """The sample README takes the catalogue number, the Diffsky build, the patch and the area from the settings.
 
     Arguments
     ---------
@@ -194,9 +198,9 @@ def test_readme_names_the_build_patch_and_area_of_the_settings(
     """
     sample.make(CONFIG, tmp_path, 0.6, "test")
     text = (tmp_path / "sample" / "README.md").read_text(encoding="utf-8")
-    diffsky = load().diffsky
-    assert f"Diffsky `{diffsky.catalogue}`, patch {diffsky.patch} |" in text
-    assert f"Both cover the same {diffsky.area_deg2} deg²." in text
+    assert "Euclid Flagship 2, release 1.1, CosmoHub catalogue 7 |" in text
+    assert "Diffsky `c_test`, patch 3 |" in text
+    assert "Both cover the same 2.5 deg²." in text
 
 
 def test_repeated_make_has_identical_parquet_digests(
