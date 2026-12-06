@@ -1,6 +1,6 @@
 """Summarise the combined catalogues and check Diffsky's raw depth and filters.
 
-Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifest and filter curves. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots under outputs/tables and outputs/figures/data_validation with their manifests.
+Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifests of the configured patches and the filter curves. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots under outputs/tables and outputs/figures/data_validation with their manifests.
 """
 
 import argparse
@@ -20,6 +20,7 @@ from scipy.integrate import quad
 from scipy.optimize import brentq
 from speclite.filters import load_filter
 
+from manifoldcloud.acquisition.diffsky import curves_location
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import check_footprint
 from manifoldcloud.catalogue.build import check_catalogue, read_catalogue
@@ -330,7 +331,7 @@ def diffsky_depth(
     Returns
     -------
     dict[str, bool | list[dict[str, Any]]]
-        Overall pass flag and per-shell evidence, with dimensionless redshift ranges, peak bin edges in mag and differences in percentage points when available.
+        Overall pass flag and per-shell evidence, with patch number, dimensionless redshift ranges, peak bin edges in mag and differences in percentage points when available.
 
     Raises
     ------
@@ -350,6 +351,7 @@ def diffsky_depth(
         details = files.get(f"shell_{step}.parquet", {}).get("details", {})
         depth = details.get("depth")
         row = {
+            "patch": patch,
             "step": step,
             "status": "missing",
             "reference_z_range": list(reference_z),
@@ -1016,15 +1018,23 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> No
         
         # Compare Diffsky's raw depth and transmission curves with the references.
         if "diffsky" in names:
-            patch = config.diffsky.patches[0]
-            source = diffsky_folder(root, config, patch)
-            manifest = source / "manifest.json"
-            curve_file = args.curve_file or (
-                source
-                / f"diffsky_{config.diffsky.catalogue}_transmission_curves.hdf5"
+            patches = config.diffsky.patches
+            manifests = [
+                diffsky_folder(root, config, patch) / "manifest.json"
+                for patch in patches
+            ]
+            depth = [
+                diffsky_depth(load_manifest(manifest), patch)
+                for patch, manifest in zip(patches, manifests, strict=True)
+            ]
+            summary["diffsky_depth"] = {
+                "passed": all(result["passed"] for result in depth),
+                "rows": [row for result in depth for row in result["rows"]],
+            }
+            curve_file = args.curve_file or curves_location(
+                manifests[0].parent, config.diffsky.catalogue,
             )
-            inputs.extend((manifest, curve_file))
-            summary["diffsky_depth"] = diffsky_depth(load_manifest(manifest), patch)
+            inputs.extend((*manifests, curve_file))
             summary["diffsky_filter_curves"] = compare_filter_curves(curve_file)
             for row in summary["diffsky_depth"]["rows"]:
                 print(f"Diffsky depth: {row}")
@@ -1074,8 +1084,6 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> No
             )
             print(output)
         if "diffsky" in names and not summary["diffsky_depth"]["passed"]:
-            raise ValueError(
-                "Diffsky depth evidence did not meet the three-shell check"
-            )
+            raise ValueError("Diffsky depth evidence did not meet the reference checks")
     except (OSError, ValueError) as error:
         parser.exit(1, f"{' '.join(str(error).splitlines())}\n")
