@@ -838,3 +838,65 @@ At the mentor's word the following went to the Trash.
 - The lesson files for 12 December quote numbers of the September catalogues.
 - `hdf5plugin` is still installed in the mentor's environment. `conda env update -n ManifoldConda -f environment.yml --prune` removes it.
 - 897 Diffsky rows, 420 of them in the lensing sample, lie up to 6.5 arcmin outside the box of the settings. The guides do not say so.
+
+## 2026-12-06 Main branch, environment and consistency checks
+
+On 6 December 2026 the mentor asked for a review of the whole project against the present strategy: Flagship 2 as the application catalogue, Diffsky `lsst_dp2_10_22_2026` as the reference catalogue, and the common footprint of 32.2289 deg². Outside this log, no tracked file of the branch `comparison-plots` still named the September build, patch 843, the old area, the old box or the Globus address. Three things did not agree with the strategy: `main` still held the September settings, the mentor's environment held two packages that the recipe had dropped, and four places tied nothing to the settings. The mentor asked for the branch to be merged, for the environment to be updated in place and for the four places to be fixed. No setting changed, no row of either catalogue changed, and no measured number of the entries of 5 December changed. [Catalogue build](../manifoldcloud/catalogue/build.py) · [Flagship fetch](../manifoldcloud/acquisition/fetch_flagship.py) · [Diffsky fetch](../manifoldcloud/acquisition/fetch_diffsky.py) · [Reproduction guide](reproduce_data.md)
+
+### The branch
+
+`main` moved by fast-forward from `e9a22dd` to `ff82f61`, the tip of `comparison-plots`, and the project folder works on `main` from this entry on. The commits of this entry follow `ff82f61` on `main`.
+
+### The environment
+
+The mentor's environment was brought to the recipe in place, and no new environment was made. It was updated with `conda env update -n ManifoldConda -f environment.yml --prune`, the command of the README, which the mentor chose over removing the two packages by name. The change removed hdf5plugin 7.1.0, openjph 0.33.0, python-duckdb 2.0.1 and moved jupyterlab from 4.6.6 to 4.6.7, pandas from 3.1.1 to 3.1.2, pip from 26.2.2 to 26.3, qp-prob from 1.1.1 to 1.1.2. It replaced the build of scipy 1.18.1. The recipe did not change. `hdf5plugin` and `python-duckdb`, which the recipe had dropped, are no longer installed. The environment check and the full test suite passed afterwards.
+
+### Stored files are checked against the settings
+
+A combined catalogue and a sample keep their paths when the settings change, while the folders of the raw files are renamed. A copy that still held the combined files or the samples of the September build would have read them as the present ones, with the present area. The validation and the four catalogue notebooks now call `check_catalogue` before they read a combined file. The file must match the checksum in its manifest, its recorded sources must be the raw files that the settings name, and its recorded settings for the noise, the seed, the selection and the area must equal the present ones. `sample.py --verify` compares the recorded source of each sample with the present raw folders and needs no raw file for it. The check reads the manifest, so the HDF5 files did not change.
+
+### The footprint is written once
+
+The folder of the raw Flagship 2 files is named after `diffsky.patch`, and the sample README takes the build, the patch and the area from the settings. The Flagship 2 fetch, the build and the validation stop if the area of the box differs from `diffsky.area_deg2` by more than 0.001 deg². The bounds of the box give 32.228892 deg², against 32.2289 in the settings. The reference values of the Diffsky fetch and the depth references of the validation stay in the code as measurements of `lsst_dp2_10_22_2026`, patch 14, and a test fails if the default settings name another build or patch.
+
+### The rows outside the box
+
+The Flagship 2 query keeps a galaxy whose own position lies in the box. Diffsky stores a patch as a whole, and its stored positions place the satellites around their halo.
+
+| Diffsky rows | Outside the box | Of |
+|---|---:|---:|
+| Stored | 897 | 9,906,507 |
+| Original stage | 512 | 2,311,744 |
+| Observed stage | 513 | 2,341,971 |
+| Lensing sample | 420 | 1,703,836 |
+
+Of the 897 rows, 686 are satellites and 211 are centrals. Half of them lie within 0.16 arcmin of the box and the farthest lies 6.45 arcmin from it. The catalogues keep these rows, and both keep the one area of the settings. `fetch_diffsky.py --verify` prints their number and does not judge it. In the combined Flagship 2 file, 21 rows lie up to 0.013 arcsec outside the box, within the rounding of the 32-bit positions that CosmoHub returns.
+
+### The roles
+
+The README, the reproduction guide and the settings now say that Diffsky is the reference catalogue and Flagship 2 the application catalogue. The README also tells the reference catalogue apart from the mentor's reference preparation and from the Rubin Year 1 reference. The notebooks do not state the roles.
+
+### Checks
+
+The full test suite passed 185 cases with two deselected. Eight cases are new: three for the check of stored files, four for the footprint and one for the tie between the reference values and the settings. Ruff reported no finding and the style report counted 61 long code lines.
+
+In that environment and with the new code, the samples, the combined catalogues and the validation were made again, and each file has the SHA-256 that it had on 5 December.
+
+| File | SHA-256 |
+|---|---|
+| `flagship_sample.parquet` | `89c80337233e170cef4a2513d93656ec64c0e2df89e8535dd4edf968fa32778d` |
+| `diffsky_sample.parquet` | `a759c9593426cfafb92c76909a3dbba66d2be70d0199f83d0257c136e6101318` |
+| `flagship.hdf5` | `160af9bfe410840afca5d6827d17caca3d179efaae903235e5b94f6e9e38c29a` |
+| `diffsky.hdf5` | `cd3a4360022ee835987267f977d25444c1096affadfbf63489d60929c5137e89` |
+| `data_validation_summary.json` | `4ed774dda102fdf0a243bf46aafbbf994f866f3860faf8103eddeca6210377be` |
+
+The ten validation figures are unchanged as well, byte for byte. All five notebooks ran to the end, and their printed text and figures are those of 5 December.
+
+### Left open
+
+- The mentor has not yet decided whether the author's folder is an acceptable source for the student's project, or whether to ask the author or DESC first.
+- A student who syncs with `main` must update the environment with `conda env update -n ManifoldConda -f environment.yml --prune` and fetch both catalogues again. The new checks name any sample or combined file that is left from the September catalogues.
+- The lesson files for 12 December quote numbers of the September catalogues.
+- Several packages of the recipe carry no version, among them `matplotlib`, `fsspec`, `aiohttp` and `requests`, so a later update of the environment can move them.
+- Rows of the neighbouring Diffsky patches can lie inside the box. They are not in the files of patch 14 and have not been counted.
+- The notebooks do not state the roles of the two catalogues.
