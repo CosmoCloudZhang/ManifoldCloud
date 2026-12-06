@@ -1,6 +1,6 @@
 # Acquire and reproduce the ManifoldCloud data
 
-The catalogues are Euclid Flagship 2, release 1.1 (CosmoHub catalogue 353), and Diffsky `lsst_dp2_10_22_2026`, patch 14. Both cover the same 32.2289 deg² of sky, at right ascension 180° to 210° and declination 75.6385° to 80.9313°.
+The catalogues are Euclid Flagship 2, release 1.1 (CosmoHub catalogue 353), and Diffsky `lsst_dp2_10_22_2026`, patch 14. Both cover the same 32.2289 deg² of sky, at right ascension 180° to 210° and declination 75.6385° to 80.9313°. Diffsky is the reference catalogue of the project and Flagship 2 is the application catalogue. Every command of this guide treats the two in the same way, and the roles matter only for the analysis that follows.
 
 Sections 1 to 3 cover the acquisition, which is complete and tested. Both catalogues were acquired this way on 5 December 2026. Section 4 makes a sample of the raw rows. Section 5 runs the mentor's reference preparation on the full catalogues. Students write their own conversion and check it against the reference.
 

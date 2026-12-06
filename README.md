@@ -1,8 +1,10 @@
 # ManifoldCloud
 
-ManifoldCloud supports a mentored student research project on photometric-redshift calibration for the Rubin Observatory Legacy Survey of Space and Time. The project asks how a map of galaxy colours learned on one simulated sky behaves on a different simulation. The mentor's reference catalogue preparation ran on the full Flagship 2 and Diffsky catalogues on 5 December 2026. Students write their own conversion and check it against this reference.
+ManifoldCloud supports a mentored student research project on photometric-redshift calibration for the Rubin Observatory Legacy Survey of Space and Time. The project asks how a map of galaxy colours learned on one simulated sky behaves on a different simulation. Diffsky is the reference catalogue, on which the relation between colour and redshift is learned. Euclid Flagship 2 is the application catalogue, to which the learned relation is transferred and on which the transfer is tested. The mentor's reference catalogue preparation ran on the full Flagship 2 and Diffsky catalogues on 5 December 2026. Students write their own conversion and check it against this reference.
 
 This repository holds the shared conda environment, the code that acquires the two simulated catalogues and the reference preparation. The students develop the analysis that follows.
+
+The word "reference" has three uses here. The reference catalogue is always Diffsky. The mentor's reference preparation is the mentor's version of the catalogue code, which runs on both catalogues. The Rubin Year 1 reference is the source sample that the survey expects after one year, with which the validation compares both lensing samples.
 
 ## Status
 
@@ -116,10 +118,10 @@ To keep data elsewhere, pass `--data-root`, set `MANIFOLDCLOUD_DATA_ROOT`, or co
 
 ## Data sources
 
-- **Euclid Flagship 2** mock galaxy catalogue, release 1.1, served by [CosmoHub](https://cosmohub.pic.es) as catalogue 353.
-- **Diffsky** synthetic galaxy catalogue `lsst_dp2_10_22_2026`, patch 14, read from its author's folder on the [NERSC portal](https://portal.nersc.gov/cfs/hacc/aphearin/diffsky_data/lsst_dp2_10_22_2026/).
+- **Euclid Flagship 2** mock galaxy catalogue, release 1.1, served by [CosmoHub](https://cosmohub.pic.es) as catalogue 353. It is the application catalogue.
+- **Diffsky** synthetic galaxy catalogue `lsst_dp2_10_22_2026`, patch 14, read from its author's folder on the [NERSC portal](https://portal.nersc.gov/cfs/hacc/aphearin/diffsky_data/lsst_dp2_10_22_2026/). It is the reference catalogue.
 
-Both are used over the same 32.2289 deg² of sky, at right ascension 180° to 210° and declination 75.6385° to 80.9313°. The catalogues belong to their providers and carry their own terms of use and citation requirements. Check those terms before sharing any file derived from them.
+Both are used over the same 32.2289 deg² of sky, at right ascension 180° to 210° and declination 75.6385° to 80.9313°. The [decisions log](documents/decisions_log.md) records why the roles and the build were chosen. The catalogues belong to their providers and carry their own terms of use and citation requirements. Check those terms before sharing any file derived from them.
 
 ## Tools this project builds on
 

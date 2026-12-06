@@ -1,3 +1,4 @@
+# Diffsky is the reference catalogue: the relation between colour and redshift is learned on it.
 [diffsky]
 catalogue = "lsst_dp2_10_22_2026"
 location = "https://portal.nersc.gov/cfs/hacc/aphearin/diffsky_data/lsst_dp2_10_22_2026/"
@@ -14,6 +15,7 @@ columns = [
   "p_merge", "bulge_to_total", "logsm_obs", "logssfr_obs", "logmp_obs",
 ]
 
+# Flagship 2 is the application catalogue: the learned relation is transferred to it.
 [flagship]
 catalogue = 353
 table = "euclid_fs2_mock_dr_v1_1_phz"
