@@ -21,7 +21,7 @@ from manifoldcloud.core.sampling import uniform_from_id
 CATALOGUES = ("flagship", "diffsky")
 BANDS = tuple("ugrizy")
 MAG_COLUMNS = [f"mag_{band}" for band in BANDS]
-_PROVIDER_IDS = {"flagship": ("halo_id", "galaxy_id"), "diffsky": ("gal_id",)}
+PROVIDER_IDS = {"flagship": ("halo_id", "galaxy_id"), "diffsky": ("gal_id",)}
 _COMMON_COLUMNS = {
     "ra": np.float64,
     "dec": np.float64,
@@ -66,12 +66,17 @@ def harmonised_columns(name: str) -> dict[str, type[np.generic]]:
         raise ValueError(f"Unknown catalogue: {name}")
     return {
         "id": np.int64,
-        **dict.fromkeys(_PROVIDER_IDS[name], np.int64),
+        **dict.fromkeys(PROVIDER_IDS[name], np.int64),
         **_COMMON_COLUMNS,
     }
 
 
-def raw_paths(name: str, root: str | Path, config: SimpleNamespace) -> list[Path]:
+def raw_paths(
+    name: str,
+    root: str | Path,
+    config: SimpleNamespace,
+    patch: int | None = None,
+) -> list[Path]:
     """Return the raw Parquet paths in the configured patch order.
 
     Arguments
@@ -82,6 +87,8 @@ def raw_paths(name: str, root: str | Path, config: SimpleNamespace) -> list[Path
         Data root containing the raw acquisition files.
     config : types.SimpleNamespace
         Configuration identifying the Diffsky release, patches and shell steps.
+    patch : int | None, default None
+        Configured patch to list. None includes every patch in settings order.
 
     Returns
     -------
@@ -91,22 +98,31 @@ def raw_paths(name: str, root: str | Path, config: SimpleNamespace) -> list[Path
     Raises
     ------
     ValueError
-        The catalogue name is unknown.
+        The catalogue name is unknown or the patch is absent from the settings.
     """
+    if name not in CATALOGUES:
+        raise ValueError(f"Unknown catalogue: {name}")
+    configured = config.diffsky.patches
+    if patch is not None and patch not in configured:
+        raise ValueError(f"Patch {patch} is not in the settings.")
+    patches = configured if patch is None else [patch]
     if name == "flagship":
         return [
-            flagship_folder(root, config, patch) / "flagship.parquet"
-            for patch in config.diffsky.patches
+            flagship_folder(root, config, number) / "flagship.parquet"
+            for number in patches
         ]
-    if name != "diffsky":
-        raise ValueError(f"Unknown catalogue: {name}")
     steps = sorted(config.diffsky.steps)
-    folders = [diffsky_folder(root, config, patch) for patch in config.diffsky.patches]
+    folders = [diffsky_folder(root, config, number) for number in patches]
     return [folder / f"shell_{step}.parquet" for folder in folders for step in steps]
 
 
-def read_raw(name: str, root: str | Path, config: SimpleNamespace) -> pd.DataFrame:
-    """Read every row of a catalogue from its manifest-verified sources.
+def read_raw(
+    name: str,
+    root: str | Path,
+    config: SimpleNamespace,
+    patch: int | None = None,
+) -> pd.DataFrame:
+    """Read every row of the requested patches from manifest-verified sources.
 
     Arguments
     ---------
@@ -116,6 +132,8 @@ def read_raw(name: str, root: str | Path, config: SimpleNamespace) -> pd.DataFra
         Data root containing the raw acquisition files.
     config : types.SimpleNamespace
         Configuration identifying the Diffsky release, patches and shell steps.
+    patch : int | None, default None
+        Configured patch to read. None reads every patch in settings order.
 
     Returns
     -------
@@ -125,9 +143,9 @@ def read_raw(name: str, root: str | Path, config: SimpleNamespace) -> pd.DataFra
     Raises
     ------
     ValueError
-        The catalogue name is unknown or a raw file fails checksum verification.
+        The catalogue name is unknown, the patch is absent from the settings or a raw file fails checksum verification.
     """
-    paths = raw_paths(name, root, config)
+    paths = raw_paths(name, root, config, patch)
     for path in paths:
         if verified_entry(path.with_name("manifest.json"), path) is None:
             raise ValueError(
@@ -362,7 +380,7 @@ def validate_harmonised(table: pd.DataFrame, name: str) -> None:
     # Check both internal row IDs and the provider IDs for duplicates.
     if not table["id"].is_unique:
         raise ValueError("Harmonised id values must be distinct")
-    identifiers = list(_PROVIDER_IDS[name])
+    identifiers = list(PROVIDER_IDS[name])
     if table.duplicated(identifiers).any():
         raise ValueError(
             f"Harmonised {', '.join(identifiers)} identifiers must be distinct"

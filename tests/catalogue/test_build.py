@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from math import asin, degrees, radians, sin
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,7 +13,7 @@ import pytest
 import tables_io
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
-from manifoldcloud.acquisition.fetch_flagship import flagship_folder
+from manifoldcloud.acquisition.fetch_flagship import check_footprint, flagship_folder
 from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
 from manifoldcloud.catalogue import build
 from manifoldcloud.catalogue.harmonise import raw_paths, read_raw
@@ -84,8 +85,45 @@ def raw_files(
     return config, raw_catalogues
 
 
+@pytest.fixture
+def two_patch_files(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+) -> SimpleNamespace:
+    """Store a second patch with its own provider identifiers and positions.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and verified fabricated raw rows of patch 14.
+
+    Returns
+    -------
+    SimpleNamespace
+        Settings for the two verified patches in the temporary data root.
+    """
+    config = deepcopy(raw_files[0])
+    config.diffsky.patches.append(13)
+    config.diffsky.area_deg2 *= 2
+    flagship, diffsky = raw_files[1]
+    _store_raw(
+        flagship_folder(tmp_path, config, 13),
+        "flagship.parquet",
+        flagship.assign(halo_id=[43, 2**60 + 1], ra_gal=[165.0, 165.2]),
+    )
+    folder = diffsky_folder(tmp_path, config, 13)
+    diffsky = diffsky.assign(gal_id=[-5, 2**60 + 1], ra=[165.0, 165.2], lc_patch=13)
+    for index, step in ((1, 487), (0, 97)):
+        _store_raw(
+            folder,
+            f"shell_{step}.parquet",
+            diffsky.iloc[[index]].assign(step=step),
+        )
+    return config
+
+
 def test_raw_paths_and_rows_follow_patch_then_shell_order(tmp_path: Path) -> None:
-    """The raw reader uses the settings' patch order and ascending shell steps."""
+    """The raw reader follows the patch and shell order or selects one patch."""
     config = load()
     config.diffsky.steps = [487, 97]
     flagship = tmp_path / "raw" / "flagship2"
@@ -113,6 +151,20 @@ def test_raw_paths_and_rows_follow_patch_then_shell_order(tmp_path: Path) -> Non
     assert read_raw("flagship", tmp_path, config)["row"].tolist() == [14, 13]
     assert read_raw("diffsky", tmp_path, config)["row"].tolist() == [
         14097, 14487, 13097, 13487,
+    ]
+    
+    # Read the second patch alone and reject a patch that the settings do not name.
+    for name in expected:
+        patch_paths = [
+            path for path in expected[name] if path.parent.name == "patch_13"
+        ]
+        assert raw_paths(name, tmp_path, config, patch=13) == patch_paths
+        for operation in (raw_paths, read_raw):
+            with pytest.raises(ValueError, match="Patch 12 is not in the settings"):
+                operation(name, tmp_path, config, patch=12)
+    assert read_raw("flagship", tmp_path, config, patch=13)["row"].tolist() == [13]
+    assert read_raw("diffsky", tmp_path, config, patch=13)["row"].tolist() == [
+        13097, 13487,
     ]
 
 
@@ -193,6 +245,7 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
         table = build.read_catalogue(path)
         expected_types = {
             "id": np.int64,
+            "patch": np.int16,
             **dict.fromkeys(identifiers, np.int64),
             **SCHEMA_FIELDS,
             **{
@@ -207,6 +260,7 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
         }
         assert table.dtypes.to_dict() == expected_types
         np.testing.assert_array_equal(table["id"], [0, 1])
+        np.testing.assert_array_equal(table["patch"], [14, 14])
         for column in identifiers:
             np.testing.assert_array_equal(table[column], original[column])
         assert set(tables_io.read(str(path))) == set(table.columns)
@@ -215,7 +269,10 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
         assert attrs["catalogue"] == name
         assert attrs["rows"] == len(original)
         assert attrs["size_rule"] == "flux_weighted_quadrature"
-        assert attrs["seed"] == getattr(config.seeds.patch_14, f"noise_{name}")
+        assert json.loads(attrs["patch_order"]) == [14]
+        assert json.loads(attrs["seeds"]) == {
+            "14": getattr(config.seeds.patch_14, f"noise_{name}"),
+        }
         assert attrs["batch_rows"] == 250_000
         assert attrs["area_deg2"] == pytest.approx(config.diffsky.area_deg2)
         for attribute in (
@@ -228,9 +285,10 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
             assert isinstance(json.loads(attrs[attribute]), dict)
         selection_steps = json.loads(attrs["selection_steps"])
         assert selection_steps["shape_noise"] == table["sample"].sum()
-        area = box_area_deg2(flagship_box(config, 14))
+        area = config.diffsky.area_deg2
         assert attrs["density"] == table["sample"].sum() / (area * 3600)
         assert 0.0 <= attrs["effective_density"] <= attrs["density"]
+        assert f"  patch 14: 2 rows, {table['sample'].sum()} sample rows" in printed
         entry = verified_entry(manifest, path)
         assert entry["row_count"] == len(original)
         digests[name] = entry["sha256"]
@@ -241,11 +299,11 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
         assert sha256(build.catalogue_path(tmp_path, name)) == digest
 
 
-def test_build_reads_the_seed_and_area_of_patch_13(
+def test_build_reads_the_seed_and_configured_area_of_patch_13(
     tmp_path: Path,
     raw_catalogues: tuple[pd.DataFrame, pd.DataFrame],
 ) -> None:
-    """A patch 13 build uses its seed and the precise area of its box.
+    """A patch 13 build uses its seed and the configured area.
 
     Arguments
     ---------
@@ -258,16 +316,212 @@ def test_build_reads_the_seed_and_area_of_patch_13(
     flagship = raw_catalogues[0].assign(ra_gal=[165.0, 165.2])
     _store_raw(flagship_folder(tmp_path, config, 13), "flagship.parquet", flagship)
     attrs = build.build_catalogue("flagship", tmp_path, config, command="test patch 13")
-    assert attrs["seed"] == 44
-    area = box_area_deg2(config.flagship.boxes.patch_13)
-    assert attrs["density"] == attrs["selection_steps"]["shape_noise"] / (area * 3600)
+    assert attrs["seeds"] == {"13": 44}
+    area = config.diffsky.area_deg2 * 3600
+    assert attrs["density"] == attrs["selection_steps"]["shape_noise"] / area
 
 
-def test_build_requires_single_patch_settings(tmp_path: Path) -> None:
-    """The one-patch build refuses to publish a catalogue using mixed patches."""
-    with pytest.raises(ValueError, match="requires settings for one patch"):
-        build.build_catalogue("flagship", tmp_path, load(), command="test two patches")
-    assert not (tmp_path / "catalogue").exists()
+@pytest.mark.parametrize(
+    "name, identifiers",
+    [("flagship", ("halo_id", "galaxy_id")), ("diffsky", ("gal_id",))],
+)
+def test_combined_catalogue_keeps_patch_order_and_first_patch_values(
+    tmp_path: Path,
+    two_patch_files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    identifiers: tuple[str, ...],
+) -> None:
+    """The combined file appends patch 13 and keeps every value of patch 14.
+
+    Arguments
+    ---------
+    two_patch_files : SimpleNamespace
+        Settings for two patches of fabricated raw files.
+    name : str
+        Catalogue key, flagship or diffsky.
+    identifiers : tuple[str, ...]
+        Provider identifier columns in the raw and combined files.
+    """
+    config = two_patch_files
+    single = deepcopy(config)
+    single.diffsky.patches = [14]
+    single.diffsky.area_deg2 /= 2
+    initial = build.build_catalogue(name, tmp_path, single, command="test first patch")
+    path = build.catalogue_path(tmp_path, name)
+    first = build.read_catalogue(path)
+    with pytest.raises(ValueError, match="other raw files"):
+        build.check_catalogue(name, tmp_path, config)
+    
+    # Build through the CLI and check the appended rows and recorded patch counts.
+    monkeypatch.setattr(build, "load", lambda: config)
+    build.main(["--data-root", str(tmp_path), "--catalogue", name])
+    printed = capsys.readouterr().out
+    table = build.read_catalogue(path)
+    assert table.columns[:2].tolist() == ["id", "patch"]
+    assert table["patch"].dtype == np.int16
+    np.testing.assert_array_equal(table["id"], np.arange(4))
+    np.testing.assert_array_equal(table["patch"], [14, 14, 13, 13])
+    pd.testing.assert_frame_equal(table.iloc[:len(first)], first, check_exact=True)
+    second = read_raw(name, tmp_path, config, patch=13)
+    for identifier in identifiers:
+        np.testing.assert_array_equal(
+            table[identifier].iloc[len(first):],
+            second[identifier],
+        )
+    
+    attrs = build.read_attributes(path)
+    assert json.loads(attrs["patch_order"]) == [14, 13]
+    assert json.loads(attrs["seeds"]) == {
+        str(patch): getattr(getattr(config.seeds, f"patch_{patch}"), f"noise_{name}")
+        for patch in config.diffsky.patches
+    }
+    patches = json.loads(attrs["patches"])
+    assert list(patches) == ["14", "13"]
+    assert patches["14"] == initial["patches"]["14"]
+    totals = json.loads(attrs["selection_steps"])
+    assert len(totals) == 5
+    for cut, count in totals.items():
+        assert count == sum(data["selection_steps"][cut] for data in patches.values())
+    for patch, data in patches.items():
+        rows = table.loc[table["patch"] == int(patch), "sample"]
+        assert data["rows"] == len(rows)
+        assert data["selection_steps"]["shape_noise"] == rows.sum()
+        assert f"  patch {patch}: {len(rows)} rows, {rows.sum()} sample rows" in printed
+    assert build.check_catalogue(name, tmp_path, config) == path
+
+
+@pytest.mark.parametrize(
+    "name, identifiers",
+    [("flagship", ("halo_id", "galaxy_id")), ("diffsky", ("gal_id",))],
+)
+def test_cross_patch_identifier_leaves_earlier_catalogue_in_place(
+    tmp_path: Path,
+    two_patch_files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    identifiers: tuple[str, ...],
+) -> None:
+    """A provider ID repeated across patches gives one error and keeps the earlier file.
+
+    Arguments
+    ---------
+    two_patch_files : SimpleNamespace
+        Settings for two patches of fabricated raw files.
+    name : str
+        Catalogue key, flagship or diffsky.
+    identifiers : tuple[str, ...]
+        Columns jointly identifying a provider row.
+    """
+    config = two_patch_files
+    build.build_catalogue(name, tmp_path, config, command="test before duplicate")
+    path = build.catalogue_path(tmp_path, name)
+    digest = sha256(path)
+    manifest = path.with_name("manifest.json")
+    earlier_manifest = manifest.read_bytes()
+    
+    # Copy one identifier from patch 14 into the first raw file of patch 13.
+    first = read_raw(name, tmp_path, config, patch=14)
+    raw_path = raw_paths(name, tmp_path, config, patch=13)[0]
+    repeated = pd.read_parquet(raw_path)
+    for column in identifiers:
+        repeated.loc[repeated.index[0], column] = first[column].iloc[0]
+    _store_raw(raw_path.parent, raw_path.name, repeated)
+    monkeypatch.setattr(build, "load", lambda: config)
+    with pytest.raises(SystemExit) as failure:
+        build.main(["--data-root", str(tmp_path), "--catalogue", name])
+    assert failure.value.code == 1
+    message = capsys.readouterr().err
+    assert len(message.splitlines()) == 1
+    assert "identifiers occur in more than one patch" in message
+    assert sha256(path) == digest
+    assert manifest.read_bytes() == earlier_manifest
+
+
+def test_build_appends_each_patch_before_reading_the_next(
+    tmp_path: Path,
+    two_patch_files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The build reads each patch only after the previous HDF5 append completes.
+
+    Arguments
+    ---------
+    two_patch_files : SimpleNamespace
+        Settings for two patches of fabricated raw files.
+    """
+    events: list[tuple[str, int]] = []
+    append = build._append_rows
+    
+    def record_read(
+        name: str,
+        root: str | Path,
+        config: SimpleNamespace,
+        patch: int | None = None,
+    ) -> pd.DataFrame:
+        """Record each read and return the actual raw rows of that patch."""
+        assert patch is not None
+        events.append(("read", patch))
+        return read_raw(name, root, config, patch=patch)
+    
+    def record_append(file: h5py.File, table: pd.DataFrame, offset: int) -> None:
+        """Record the completed append after checking the new dataset slice."""
+        append(file, table, offset)
+        patch = int(table["patch"].iloc[0])
+        assert file["patch"][offset:].tolist() == [patch] * len(table)
+        events.append(("append", patch))
+    
+    monkeypatch.setattr(build, "read_raw", record_read)
+    monkeypatch.setattr(build, "_append_rows", record_append)
+    build.build_catalogue("flagship", tmp_path, two_patch_files, command="test append")
+    assert events == [("read", 14), ("append", 14), ("read", 13), ("append", 13)]
+
+
+def test_patch_densities_use_the_configured_area_per_patch(
+    tmp_path: Path,
+    two_patch_files: SimpleNamespace,
+) -> None:
+    """The stored densities divide by the configured area even when box areas differ.
+
+    Arguments
+    ---------
+    two_patch_files : SimpleNamespace
+        Settings for two patches of fabricated raw files.
+    """
+    config = two_patch_files
+    config.diffsky.area_deg2 = 2.0
+    fluxes = [f"lsst_{band}_el_model3_ext" for band in "ugrizy"]
+    for patch in config.diffsky.patches:
+        box = flagship_box(config, patch)
+        box.ra_min = 195.0 if patch == 14 else 165.0
+        box.ra_max = box.ra_min + 1.0
+        box.dec_min = 78.0
+        box.dec_max = degrees(asin(sin(radians(box.dec_min)) + radians(1.0004)))
+        assert box_area_deg2(box) == pytest.approx(1.0004, abs=1e-12)
+        raw = read_raw("flagship", tmp_path, config, patch=patch)
+        raw[fluxes] *= 100
+        folder = flagship_folder(tmp_path, config, patch)
+        _store_raw(folder, "flagship.parquet", raw)
+    assert check_footprint(config) == pytest.approx(2.0008, abs=1e-12)
+    
+    # Use bright rows so the area choice is observable in each patch's density.
+    attrs = build.build_catalogue("flagship", tmp_path, config, command="test density")
+    table = build.read_catalogue(build.catalogue_path(tmp_path, "flagship"))
+    for patch, data in attrs["patches"].items():
+        selected = table["sample"] & (table["patch"] == int(patch))
+        noise = table.loc[selected, "shape_noise"]
+        assert len(noise) > 0
+        assert data["density"] == len(noise) / 3600
+        weights = 0.26**2 / (0.26**2 + noise.to_numpy(dtype=np.float64)**2)
+        density = weights.sum() / 3600
+        assert data["effective_density"] == pytest.approx(density, rel=1e-12)
+    assert attrs["density"] == table["sample"].sum() / 7200
+    assert attrs["effective_density"] == pytest.approx(
+        sum(data["effective_density"] for data in attrs["patches"].values()) / 2,
+        rel=1e-12,
+    )
 
 
 def test_check_accepts_a_fresh_catalogue_and_names_what_went_stale(
@@ -296,7 +550,7 @@ def test_check_accepts_a_fresh_catalogue_and_names_what_went_stale(
     changed = deepcopy(config)
     changed.seeds.patch_14.noise_diffsky = 7
     changed.diffsky.area_deg2 = 34.3774
-    with pytest.raises(ValueError, match=r"other settings \(seed, area_deg2\)"):
+    with pytest.raises(ValueError, match=r"other settings \(seeds, area_deg2\)"):
         build.check_catalogue("diffsky", tmp_path, changed)
     
     # Another Diffsky build names other raw files for Diffsky alone.

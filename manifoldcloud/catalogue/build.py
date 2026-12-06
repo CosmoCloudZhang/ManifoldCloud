@@ -5,20 +5,22 @@ Run python scripts/catalogue/build.py with the verified raw Parquet catalogues a
 
 import argparse
 import json
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import h5py
+import numpy as np
 import pandas as pd
 from photerr import LsstErrorModel
 
 from manifoldcloud.acquisition.fetch_flagship import check_footprint
-from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
 from manifoldcloud.catalogue.harmonise import (
     BANDS,
     CATALOGUES,
+    PROVIDER_IDS,
     harmonise,
     raw_paths,
     read_raw,
@@ -75,6 +77,56 @@ def catalogue_path(root: str | Path, name: str) -> Path:
     return Path(root) / "catalogue" / f"{name}.hdf5"
 
 
+def _append_rows(file: h5py.File, table: pd.DataFrame, offset: int) -> None:
+    """Append prepared rows to the compressed datasets in column order.
+
+    Arguments
+    ---------
+    file : h5py.File
+        Open HDF5 file receiving the catalogue datasets.
+    table : pandas.DataFrame
+        Prepared rows of one patch in storage order.
+    offset : int
+        Number of rows already written to the file.
+    """
+    stop = offset + len(table)
+    for column in table.columns:
+        values = table[column].to_numpy()
+        if column in file:
+            dataset = file[column]
+            dataset.resize((stop,))
+            dataset[offset:stop] = values
+        else:
+            file.create_dataset(
+                column,
+                data=values,
+                chunks=(CHUNK_ROWS,),
+                maxshape=(None,),
+                compression="gzip",
+                compression_opts=4,
+                shuffle=True,
+                track_times=False,
+            )
+
+
+def _write_attributes(file: h5py.File, attributes: dict[str, Any]) -> None:
+    """Write preparation and selection metadata at the HDF5 root.
+
+    Arguments
+    ---------
+    file : h5py.File
+        Open HDF5 file receiving the metadata.
+    attributes : dict[str, Any]
+        Attribute values, with lists and dictionaries encoded as JSON text.
+    """
+    for key, value in attributes.items():
+        file.attrs[key] = (
+            json.dumps(value, allow_nan=False)
+            if isinstance(value, (dict, list))
+            else value
+        )
+
+
 def write_catalogue(
     path: str | Path,
     table: pd.DataFrame,
@@ -95,25 +147,8 @@ def write_catalogue(
         atomic_path(path) as part,
         h5py.File(part, "w", track_order=True, track_times=False) as file,
     ):
-        for column in table.columns:
-            file.create_dataset(
-                column,
-                data=table[column].to_numpy(),
-                chunks=(CHUNK_ROWS,),
-                maxshape=(max(len(table), CHUNK_ROWS),),
-                compression="gzip",
-                compression_opts=4,
-                shuffle=True,
-                track_times=False,
-            )
-        
-        # Record the preparation and selection metadata at the root.
-        for key, value in attributes.items():
-            file.attrs[key] = (
-                json.dumps(value, allow_nan=False)
-                if isinstance(value, (dict, list))
-                else value
-            )
+        _append_rows(file, table, 0)
+        _write_attributes(file, attributes)
 
 
 def read_catalogue(
@@ -169,22 +204,22 @@ def preparation_attributes(
     name : str
         Catalogue key, flagship or diffsky.
     config : types.SimpleNamespace
-        Patch, photometry seed, area and selection settings.
+        Patches, photometry seeds, area and selection settings.
     model : photerr.LsstErrorModel | None, default None
         Photometry model. None creates the Rubin Year 1 model.
 
     Returns
     -------
     dict[str, Any]
-        Catalogue key, size rule, noise model, seed, batch size, seeing in arcseconds, selection limits, coefficients and area in square degrees, in the order in which they are stored.
+        Catalogue key, size rule, noise model, patch order, seeds, batch size, seeing in arcseconds, selection limits, coefficients and area in square degrees, in the order in which they are stored.
 
     Notes
     -----
     The build stores these values with the catalogue. A later command compares them with the present settings to tell whether a stored catalogue still belongs to them.
     """
     model = make_noise_model() if model is None else model
-    patch = config.diffsky.patches[0]
-    seeds = getattr(config.seeds, f"patch_{patch}")
+    patches = list(config.diffsky.patches)
+    seed_name = f"noise_{name}"
     settings = {
         key: getattr(model.params, key)
         for key in (
@@ -207,7 +242,11 @@ def preparation_attributes(
             **settings,
             "renameDict": {band: f"mag_{band}" for band in BANDS},
         },
-        "seed": getattr(seeds, f"noise_{name}"),
+        "patch_order": patches,
+        "seeds": {
+            str(patch): getattr(getattr(config.seeds, f"patch_{patch}"), seed_name)
+            for patch in patches
+        },
         "batch_rows": BATCH_ROWS,
         "seeing": seeing(model),
         "selection": {**vars(config.selection), "year1_i": config.cuts.year1_i},
@@ -233,7 +272,7 @@ def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Pat
     root : str | Path
         Data root containing the combined catalogue and its manifest.
     config : types.SimpleNamespace
-        Settings that name the raw files and hold the photometry seed, area and selection limits.
+        Settings that name the raw files and hold the photometry seeds, area and selection limits.
 
     Returns
     -------
@@ -278,13 +317,54 @@ def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Pat
     return path
 
 
+def _check_patch_identifiers(
+    file: h5py.File,
+    table: pd.DataFrame,
+    columns: tuple[str, ...],
+    offset: int,
+) -> None:
+    """Check the patch's provider identifiers against the rows already written.
+
+    Arguments
+    ---------
+    file : h5py.File
+        Open HDF5 file holding the earlier patches.
+    table : pandas.DataFrame
+        Harmonised rows of the patch to append.
+    columns : tuple[str, ...]
+        Provider identifier fields forming a unique key together.
+    offset : int
+        Number of rows already written to the file.
+
+    Raises
+    ------
+    ValueError
+        A provider identifier occurs in an earlier patch and in this patch.
+    """
+    current = table[list(columns)].to_records(index=False)
+    current.sort()
+    
+    # Read only the identifier columns, in chunks of the earlier rows.
+    for start in range(0, offset, CHUNK_ROWS):
+        stop = min(start + CHUNK_ROWS, offset)
+        previous = np.rec.fromarrays(
+            [file[column][start:stop] for column in columns], names=columns
+        )
+        indices = np.searchsorted(current, previous)
+        candidates = indices < len(current)
+        if np.any(current[indices[candidates]] == previous[candidates]):
+            raise ValueError(
+                f"The {', '.join(columns)} identifiers occur in more than one patch."
+            )
+
+
 def build_catalogue(
     name: str,
     root: str | Path,
     config: SimpleNamespace,
     command: str,
 ) -> dict[str, Any]:
-    """Run the three preparation stages, write the HDF5 file and record it.
+    """Prepare and append each patch before publishing the combined catalogue.
 
     Arguments
     ---------
@@ -293,7 +373,7 @@ def build_catalogue(
     root : str | Path
         Data root containing raw catalogue files and receiving the combined catalogue.
     config : types.SimpleNamespace
-        Catalogue, photometry seed, area and selection settings.
+        Catalogue, photometry seeds, area and selection settings.
     command : str
         Repository-relative command recorded in the manifest.
 
@@ -305,47 +385,73 @@ def build_catalogue(
     Raises
     ------
     ValueError
-        The settings name more or fewer than one patch.
+        The settings name no patches, a raw file fails checks, or an identifier is repeated.
     """
-    if len(config.diffsky.patches) != 1:
-        raise ValueError("The catalogue build requires settings for one patch.")
-    patch = config.diffsky.patches[0]
-    
-    # Harmonise and verify the raw data before drawing photometric noise.
     path = catalogue_path(root, name)
-    table = harmonise(name, read_raw(name, root, config), config)
-    validate_harmonised(table, name)
-    
-    # Observe the catalogue and apply the Year 1 lensing selection.
+    patches = config.diffsky.patches
+    if not patches:
+        raise ValueError("The catalogue build requires at least one patch.")
     model = make_noise_model()
     settings = preparation_attributes(name, config, model)
-    table = observe(table, settings["seed"], model)
-    table = select(lensing_quantities(table, model), config)
+    area_arcmin2 = config.diffsky.area_deg2 * 3600
+    patch_area_arcmin2 = (config.diffsky.area_deg2 / len(patches)) * 3600
+    patch_attributes = {}
+    cuts: Counter[str] = Counter()
+    rows = 0
     
-    # Collect the settings and measure the selected sample.
-    cuts = selection_steps(table, config)
-    area_arcmin2 = box_area_deg2(flagship_box(config, patch)) * 3600
-    attributes = {
-        "catalogue": name,
-        "rows": len(table),
-        **settings,
-        "selection_steps": cuts,
-        "density": cuts["shape_noise"] / area_arcmin2,
-        "effective_density": effective_density(
-            table.loc[table["sample"], "shape_noise"],
-            area_arcmin2,
-        ),
-    }
-    
-    # Publish the catalogue before hashing it for the manifest.
+    # Append each prepared patch to the temporary file in settings order.
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_catalogue(path, table, attributes)
+    with (
+        atomic_path(path) as part,
+        h5py.File(part, "w", track_order=True, track_times=False) as file,
+    ):
+        for patch in patches:
+            table = harmonise(name, read_raw(name, root, config, patch), config)
+            validate_harmonised(table, name)
+            if rows:
+                _check_patch_identifiers(file, table, PROVIDER_IDS[name], rows)
+            table = observe(table, settings["seeds"][str(patch)], model)
+            table = select(lensing_quantities(table, model), config)
+            
+            # Measure this patch with its own area before writing it.
+            patch_cuts = selection_steps(table, config)
+            patch_attributes[str(patch)] = {
+                "rows": len(table),
+                "selection_steps": patch_cuts,
+                "density": patch_cuts["shape_noise"] / patch_area_arcmin2,
+                "effective_density": effective_density(
+                    table.loc[table["sample"], "shape_noise"], patch_area_arcmin2
+                ),
+            }
+            table["id"] += rows
+            table.insert(1, "patch", np.int16(patch))
+            _append_rows(file, table, rows)
+            rows += len(table)
+            cuts.update(patch_cuts)
+            del table
+        
+        # Equal patch areas make the mean effective density the footprint density.
+        total_effective = sum(
+            metrics["effective_density"] for metrics in patch_attributes.values()
+        ) / len(patches)
+        attributes = {
+            "catalogue": name,
+            "rows": rows,
+            **settings,
+            "selection_steps": dict(cuts),
+            "density": cuts["shape_noise"] / area_arcmin2,
+            "effective_density": total_effective,
+            "patches": patch_attributes,
+        }
+        _write_attributes(file, attributes)
+    
+    # Record the file after the complete catalogue has been published.
     record_file(
         path.with_name("manifest.json"),
         path,
         source=raw_paths(name, root, config),
         command=command,
-        row_count=len(table),
+        row_count=rows,
         details=attributes,
     )
     return attributes
@@ -384,5 +490,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                 f"  effective density: {attributes['effective_density']:.3f} galaxies per square arcminute",
                 flush=True,
             )
+            for patch, metrics in attributes["patches"].items():
+                print(
+                    f"  patch {patch}: {metrics['rows']:,} rows, "
+                    f"{metrics['selection_steps']['shape_noise']:,} sample rows",
+                    flush=True,
+                )
     except (ValueError, OSError) as error:
         parser.exit(1, f"{' '.join(str(error).splitlines())}\n")
