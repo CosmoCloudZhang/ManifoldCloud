@@ -5,3 +5,7 @@ data_root = "/Volumes/Catalogues/ManifoldCloud"
 # A local Diffsky directory can replace the public HTTPS location.
 # [diffsky]
 # location = "/path/to/Diffsky/lsst_dp2_10_22_2026"
+
+# To restrict the settings to patch 14, add these values to the same [diffsky] table.
+# patches = [14]
+# area_deg2 = 32.2289

@@ -16,6 +16,7 @@ import responses
 from manifoldcloud.acquisition import fetch_flagship
 from manifoldcloud.acquisition.cosmohub import CosmoHubClient, CosmoHubError
 from manifoldcloud.acquisition.fetch_flagship import main
+from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
 from manifoldcloud.core.config import load
 from manifoldcloud.core.provenance import verified_entry
 
@@ -309,7 +310,7 @@ def test_mocked_cli_api_flow_keeps_credentials_out_of_artifacts_and_errors(
     # Fetch and verify the stored catalogue and its provenance entries.
     data = tmp_path / "data"
     data.mkdir()
-    args = ["--data-root", str(data)]
+    args = ["--data-root", str(data), "--patch", "14"]
     with caplog.at_level(logging.DEBUG):
         main([*args, "--fetch", "--poll-interval", "0"], environ=ENV.copy())
     raw = data / "raw" / "flagship2" / "patch_14"
@@ -355,7 +356,15 @@ def test_a_result_that_is_not_the_requested_table_is_refused(
     data.mkdir()
     with pytest.raises(SystemExit) as error:
         main(
-            ["--data-root", str(data), "--check", "--poll-interval", "0"],
+            [
+                "--data-root",
+                str(data),
+                "--check",
+                "--patch",
+                "14",
+                "--poll-interval",
+                "0",
+            ],
             environ=ENV.copy(),
         )
     assert error.value.code == 1
@@ -375,6 +384,8 @@ def test_a_result_that_is_not_the_requested_table_is_refused(
         ["--fetch", "--verify"],
         ["--verify", "--resume", "42"],
         ["--columns", "--refresh"],
+        ["--verify", "--patch", "99"],
+        ["--fetch", "--resume", "42"],
     ],
 )
 def test_the_command_rejects_invalid_combinations_of_options(
@@ -398,11 +409,11 @@ def test_the_command_stops_at_a_box_of_another_area(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The footprint check passes the default settings and stops the command at another area."""
+    """The footprint accepts both boxes and identifies a patch with another area."""
     config = load()
-    assert fetch_flagship.check_footprint(config) == pytest.approx(32.228892, abs=1e-6)
-    config.diffsky.area_deg2 = 34.3774
-    with pytest.raises(ValueError, match=r"covers 32\.2289 deg\^2.*is 34\.3774"):
+    assert fetch_flagship.check_footprint(config) == pytest.approx(64.457784, abs=1e-6)
+    config.flagship.boxes.patch_13.ra_min = 151.0
+    with pytest.raises(ValueError, match=r"box for patch 13 covers .*is 32\.2289"):
         fetch_flagship.check_footprint(config)
     
     # The command reports it on one line before it looks at any file or signs in.
@@ -414,6 +425,31 @@ def test_the_command_stops_at_a_box_of_another_area(
     assert len(message.splitlines()) == 1
     assert "Both catalogues must cover the same sky" in message
     assert not list(tmp_path.iterdir())
+
+
+def test_the_footprint_checks_the_combined_area_of_the_boxes() -> None:
+    """The sum must meet the area tolerance even when the separate boxes meet it."""
+    config = load()
+    config.diffsky.area_deg2 = fetch_flagship.check_footprint(config) + 0.0015
+    with pytest.raises(ValueError, match=r"The Flagship boxes cover 64\.4578 deg\^2"):
+        fetch_flagship.check_footprint(config)
+
+
+def test_verify_defaults_to_all_patches_in_settings_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The CLI passes each configured patch and its folder to offline verification."""
+    calls: list[tuple[int, Path]] = []
+    
+    def record_verify(_config: SimpleNamespace, folder: Path, patch: int) -> None:
+        """Record the patch and the folder selected for verification."""
+        calls.append((patch, folder))
+    
+    monkeypatch.setattr(fetch_flagship, "verify", record_verify)
+    main(["--verify", "--data-root", str(tmp_path)])
+    raw = tmp_path / "raw" / "flagship2"
+    assert calls == [(14, raw / "patch_14"), (13, raw / "patch_13")]
 
 
 @pytest.mark.parametrize("missing", [False, True])
@@ -434,7 +470,7 @@ def test_columns_compares_the_request_with_the_catalogue_metadata(
     _user_reply()
     metadata = {"id": 353, "columns": [{"name": name} for name in requested]}
     responses.get(f"{API}/catalogs/353", json=metadata)
-    args = ["--columns", "--data-root", str(tmp_path)]
+    args = ["--columns", "--data-root", str(tmp_path), "--patch", "14"]
     if missing:
         with pytest.raises(SystemExit) as error:
             main(args, environ=ENV.copy())
@@ -450,6 +486,7 @@ def _acquire(
     data: Path,
     catalogue: pd.DataFrame,
     count_row: dict[str, int],
+    patch: int = 14,
 ) -> SimpleNamespace:
     """Run the count query and the data query against fabricated replies.
 
@@ -463,6 +500,8 @@ def _acquire(
         Table returned by the fabricated data query.
     count_row : dict[str, int]
         Values to place in the count row, keyed by count column name. Other counts default to zero.
+    patch : int, default 14
+        Diffsky patch number of the box to query.
 
     Returns
     -------
@@ -484,7 +523,15 @@ def _acquire(
         table.to_parquet(path, index=False)
         _serve_query(path)
         main(
-            ["--data-root", str(data), step, "--poll-interval", "0"],
+            [
+                "--data-root",
+                str(data),
+                step,
+                "--patch",
+                str(patch),
+                "--poll-interval",
+                "0",
+            ],
             environ=ENV.copy(),
         )
     return config
@@ -509,12 +556,12 @@ def test_a_stored_result_is_not_queried_again(
     data = tmp_path / "data"
     data.mkdir()
     config = _acquire(tmp_path, data, row, {"n_i265_kind_01": 1})
-    folder = fetch_flagship.flagship_folder(data, config)
+    folder = fetch_flagship.flagship_folder(data, config, 14)
     capsys.readouterr()
     # Remove all fabricated replies so a sign-in attempt would fail.
     responses.reset()
     for step, name in (("--check", "count result"), ("--fetch", "catalogue")):
-        main(["--data-root", str(data), step], environ={})
+        main(["--data-root", str(data), step, "--patch", "14"], environ={})
         text = capsys.readouterr().out
         assert f"The Flagship {name} is already stored" in text
         assert ("The data query will return 1 rows." in text) == (step == "--check")
@@ -523,27 +570,37 @@ def test_a_stored_result_is_not_queried_again(
     # An explicit refresh submits a new query.
     _serve_query(tmp_path / "rows.parquet")
     main(
-        ["--data-root", str(data), "--fetch", "--refresh", "--poll-interval", "0"],
+        [
+            "--data-root",
+            str(data),
+            "--fetch",
+            "--patch",
+            "14",
+            "--refresh",
+            "--poll-interval",
+            "0",
+        ],
         environ=ENV.copy(),
     )
     assert "Submitted CosmoHub query 42" in capsys.readouterr().out
     
-    assert fetch_flagship._stored(config, folder, False)
+    assert fetch_flagship._stored(config, folder, 14, False)
     with monkeypatch.context() as patch:  # Change the query described by the settings.
-        patch.setattr(fetch_flagship, "_query", lambda config, count: "SELECT 1")
-        assert not fetch_flagship._stored(config, folder, False)
-    fetch_flagship._save_query(config, folder, "test", False)  # Simulate interruption.
-    assert not fetch_flagship._stored(config, folder, False)
+        patch.setattr(fetch_flagship, "_query", lambda config, patch, count: "SELECT 1")
+        assert not fetch_flagship._stored(config, folder, 14, False)
+    # Simulate interruption after the query is saved.
+    fetch_flagship._save_query(config, folder, 14, "test", False)
+    assert not fetch_flagship._stored(config, folder, 14, False)
 
 
 @responses.activate
-def test_verify_compares_rows_with_the_count_query_offline(
+def test_counts_and_verify_use_the_selected_patch_area(
     tmp_path: Path,
     flagship_parquet: tuple[Path, pd.DataFrame],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Offline verification checks the stored rows against the counts and density.
+    """The count check and offline verification use only the selected patch and its area.
 
     Arguments
     ---------
@@ -552,6 +609,7 @@ def test_verify_compares_rows_with_the_count_query_offline(
     """
     _, row = flagship_parquet
     row["kind"] = 0
+    row["ra_gal"] = 165.0
     catalogue = pd.concat([row] * 4, ignore_index=True)
     # Set three i magnitudes to 23.9 and one to 25.2.
     catalogue["lsst_i_el_model3_ext"] = [1e-29, 1e-29, 1e-29, 3e-30]
@@ -562,34 +620,38 @@ def test_verify_compares_rows_with_the_count_query_offline(
         data,
         catalogue,
         {"n_i265_kind_01": 4, "n_i253_kind_01": 4},
+        patch=13,
     )
     text = capsys.readouterr().out
     assert "n_i265_kind_01: 4" in text and "The data query will return 4 rows." in text
     assert "This differs by more than 10%" in text  # The real catalogue is much denser.
+    folder = fetch_flagship.flagship_folder(data, config, 13)
+    assert not fetch_flagship.flagship_folder(data, config, 14).exists()
+    for query in ("count_query.sql", "query.sql"):
+        assert "ra_gal >= 150.0 AND ra_gal < 180.0" in (folder / query).read_text()
     
     # Run both density checks with no responses registered.
     responses.reset()
-    monkeypatch.setattr(
-        fetch_flagship,
-        "REFERENCE_DENSITY",
-        4 / config.diffsky.area_deg2,
-    )
-    main(["--verify", "--data-root", str(data)])
+    density = 4 / box_area_deg2(flagship_box(config, 13))
+    monkeypatch.setattr(fetch_flagship, "REFERENCE_DENSITY", density)
+    args = ["--data-root", str(data), "--patch", "13"]
+    main([*args, "--check"], environ={})
+    text = capsys.readouterr().out
+    assert "(+0.0% against the reference" in text
+    assert "This differs by more than 10%" not in text
+    main([*args, "--verify"])
     assert "Flagship acquisition verified." in capsys.readouterr().out
-    result = fetch_flagship.verify(config, fetch_flagship.flagship_folder(data, config))
+    result = fetch_flagship.verify(config, folder, 13)
     assert result["rows"] == result["bright_rows"] == 4
+    assert result["density"] == pytest.approx(density)
     assert 25.1 < result["faintest_i"] < 25.3
     
-    monkeypatch.setattr(
-        fetch_flagship,
-        "REFERENCE_DENSITY",
-        2 * 4 / config.diffsky.area_deg2,
-    )
+    monkeypatch.setattr(fetch_flagship, "REFERENCE_DENSITY", 2 * density)
     with pytest.raises(
         ValueError,
         match="density differs from the reference by more than 10%",
     ):
-        fetch_flagship.verify(config, fetch_flagship.flagship_folder(data, config))
+        fetch_flagship.verify(config, folder, 13)
     assert not responses.calls
 
 
@@ -635,8 +697,9 @@ def test_verify_names_the_failed_check(
         catalogue,
         {"n_i265_kind_01": change.get("count", 2)},
     )
+    folder = fetch_flagship.flagship_folder(data, config, 14)
     with pytest.raises(ValueError, match=message):
-        fetch_flagship.verify(config, fetch_flagship.flagship_folder(data, config))
+        fetch_flagship.verify(config, folder, 14)
 
 
 @responses.activate
@@ -657,29 +720,29 @@ def test_verify_ties_the_stored_sql_to_the_settings(
     data = tmp_path / "data"
     data.mkdir()
     config = _acquire(tmp_path, data, row, {"n_i265_kind_01": 1})
-    folder = fetch_flagship.flagship_folder(data, config)
+    folder = fetch_flagship.flagship_folder(data, config, 14)
     monkeypatch.setattr(
         fetch_flagship,
         "REFERENCE_DENSITY",
-        1 / config.diffsky.area_deg2,
+        1 / box_area_deg2(flagship_box(config, 14)),
     )
-    fetch_flagship.verify(config, folder)
+    fetch_flagship.verify(config, folder, 14)
     
     # Change the configured data query after the files have been acquired.
     build = fetch_flagship._query
     monkeypatch.setattr(
         fetch_flagship,
         "_query",
-        lambda config, count: build(config, count) + ("" if count else " "),
+        lambda cfg, patch, count: build(cfg, patch, count) + ("" if count else " "),
     )
     with pytest.raises(
         ValueError,
         match="data query is missing or differs from the query that the settings",
     ):
-        fetch_flagship.verify(config, folder)
+        fetch_flagship.verify(config, folder, 14)
     (folder / "count_query.sql").unlink()
     with pytest.raises(ValueError, match="count query is missing or differs"):
-        fetch_flagship.verify(config, folder)
+        fetch_flagship.verify(config, folder, 14)
 
 
 @responses.activate
@@ -696,7 +759,7 @@ def test_verify_tells_a_missing_file_from_a_changed_one(
         Fabricated Flagship result with the galaxy row used to build the catalogue.
     """
     with pytest.raises(SystemExit) as error:
-        main(["--verify", "--data-root", str(tmp_path)])
+        main(["--verify", "--data-root", str(tmp_path), "--patch", "14"])
     assert error.value.code == 1
     assert "count result has not been acquired yet" in capsys.readouterr().err
     
@@ -706,14 +769,14 @@ def test_verify_tells_a_missing_file_from_a_changed_one(
     data = tmp_path / "data"
     data.mkdir()
     config = _acquire(tmp_path, data, row, {"n_i265_kind_01": 1})
-    folder = fetch_flagship.flagship_folder(data, config)
+    folder = fetch_flagship.flagship_folder(data, config, 14)
     (folder / "flagship.parquet").unlink()
     with pytest.raises(ValueError, match="catalogue has not been acquired yet"):
-        fetch_flagship.verify(config, folder)
+        fetch_flagship.verify(config, folder, 14)
     (folder / "counts.parquet").chmod(0o600)
     (folder / "counts.parquet").write_bytes(b"changed")
     with pytest.raises(
         ValueError,
         match="count result has no manifest record or differs",
     ):
-        fetch_flagship.verify(config, folder)
+        fetch_flagship.verify(config, folder, 14)

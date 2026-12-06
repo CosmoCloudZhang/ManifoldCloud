@@ -113,6 +113,35 @@ def box_area_deg2(box: Mapping[str, float] | SimpleNamespace) -> float:
     return width * height * (180 / pi) ** 2
 
 
+def flagship_box(config: SimpleNamespace, patch: int) -> SimpleNamespace:
+    """Return the Flagship box for a configured Diffsky patch.
+
+    Arguments
+    ---------
+    config : SimpleNamespace
+        Settings with the Diffsky patches and Flagship boxes.
+    patch : int
+        Diffsky patch number.
+
+    Returns
+    -------
+    SimpleNamespace
+        Box with right ascension and declination bounds in degrees.
+
+    Raises
+    ------
+    ValueError
+        The patch is not configured or it has no Flagship box.
+    """
+    if patch not in config.diffsky.patches:
+        raise ValueError(f"Patch {patch} is not in the settings.")
+    boxes = getattr(config.flagship, "boxes", None)
+    box = getattr(boxes, f"patch_{patch}", None)
+    if box is None:
+        raise ValueError(f"The settings have no Flagship box for patch {patch}.")
+    return box
+
+
 def build_data_query(
     table: str,
     columns: Iterable[str],

@@ -13,7 +13,9 @@ import tables_io
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
+from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
 from manifoldcloud.catalogue import build
+from manifoldcloud.catalogue.harmonise import raw_paths, read_raw
 from manifoldcloud.core.config import load
 from manifoldcloud.core.provenance import record_file, sha256, verified_entry
 from tests.catalogue.helpers import SCHEMA_FIELDS
@@ -68,9 +70,11 @@ def raw_files(
     """
     config = load()
     config.diffsky.steps = [487, 97]
+    config.diffsky.patches = [14]
+    config.diffsky.area_deg2 = 32.2289
     flagship, diffsky = raw_catalogues
-    _store_raw(flagship_folder(tmp_path, config), "flagship.parquet", flagship)
-    folder = diffsky_folder(tmp_path, config)
+    _store_raw(flagship_folder(tmp_path, config, 14), "flagship.parquet", flagship)
+    folder = diffsky_folder(tmp_path, config, 14)
     for index, step in ((1, 487), (0, 97)):
         _store_raw(
             folder,
@@ -78,6 +82,38 @@ def raw_files(
             diffsky.iloc[[index]].assign(step=step),
         )
     return config, raw_catalogues
+
+
+def test_raw_paths_and_rows_follow_patch_then_shell_order(tmp_path: Path) -> None:
+    """The raw reader uses the settings' patch order and ascending shell steps."""
+    config = load()
+    config.diffsky.steps = [487, 97]
+    flagship = tmp_path / "raw" / "flagship2"
+    diffsky = tmp_path / "raw" / "diffsky" / config.diffsky.catalogue
+    expected = {"flagship": [], "diffsky": []}
+    for patch in (14, 13):
+        patch_name = f"patch_{patch}"
+        expected["flagship"].append(
+            _store_raw(
+                flagship / patch_name,
+                "flagship.parquet",
+                pd.DataFrame({"row": [patch]}),
+            )
+        )
+        for step in (97, 487):
+            expected["diffsky"].append(
+                _store_raw(
+                    diffsky / patch_name,
+                    f"shell_{step}.parquet",
+                    pd.DataFrame({"row": [patch * 1000 + step]}),
+                )
+            )
+    for name, paths in expected.items():
+        assert raw_paths(name, tmp_path, config) == paths
+    assert read_raw("flagship", tmp_path, config)["row"].tolist() == [14, 13]
+    assert read_raw("diffsky", tmp_path, config)["row"].tolist() == [
+        14097, 14487, 13097, 13487,
+    ]
 
 
 def test_catalogue_layout_and_round_trip(tmp_path: Path) -> None:
@@ -179,7 +215,7 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
         assert attrs["catalogue"] == name
         assert attrs["rows"] == len(original)
         assert attrs["size_rule"] == "flux_weighted_quadrature"
-        assert attrs["seed"] == getattr(config.seeds, f"noise_{name}")
+        assert attrs["seed"] == getattr(config.seeds.patch_14, f"noise_{name}")
         assert attrs["batch_rows"] == 250_000
         assert attrs["area_deg2"] == pytest.approx(config.diffsky.area_deg2)
         for attribute in (
@@ -192,9 +228,8 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
             assert isinstance(json.loads(attrs[attribute]), dict)
         selection_steps = json.loads(attrs["selection_steps"])
         assert selection_steps["shape_noise"] == table["sample"].sum()
-        assert attrs["density"] == pytest.approx(
-            table["sample"].sum() / (attrs["area_deg2"] * 3600)
-        )
+        area = box_area_deg2(flagship_box(config, 14))
+        assert attrs["density"] == table["sample"].sum() / (area * 3600)
         assert 0.0 <= attrs["effective_density"] <= attrs["density"]
         entry = verified_entry(manifest, path)
         assert entry["row_count"] == len(original)
@@ -204,6 +239,35 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
     for name, digest in digests.items():
         build.build_catalogue(name, tmp_path, config, command="test repeat")
         assert sha256(build.catalogue_path(tmp_path, name)) == digest
+
+
+def test_build_reads_the_seed_and_area_of_patch_13(
+    tmp_path: Path,
+    raw_catalogues: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    """A patch 13 build uses its seed and the precise area of its box.
+
+    Arguments
+    ---------
+    raw_catalogues : tuple[pandas.DataFrame, pandas.DataFrame]
+        Fabricated Flagship and Diffsky rows in their raw schemas.
+    """
+    config = load()
+    config.diffsky.patches = [13]
+    config.diffsky.area_deg2 = 32.2289
+    flagship = raw_catalogues[0].assign(ra_gal=[165.0, 165.2])
+    _store_raw(flagship_folder(tmp_path, config, 13), "flagship.parquet", flagship)
+    attrs = build.build_catalogue("flagship", tmp_path, config, command="test patch 13")
+    assert attrs["seed"] == 44
+    area = box_area_deg2(config.flagship.boxes.patch_13)
+    assert attrs["density"] == attrs["selection_steps"]["shape_noise"] / (area * 3600)
+
+
+def test_build_requires_single_patch_settings(tmp_path: Path) -> None:
+    """The one-patch build refuses to publish a catalogue using mixed patches."""
+    with pytest.raises(ValueError, match="requires settings for one patch"):
+        build.build_catalogue("flagship", tmp_path, load(), command="test two patches")
+    assert not (tmp_path / "catalogue").exists()
 
 
 def test_check_accepts_a_fresh_catalogue_and_names_what_went_stale(
@@ -230,7 +294,7 @@ def test_check_accepts_a_fresh_catalogue_and_names_what_went_stale(
     with pytest.raises(ValueError, match=rf"other settings \(selection\).*{remedy}"):
         build.check_catalogue("flagship", tmp_path, changed)
     changed = deepcopy(config)
-    changed.seeds.noise_diffsky = 7
+    changed.seeds.patch_14.noise_diffsky = 7
     changed.diffsky.area_deg2 = 34.3774
     with pytest.raises(ValueError, match=r"other settings \(seed, area_deg2\)"):
         build.check_catalogue("diffsky", tmp_path, changed)
@@ -294,7 +358,7 @@ def test_missing_shell_leaves_no_output(
         Settings and raw rows for the inputs before removing a Diffsky shell.
     """
     config, _ = raw_files
-    (diffsky_folder(tmp_path, config) / "shell_487.parquet").unlink()
+    (diffsky_folder(tmp_path, config, 14) / "shell_487.parquet").unlink()
     with pytest.raises(
         ValueError,
         match=r"shell_487\.parquet.*scripts/acquisition/status\.py",

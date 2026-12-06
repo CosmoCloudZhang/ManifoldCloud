@@ -2,7 +2,7 @@
 
 The script signs in to CosmoHub's web API, submits the SQL, waits for the query and downloads its Parquet result. It leaves counts.parquet, flagship.parquet, the SQL and manifest.json under raw/flagship2/patch_<number>/ in the data root, named after the Diffsky patch whose footprint the box shares. A result that is already stored and matches its checksum is not queried again. The e-mail and password are asked for at a prompt and are never stored.
 
-Run python scripts/acquisition/fetch_flagship.py with --check, --fetch, --verify or --columns. The catalogue settings supply the table, columns, footprint and magnitude cut.
+Run python scripts/acquisition/fetch_flagship.py with --check, --fetch, --verify or --columns. Add --patch N to act on one patch, or omit it to act on all patches in settings order. The catalogue settings supply the table, columns, boxes and magnitude cut.
 """
 
 import argparse
@@ -25,6 +25,7 @@ from manifoldcloud.acquisition.flagship import (
     box_area_deg2,
     build_count_query,
     build_data_query,
+    flagship_box,
 )
 from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.logs import setup_logging
@@ -60,7 +61,7 @@ DENSITY_TOLERANCE = 0.10
 AREA_TOLERANCE = 0.001
 
 
-def flagship_folder(root: Path | str, config: SimpleNamespace) -> Path:
+def flagship_folder(root: Path | str, config: SimpleNamespace, patch: int) -> Path:
     """Return the folder that holds the Flagship queries and their results.
 
     Arguments
@@ -68,46 +69,71 @@ def flagship_folder(root: Path | str, config: SimpleNamespace) -> Path:
     root : Path | str
         Catalogue data root.
     config : SimpleNamespace
-        Settings with the number of the Diffsky patch whose footprint the box shares.
+        Settings with the Diffsky patch numbers.
+    patch : int
+        Diffsky patch number whose footprint the box shares.
 
     Returns
     -------
     Path
         Folder of the Flagship box, named after that patch, under the raw data directory.
-    """
-    return Path(root) / "raw" / "flagship2" / f"patch_{int(config.diffsky.patch)}"
-
-
-def check_footprint(config: SimpleNamespace) -> float:
-    """Confirm that the Flagship box covers the area that the settings give for both catalogues.
-
-    Arguments
-    ---------
-    config : SimpleNamespace
-        Settings with the bounds of the Flagship box in degrees and the common area in square degrees.
-
-    Returns
-    -------
-    float
-        Area of the box in square degrees.
 
     Raises
     ------
     ValueError
-        The area of the box differs from the area in the settings by more than AREA_TOLERANCE.
-
-    Notes
-    -----
-    Every density of either catalogue divides by the one area of the settings, so a box of another size would give wrong densities without any other sign.
+        The patch is missing from the settings.
     """
-    area = box_area_deg2(config.flagship.box)
-    if abs(area - config.diffsky.area_deg2) > AREA_TOLERANCE:
+    if patch not in config.diffsky.patches:
+        raise ValueError(f"Patch {patch} is not in the settings.")
+    return Path(root) / "raw" / "flagship2" / f"patch_{patch}"
+
+
+def check_footprint(config: SimpleNamespace) -> float:
+    """Confirm that the Flagship boxes cover the configured area patch by patch.
+
+    Arguments
+    ---------
+    config : SimpleNamespace
+        Settings with the bounds of the Flagship boxes in degrees and the total area in square degrees.
+
+    Returns
+    -------
+    float
+        Sum of the box areas in square degrees.
+
+    Raises
+    ------
+    ValueError
+        The patches or their boxes are missing, or a box area or their total differs from its expected area by more than AREA_TOLERANCE.
+    """
+    patches = config.diffsky.patches
+    if not patches or len(patches) != len(set(patches)):
         raise ValueError(
-            f"The Flagship box covers {area:.4f} deg^2, but diffsky.area_deg2 is "
-            f"{config.diffsky.area_deg2}. Both catalogues must cover the same sky: "
+            "The settings must name a nonempty list of distinct Diffsky patches."
+        )
+    expected_total = config.diffsky.area_deg2
+    if not isfinite(expected_total) or expected_total <= 0:
+        raise ValueError("diffsky.area_deg2 must be finite and positive.")
+    expected_area = expected_total / len(patches)
+    
+    # Check each box and the total so that all reported densities use the right area.
+    total = 0.0
+    for patch in patches:
+        area = box_area_deg2(flagship_box(config, patch))
+        if not isfinite(area) or abs(area - expected_area) > AREA_TOLERANCE:
+            raise ValueError(
+                f"The Flagship box for patch {patch} covers {area:.4f} deg^2, but "
+                f"diffsky.area_deg2 per patch is {expected_area:.4f}. Both catalogues "
+                "must cover the same sky: correct config/default.toml."
+            )
+        total += area
+    if abs(total - expected_total) > AREA_TOLERANCE:
+        raise ValueError(
+            f"The Flagship boxes cover {total:.4f} deg^2, but diffsky.area_deg2 is "
+            f"{expected_total}. Both catalogues must cover the same sky: "
             "correct config/default.toml."
         )
-    return area
+    return total
 
 
 def _count_label(cut: float) -> str:
@@ -253,13 +279,15 @@ def _validate_parquet(path: Path, config: SimpleNamespace, count: bool) -> int:
     return rows
 
 
-def _query(config: SimpleNamespace, count: bool) -> str:
-    """Construct the SQL for the configured box.
+def _query(config: SimpleNamespace, patch: int, count: bool) -> str:
+    """Construct the SQL for the box of a configured patch.
 
     Arguments
     ---------
     config : SimpleNamespace
         Loaded table, projected columns, sky bounds and magnitude cut.
+    patch : int
+        Diffsky patch number of the box to query.
     count : bool
         Build the aggregate query when true and the data query otherwise.
 
@@ -269,12 +297,13 @@ def _query(config: SimpleNamespace, count: bool) -> str:
         SQL ready to send to CosmoHub.
     """
     catalogue = config.flagship
+    box = flagship_box(config, patch)
     if count:
-        return build_count_query(catalogue.table, [catalogue.box])
+        return build_count_query(catalogue.table, [box])
     return build_data_query(
         catalogue.table,
         catalogue.columns,
-        [catalogue.box],
+        [box],
         i_limit=config.cuts.preselection_i,
     )
 
@@ -299,7 +328,7 @@ def _files(folder: Path, count: bool) -> tuple[Path, Path]:
     return folder / "query.sql", folder / "flagship.parquet"
 
 
-def _stored(config: SimpleNamespace, folder: Path, count: bool) -> bool:
+def _stored(config: SimpleNamespace, folder: Path, patch: int, count: bool) -> bool:
     """Tell whether the result of the present query is stored and matches its checksum.
 
     Arguments
@@ -308,6 +337,8 @@ def _stored(config: SimpleNamespace, folder: Path, count: bool) -> bool:
         Settings used to reconstruct the current query.
     folder : Path
         Directory holding the Flagship queries, results and manifest.
+    patch : int
+        Diffsky patch number of the box to query.
     count : bool
         Check the aggregate result when true and the data result otherwise.
 
@@ -326,7 +357,7 @@ def _stored(config: SimpleNamespace, folder: Path, count: bool) -> bool:
     return bool(
         sent
         and result
-        and query.read_text(encoding="utf-8") == _query(config, count)
+        and query.read_text(encoding="utf-8") == _query(config, patch, count)
         and datetime.fromisoformat(sent["utc_time"])
         <= datetime.fromisoformat(result["utc_time"])
     )
@@ -335,6 +366,7 @@ def _stored(config: SimpleNamespace, folder: Path, count: bool) -> bool:
 def _save_query(
     config: SimpleNamespace,
     folder: Path,
+    patch: int,
     command: str,
     count: bool,
 ) -> tuple[Path, str]:
@@ -346,6 +378,8 @@ def _save_query(
         Settings used to construct the query.
     folder : Path
         Directory for the Flagship query and manifest.
+    patch : int
+        Diffsky patch number of the box to query.
     command : str
         Repository-relative command invocation to record in the manifest.
     count : bool
@@ -356,7 +390,7 @@ def _save_query(
     tuple[Path, str]
         Path to the saved file and the SQL that it contains.
     """
-    sql = _query(config, count)
+    sql = _query(config, patch, count)
     query, _ = _files(folder, count)
     write_text(query, sql)
     record_file(
@@ -373,6 +407,7 @@ def _save_query(
 def _save_result(
     config: SimpleNamespace,
     folder: Path,
+    patch: int,
     command: str,
     count: bool,
     writer: Callable[[Path], object],
@@ -385,6 +420,8 @@ def _save_result(
         Settings used to validate the Parquet result and report the counts.
     folder : Path
         Directory for the Parquet result and manifest.
+    patch : int
+        Diffsky patch number of the box that was queried.
     command : str
         Repository-relative command invocation to record in the manifest.
     count : bool
@@ -408,18 +445,20 @@ def _save_result(
     )
     print(f"Saved {rows:,} rows to {output}")
     if count:
-        report_counts(config, output)
+        report_counts(config, output, patch)
 
 
-def report_counts(config: SimpleNamespace, path: Path) -> None:
+def report_counts(config: SimpleNamespace, path: Path, patch: int) -> None:
     """Show the counts and what they predict for the data query, before it is run.
 
     Arguments
     ---------
     config : SimpleNamespace
-        Loaded magnitude cut in mag and sky area in square degrees.
+        Settings with the magnitude cut in mag and box bounds in degrees.
     path : Path
         Parquet file containing the single aggregate row from the count query.
+    patch : int
+        Diffsky patch number of the box that was queried.
     """
     (row,) = pq.read_table(path).to_pylist()
     for name, value in row.items():
@@ -435,10 +474,12 @@ def report_counts(config: SimpleNamespace, path: Path) -> None:
             "The counts for the selection are missing, so the data query cannot be checked in advance."
         )
         return
-    ratio = bright / config.diffsky.area_deg2 / REFERENCE_DENSITY
+    density = bright / box_area_deg2(flagship_box(config, patch))
+    ratio = density / REFERENCE_DENSITY
     print(f"The data query will return {expected:,} rows.")
     print(
-        f"Density at i < {REFERENCE_CUT}: {bright / config.diffsky.area_deg2:,.0f} per deg^2 ({ratio - 1:+.1%} against the reference {REFERENCE_DENSITY:,})"
+        f"Density at i < {REFERENCE_CUT}: {density:,.0f} per deg^2 "
+        f"({ratio - 1:+.1%} against the reference {REFERENCE_DENSITY:,})"
     )
     if abs(ratio - 1) > DENSITY_TOLERANCE:
         print(
@@ -515,6 +556,7 @@ def _save_columns(
 def _acquire(
     config: SimpleNamespace,
     folder: Path,
+    patch: int,
     command: str,
     client: CosmoHubClient,
     *,
@@ -530,6 +572,8 @@ def _acquire(
         Settings used to construct the query and validate the returned columns.
     folder : Path
         Directory for the SQL, the Parquet result and their manifest.
+    patch : int
+        Diffsky patch number of the box to query.
     command : str
         Repository-relative command invocation to record in the manifest.
     client : CosmoHubClient
@@ -541,7 +585,7 @@ def _acquire(
     poll_interval : float
         Time in seconds between status requests.
     """
-    _, sql = _save_query(config, folder, command, count)
+    _, sql = _save_query(config, folder, patch, command, count)
     query_id = resume
     if query_id is None:
         client.check_syntax(sql)
@@ -551,22 +595,25 @@ def _acquire(
     # Wait for the query to finish before publishing its result.
     url = client.poll(query_id, interval=poll_interval)
     _save_result(
-        config, folder, command, count, lambda part: client.download(url, part)
+        config, folder, patch, command, count, lambda part: client.download(url, part)
     )
 
 
 def verify(
     config: SimpleNamespace,
     folder: Path,
+    patch: int,
 ) -> dict[str, int | float | dict[str, Any]]:
     """Check the stored catalogue against its checksum, the selection and the count query.
 
     Arguments
     ---------
     config : SimpleNamespace
-        Loaded settings with the current queries, sky bounds in degrees, magnitude cut in mag and sky area in square degrees.
+        Loaded settings with the current queries, box bounds in degrees and magnitude cut in mag.
     folder : Path
         Directory holding Flagship SQL text, the Parquet files and their manifest.
+    patch : int
+        Diffsky patch number of the box that was queried.
 
     Returns
     -------
@@ -600,13 +647,13 @@ def verify(
         query, _ = _files(folder, count)
         if (
             not verified_entry(manifest, query)
-            or query.read_text(encoding="utf-8") != _query(config, count)
+            or query.read_text(encoding="utf-8") != _query(config, patch, count)
         ):
             raise ValueError(
                 f"The stored Flagship {label} is missing or differs from the query that the settings describe now: {query}. Run {step} again."
             )
     (count_row,) = pq.read_table(counts).to_pylist()
-    box, limit = config.flagship.box, config.cuts.preselection_i
+    box, limit = flagship_box(config, patch), config.cuts.preselection_i
     expected = count_row.get(f"{_count_label(limit)}_kind_01")
     if expected is None:
         raise ValueError(
@@ -651,7 +698,7 @@ def verify(
         )
     
     # Compare the bright counts per square degree with the reference density.
-    density = bright / config.diffsky.area_deg2
+    density = bright / box_area_deg2(box)
     result = {
         "rows": rows,
         "faintest_i": faintest,
@@ -704,10 +751,19 @@ def main(
         help="Folder for catalogue data (default: outputs/data)",
     )
     parser.add_argument(
+        "--patch",
+        type=int,
+        metavar="N",
+        help="Act on patch N (default: all configured patches in order)",
+    )
+    parser.add_argument(
         "--resume",
         type=int,
         metavar="ID",
-        help="With --check or --fetch: wait for a query submitted earlier instead of submitting a new one",
+        help=(
+            "With --check or --fetch on one patch: wait for a query submitted earlier "
+            "instead of submitting a new one"
+        ),
     )
     parser.add_argument(
         "--refresh",
@@ -745,37 +801,54 @@ def main(
     # Check local results before opening a CosmoHub session.
     try:
         config = load()
-        check_footprint(config)
-        folder = flagship_folder(resolve_data_root(args.data_root, config), config)
-        command = command_line(PROGRAM, argv)
-        if args.verify:
-            verify(config, folder)
-        elif (
-            not args.columns
-            and args.resume is None
-            and not args.refresh
-            and _stored(config, folder, args.check)
-        ):
-            print(
-                f"The Flagship {'count result' if args.check else 'catalogue'} is already stored and matches its checksum; nothing was queried. Add --refresh to query CosmoHub again."
+        patches = config.diffsky.patches
+        if args.patch is not None:
+            if args.patch not in patches:
+                parser.error(f"Patch {args.patch} is not in the settings.")
+            patches = [args.patch]
+        if args.resume is not None and len(patches) > 1:
+            parser.error(
+                "--resume requires --patch when several patches are configured"
             )
-            if args.check:
-                report_counts(config, _files(folder, True)[1])
-        else:
-            with CosmoHubClient() as client:
-                _sign_in(client, os.environ if environ is None else environ)
-                if args.columns:
-                    _save_columns(config, folder, command, client)
-                else:
-                    _acquire(
-                        config,
-                        folder,
-                        command,
-                        client,
-                        count=args.check,
-                        resume=args.resume,
-                        poll_interval=args.poll_interval,
-                    )
+        check_footprint(config)
+        root = resolve_data_root(args.data_root, config)
+        command = command_line(PROGRAM, argv)
+        for patch in patches:
+            if len(patches) > 1:
+                print(f"Flagship 2 patch {patch}:")
+            folder = flagship_folder(root, config, patch)
+            if args.verify:
+                verify(config, folder, patch)
+            elif (
+                not args.columns
+                and args.resume is None
+                and not args.refresh
+                and _stored(config, folder, patch, args.check)
+            ):
+                result = "count result" if args.check else "catalogue"
+                print(
+                    f"The Flagship {result} is already stored and matches its "
+                    "checksum; nothing was queried. Add --refresh to query "
+                    "CosmoHub again."
+                )
+                if args.check:
+                    report_counts(config, _files(folder, True)[1], patch)
+            else:
+                with CosmoHubClient() as client:
+                    _sign_in(client, os.environ if environ is None else environ)
+                    if args.columns:
+                        _save_columns(config, folder, command, client)
+                    else:
+                        _acquire(
+                            config,
+                            folder,
+                            patch,
+                            command,
+                            client,
+                            count=args.check,
+                            resume=args.resume,
+                            poll_interval=args.poll_interval,
+                        )
     except (CosmoHubError, OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

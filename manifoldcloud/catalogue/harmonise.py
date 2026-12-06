@@ -72,7 +72,7 @@ def harmonised_columns(name: str) -> dict[str, type[np.generic]]:
 
 
 def raw_paths(name: str, root: str | Path, config: SimpleNamespace) -> list[Path]:
-    """Return the raw Parquet paths in the catalogue's original order.
+    """Return the raw Parquet paths in the configured patch order.
 
     Arguments
     ---------
@@ -81,12 +81,12 @@ def raw_paths(name: str, root: str | Path, config: SimpleNamespace) -> list[Path
     root : str | Path
         Data root containing the raw acquisition files.
     config : types.SimpleNamespace
-        Configuration identifying the Diffsky release, patch and shell steps.
+        Configuration identifying the Diffsky release, patches and shell steps.
 
     Returns
     -------
     list[Path]
-        Flagship's single Parquet path or Diffsky's shell paths in ascending step order.
+        One Flagship Parquet path or the Diffsky shell paths in ascending step order for each patch.
 
     Raises
     ------
@@ -94,11 +94,15 @@ def raw_paths(name: str, root: str | Path, config: SimpleNamespace) -> list[Path
         The catalogue name is unknown.
     """
     if name == "flagship":
-        return [flagship_folder(root, config) / "flagship.parquet"]
+        return [
+            flagship_folder(root, config, patch) / "flagship.parquet"
+            for patch in config.diffsky.patches
+        ]
     if name != "diffsky":
         raise ValueError(f"Unknown catalogue: {name}")
-    folder = diffsky_folder(root, config)
-    return [folder / f"shell_{step}.parquet" for step in sorted(config.diffsky.steps)]
+    steps = sorted(config.diffsky.steps)
+    folders = [diffsky_folder(root, config, patch) for patch in config.diffsky.patches]
+    return [folder / f"shell_{step}.parquet" for folder in folders for step in steps]
 
 
 def read_raw(name: str, root: str | Path, config: SimpleNamespace) -> pd.DataFrame:
@@ -111,12 +115,12 @@ def read_raw(name: str, root: str | Path, config: SimpleNamespace) -> pd.DataFra
     root : str | Path
         Data root containing the raw acquisition files.
     config : types.SimpleNamespace
-        Configuration identifying the Diffsky release and shell steps.
+        Configuration identifying the Diffsky release, patches and shell steps.
 
     Returns
     -------
     pandas.DataFrame
-        Raw columns in source row order, with Diffsky shells concatenated in ascending step order.
+        Raw columns in source row order, with patches in settings order and Diffsky shells in ascending step order within each patch.
 
     Raises
     ------
@@ -129,7 +133,7 @@ def read_raw(name: str, root: str | Path, config: SimpleNamespace) -> pd.DataFra
             raise ValueError(
                 f"Unverified raw file: {path}. Run python scripts/acquisition/status.py."
             )
-    if name == "flagship":
+    if name == "flagship" and len(paths) == 1:
         return pd.read_parquet(paths[0])
     return pd.concat([pd.read_parquet(path) for path in paths], ignore_index=True)
 

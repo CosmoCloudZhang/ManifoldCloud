@@ -12,7 +12,7 @@ import pytest
 from manifoldcloud.acquisition import sample
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
-from manifoldcloud.core.provenance import load_manifest, record_file
+from manifoldcloud.core.provenance import load_manifest, record_file, write_json
 from manifoldcloud.core.sampling import uniform_from_id
 
 FLAGSHIP_COLUMNS = (
@@ -26,7 +26,7 @@ CONFIG = SimpleNamespace(
     flagship=SimpleNamespace(catalogue=7, columns=FLAGSHIP_COLUMNS),
     diffsky=SimpleNamespace(
         catalogue="c_test",
-        patch=3,
+        patches=[3],
         steps=[97, 487],
         columns=DIFFSKY_COLUMNS,
         area_deg2=2.5,
@@ -84,12 +84,12 @@ def raw_files(tmp_path: Path) -> dict[str, Path]:
     )
     files = {
         "flagship": _store(
-            flagship_folder(tmp_path, CONFIG),
+            flagship_folder(tmp_path, CONFIG, 3),
             "flagship.parquet",
             flagship,
         )
     }
-    diffsky = diffsky_folder(tmp_path, CONFIG)
+    diffsky = diffsky_folder(tmp_path, CONFIG, 3)
     for step, identifiers in ((97, [2, 0, 1]), (487, [-1, 12345, 987654321012345])):
         shell = pa.table(
             {
@@ -154,7 +154,7 @@ def test_diffsky_sample_preserves_order_and_columns(
         Fabricated raw catalogue paths, including the two Diffsky shells.
     """
     table = sample.sample_diffsky(
-        diffsky_folder(tmp_path, CONFIG),
+        diffsky_folder(tmp_path, CONFIG, 3),
         CONFIG.diffsky.steps,
         0.6,
     )
@@ -185,6 +185,26 @@ def test_sample_verifies_without_the_raw_files(
     assert sample.verify(CONFIG, offline_root) is True
 
 
+def test_sample_verifies_an_earlier_single_source_manifest(
+    tmp_path: Path,
+    raw_files: dict[str, Path],
+) -> None:
+    """Verification accepts a single recorded path for the same single raw source.
+
+    Arguments
+    ---------
+    raw_files : dict[str, pathlib.Path]
+        Fabricated raw catalogues used to create the sample.
+    """
+    sample.make(CONFIG, tmp_path, 0.6, "test")
+    path = tmp_path / "sample" / "manifest.json"
+    manifest = load_manifest(path)
+    for entry in manifest["files"].values():
+        entry["source"] = entry["source"][0]
+    write_json(path, manifest)
+    assert sample.verify(CONFIG, tmp_path) is True
+
+
 def test_readme_names_the_build_patch_and_area_of_the_settings(
     tmp_path: Path,
     raw_files: dict[str, Path],
@@ -199,8 +219,55 @@ def test_readme_names_the_build_patch_and_area_of_the_settings(
     sample.make(CONFIG, tmp_path, 0.6, "test")
     text = (tmp_path / "sample" / "README.md").read_text(encoding="utf-8")
     assert "Euclid Flagship 2, release 1.1, CosmoHub catalogue 7 |" in text
-    assert "Diffsky `c_test`, patch 3 |" in text
-    assert "Both cover the same 2.5 deg²." in text
+    assert "Diffsky `c_test` |" in text
+    assert "Both cover the same 2.5 deg² across patch 3." in text
+
+
+def test_sample_covers_both_patches_in_settings_order(
+    tmp_path: Path,
+    raw_files: dict[str, Path],
+) -> None:
+    """Each sample includes both patches in order and verifies their provenance.
+
+    Arguments
+    ---------
+    raw_files : dict[str, pathlib.Path]
+        Fabricated raw catalogues of the first patch.
+    """
+    config = SimpleNamespace(
+        flagship=CONFIG.flagship,
+        diffsky=SimpleNamespace(
+            **{**vars(CONFIG.diffsky), "patches": [3, 2], "area_deg2": 5.0},
+        ),
+    )
+    flagship = pq.read_table(raw_files["flagship"])
+    flagship = flagship.set_column(0, "galaxy_id", pa.array([201, 202, 203, 204]))
+    _store(flagship_folder(tmp_path, config, 2), "flagship.parquet", flagship)
+    for step, identifiers in ((97, [10, 11, 12]), (487, [13, 14, 15])):
+        name = f"shell_{step}"
+        shell = pq.read_table(raw_files[name])
+        shell = shell.set_column(0, "gal_id", pa.array(identifiers))
+        _store(diffsky_folder(tmp_path, config, 2), f"{name}.parquet", shell)
+    
+    sample.make(config, tmp_path, 1.0, "test")
+    directory = tmp_path / "sample"
+    table = pq.read_table(directory / sample.FLAGSHIP_NAME)
+    assert table["galaxy_id"].to_pylist() == [101, 102, 103, 104, 201, 202, 203, 204]
+    table = pq.read_table(directory / sample.DIFFSKY_NAME)
+    assert table["gal_id"].to_pylist() == [
+        2, 0, 1, -1, 12345, 987654321012345, 10, 11, 12, 13, 14, 15,
+    ]
+    entries = load_manifest(directory / "manifest.json")["files"]
+    assert entries[sample.FLAGSHIP_NAME]["details"]["source_rows"] == 8
+    assert entries[sample.DIFFSKY_NAME]["details"]["source_rows"] == 12
+    text = (directory / "README.md").read_text(encoding="utf-8")
+    assert "Both cover the same 5.0 deg² across patches 3, 2." in text
+    
+    offline_root = tmp_path / "offline"
+    copytree(directory, offline_root / "sample")
+    assert sample.verify(config, offline_root) is True
+    config.diffsky.patches.reverse()
+    assert sample.verify(config, offline_root) is False
 
 
 def test_repeated_make_has_identical_parquet_digests(

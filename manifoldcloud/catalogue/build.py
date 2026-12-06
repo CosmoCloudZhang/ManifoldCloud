@@ -15,6 +15,7 @@ import pandas as pd
 from photerr import LsstErrorModel
 
 from manifoldcloud.acquisition.fetch_flagship import check_footprint
+from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
 from manifoldcloud.catalogue.harmonise import (
     BANDS,
     CATALOGUES,
@@ -168,7 +169,7 @@ def preparation_attributes(
     name : str
         Catalogue key, flagship or diffsky.
     config : types.SimpleNamespace
-        Photometry seed, area and selection settings.
+        Patch, photometry seed, area and selection settings.
     model : photerr.LsstErrorModel | None, default None
         Photometry model. None creates the Rubin Year 1 model.
 
@@ -182,6 +183,8 @@ def preparation_attributes(
     The build stores these values with the catalogue. A later command compares them with the present settings to tell whether a stored catalogue still belongs to them.
     """
     model = make_noise_model() if model is None else model
+    patch = config.diffsky.patches[0]
+    seeds = getattr(config.seeds, f"patch_{patch}")
     settings = {
         key: getattr(model.params, key)
         for key in (
@@ -204,7 +207,7 @@ def preparation_attributes(
             **settings,
             "renameDict": {band: f"mag_{band}" for band in BANDS},
         },
-        "seed": getattr(config.seeds, f"noise_{name}"),
+        "seed": getattr(seeds, f"noise_{name}"),
         "batch_rows": BATCH_ROWS,
         "seeing": seeing(model),
         "selection": {**vars(config.selection), "year1_i": config.cuts.year1_i},
@@ -298,22 +301,30 @@ def build_catalogue(
     -------
     dict[str, Any]
         Attributes written with the catalogue, including selection counts and densities in galaxies per square arcminute.
+
+    Raises
+    ------
+    ValueError
+        The settings name more or fewer than one patch.
     """
+    if len(config.diffsky.patches) != 1:
+        raise ValueError("The catalogue build requires settings for one patch.")
+    patch = config.diffsky.patches[0]
+    
     # Harmonise and verify the raw data before drawing photometric noise.
     path = catalogue_path(root, name)
     table = harmonise(name, read_raw(name, root, config), config)
     validate_harmonised(table, name)
     
     # Observe the catalogue and apply the Year 1 lensing selection.
-    seed = getattr(config.seeds, f"noise_{name}")
     model = make_noise_model()
-    table = observe(table, seed, model)
+    settings = preparation_attributes(name, config, model)
+    table = observe(table, settings["seed"], model)
     table = select(lensing_quantities(table, model), config)
     
     # Collect the settings and measure the selected sample.
     cuts = selection_steps(table, config)
-    settings = preparation_attributes(name, config, model)
-    area_arcmin2 = settings["area_deg2"] * 3600
+    area_arcmin2 = box_area_deg2(flagship_box(config, patch)) * 3600
     attributes = {
         "catalogue": name,
         "rows": len(table),

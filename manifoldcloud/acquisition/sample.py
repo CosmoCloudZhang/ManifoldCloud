@@ -1,6 +1,6 @@
 """Make and verify deterministic samples of the two stored raw catalogues.
 
-Run python scripts/acquisition/sample.py with --make to write two sample Parquet files, their manifest and a README from the verified raw catalogues. Run the same command with --verify to check the stored sample files offline, including that they were made from the raw files that the settings name now.
+Run python scripts/acquisition/sample.py with --make to write two sample Parquet files, their manifest and a README from the verified raw catalogues of every patch. Run the same command with --verify to check the stored sample files offline, including that they were made from the raw files that the settings name now.
 """
 
 import argparse
@@ -142,6 +142,31 @@ def sample_diffsky(
     return pa.concat_tables(samples)
 
 
+def _raw_sources(
+    root: str | Path,
+    config: SimpleNamespace,
+) -> tuple[list[Path], list[Path]]:
+    """List the sources of both samples in the order of the configured patches.
+
+    Arguments
+    ---------
+    root : str | pathlib.Path
+        Catalogue data root.
+    config : types.SimpleNamespace
+        Project settings containing the Diffsky build and patches.
+
+    Returns
+    -------
+    tuple[list[pathlib.Path], list[pathlib.Path]]
+        Flagship Parquet files and Diffsky folders, each in patch order.
+    """
+    patches = config.diffsky.patches
+    flagship = [
+        flagship_folder(root, config, patch) / "flagship.parquet" for patch in patches
+    ]
+    return flagship, [diffsky_folder(root, config, patch) for patch in patches]
+
+
 def _raw_rows(path: Path) -> int:
     """Read the recorded row count of a raw file whose checksum matches.
 
@@ -164,11 +189,12 @@ def _raw_rows(path: Path) -> int:
         entry = verified_entry(path.parent / "manifest.json", path)
     except (OSError, ValueError) as error:
         raise ValueError(
-            f"Cannot verify {path.name}. Run python scripts/acquisition/status.py"
+            f"Cannot verify {path}. Run python scripts/acquisition/status.py"
         ) from error
     if entry is None:
         raise ValueError(
-            f"Missing or changed raw file {path.name}. Run python scripts/acquisition/status.py"
+            f"Missing or changed raw file {path}. "
+            "Run python scripts/acquisition/status.py"
         )
     return entry["row_count"]
 
@@ -231,7 +257,7 @@ def _readme(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings with the CosmoHub catalogue number and the Diffsky build, patch and area in square degrees.
+        Project settings with the CosmoHub catalogue number and the Diffsky build, patches and area in square degrees.
     fraction : float
         Dimensionless sampling fraction for both catalogues.
     flagship_rows : int
@@ -245,6 +271,8 @@ def _readme(
         Sample README text with the catalogue sources, sampling rules and row counts.
     """
     diffsky = config.diffsky
+    patches = ", ".join(map(str, diffsky.patches))
+    label = "patch" if len(diffsky.patches) == 1 else "patches"
     return f"""# A sample of the raw ManifoldCloud catalogues
 
 Made by `python scripts/acquisition/sample.py --make`. Each file keeps a fixed fraction ({fraction}) of the rows of the raw catalogue, chosen by a rule that gives the same rows on every machine.
@@ -252,9 +280,9 @@ Made by `python scripts/acquisition/sample.py --make`. Each file keeps a fixed f
 | File | Source | Rule | Rows |
 |---|---|---|---|
 | `{FLAGSHIP_NAME}` | Euclid Flagship 2, release 1.1, CosmoHub catalogue {config.flagship.catalogue} | `{FLAGSHIP_RULE}` | {flagship_rows:,} |
-| `{DIFFSKY_NAME}` | Diffsky `{diffsky.catalogue}`, patch {diffsky.patch} | `{DIFFSKY_RULE}` | {diffsky_rows:,} |
+| `{DIFFSKY_NAME}` | Diffsky `{diffsky.catalogue}` | `{DIFFSKY_RULE}` | {diffsky_rows:,} |
 
-Both cover the same {diffsky.area_deg2} deg². Check the files with `python scripts/acquisition/sample.py --verify`.
+Both cover the same {diffsky.area_deg2} deg² across {label} {patches}. Check the files with `python scripts/acquisition/sample.py --verify`.
 
 ## Terms
 
@@ -279,7 +307,7 @@ def make(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings containing the CosmoHub catalogue number and the Diffsky catalogue name, patch, area and simulation steps.
+        Project settings containing the CosmoHub catalogue number and the Diffsky catalogue name, patches, area and simulation steps.
     root : str | pathlib.Path
         Data root containing the raw inputs and the sample output folder.
     fraction : float
@@ -290,23 +318,32 @@ def make(
     Raises
     ------
     ValueError
-        The fraction is invalid, the destination is a symbolic link, no Diffsky steps are configured, or a raw input fails verification.
+        The fraction is invalid, the destination is a symbolic link, no Diffsky patches or steps are configured, or a raw input fails verification.
     """
     fraction = _fraction(fraction)
     destination = sample_folder(root)
-    flagship = flagship_folder(root, config) / "flagship.parquet"
-    diffsky = diffsky_folder(root, config)
+    flagship, diffsky = _raw_sources(root, config)
+    if not flagship:
+        raise ValueError("No Diffsky patches are configured")
     steps = list(config.diffsky.steps)
     if not steps:
         raise ValueError(
             "No Diffsky shells are configured. Run python scripts/acquisition/status.py"
         )
-    flagship_rows = _raw_rows(flagship)
-    diffsky_rows = sum(_raw_rows(diffsky / f"shell_{step}.parquet") for step in steps)
+    flagship_rows = sum(_raw_rows(path) for path in flagship)
+    diffsky_rows = sum(
+        _raw_rows(folder / f"shell_{step}.parquet")
+        for folder in diffsky
+        for step in steps
+    )
     
-    # Select rows from both verified sources.
-    flagship_sample = sample_flagship(flagship, fraction)
-    diffsky_sample = sample_diffsky(diffsky, steps, fraction)
+    # Select rows from the verified sources in patch order.
+    flagship_sample = pa.concat_tables([
+        sample_flagship(path, fraction) for path in flagship
+    ])
+    diffsky_sample = pa.concat_tables([
+        sample_diffsky(folder, steps, fraction) for folder in diffsky
+    ])
     flagship_details = {
         "fraction": fraction,
         "rule": FLAGSHIP_RULE,
@@ -356,7 +393,7 @@ def _verify_file(
     columns: Iterable[str],
     column: str,
     rule: str,
-    source: Path,
+    sources: list[Path],
 ) -> int:
     """Verify the metadata and sampled rows of one Parquet file.
 
@@ -370,8 +407,8 @@ def _verify_file(
         Column used to compute each row's sampling value.
     rule : str
         Sampling rule expected in the manifest details.
-    source : pathlib.Path
-        Raw file or folder that the settings name now. It need not exist.
+    sources : list[pathlib.Path]
+        Raw files or folders that the settings name now, in patch order. They need not exist.
 
     Returns
     -------
@@ -387,7 +424,10 @@ def _verify_file(
     entry = verified_entry(manifest, path)
     if entry is None:
         raise ValueError("missing or changed since sampling")
-    if entry["source"] != portable_source(manifest, source):
+    stored = entry["source"]
+    if isinstance(stored, str):
+        stored = [stored]
+    if stored != portable_source(manifest, sources):
         raise ValueError(
             "made from other raw files than the settings name now. "
             "Run python scripts/acquisition/sample.py --make"
@@ -417,7 +457,7 @@ def verify(config: SimpleNamespace, root: str | Path) -> bool:
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings containing the required raw columns for both catalogues and the Diffsky catalogue name.
+        Project settings containing the required raw columns for both catalogues and the Diffsky catalogue name and patches.
     root : str | pathlib.Path
         Data root containing the sample folder. The raw files need not be present.
 
@@ -432,25 +472,26 @@ def verify(config: SimpleNamespace, root: str | Path) -> bool:
         The sample folder is a symbolic link.
     """
     directory = sample_folder(root)
+    flagship, diffsky = _raw_sources(root, config)
     complete = True
-    for name, columns, column, rule, source in (
+    for name, columns, column, rule, sources in (
         (
             FLAGSHIP_NAME,
             config.flagship.columns,
             "random_index",
             FLAGSHIP_RULE,
-            flagship_folder(root, config) / "flagship.parquet",
+            flagship,
         ),
         (
             DIFFSKY_NAME,
             [*config.diffsky.columns, "is_synthetic", "step"],
             "gal_id",
             DIFFSKY_RULE,
-            diffsky_folder(root, config),
+            diffsky,
         ),
     ):
         try:
-            rows = _verify_file(directory / name, columns, column, rule, source)
+            rows = _verify_file(directory / name, columns, column, rule, sources)
         except (OSError, ValueError, KeyError, TypeError) as error:
             print(f"{name}: {error}")
             complete = False

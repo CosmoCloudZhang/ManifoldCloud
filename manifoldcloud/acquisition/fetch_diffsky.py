@@ -1,8 +1,8 @@
 """Acquire the Diffsky shells from the public server and verify the stored rows.
 
-The mock stores each shell of a sky patch as two files, one for the resolved haloes and one for the synthetic haloes. The script reads the needed columns of both and keeps the rows below the acquisition limit in the i band. Each shell becomes one Parquet file under raw/diffsky/<catalogue>/ in the data root, with its checksum and source in manifest.json. A shell whose file already matches its recorded checksum is skipped, so an interrupted run can be restarted with the same command. Shells on the server are read three at a time, each in a process of its own. The server needs no account.
+The mock stores each shell of a sky patch as two files, one for the resolved haloes and one for the synthetic haloes. The script reads the needed columns of both and keeps the rows below the acquisition limit in the i band. Each shell becomes one Parquet file under raw/diffsky/<catalogue>/patch_<number>/ in the data root, with its checksum and source in manifest.json. A shell whose file already matches its recorded checksum is skipped, so an interrupted run can be restarted with the same command. Shells on the server are read three at a time, each in a process of its own. The server needs no account.
 
-Run python scripts/acquisition/fetch_diffsky.py with --check, --fetch or --verify. The fetch reads HDF5 shells and saves the filter transmission curves alongside the Parquet files. Verification uses the local copies.
+Run python scripts/acquisition/fetch_diffsky.py with --check, --fetch or --verify. Use --patch to select one patch, or omit it to process every configured patch in order. The fetch reads HDF5 shells and saves the filter transmission curves alongside the Parquet files. Verification uses the local copies.
 """
 
 import argparse
@@ -29,6 +29,7 @@ from manifoldcloud.acquisition.diffsky import (
     resource_sizes,
     shell_locations,
 )
+from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
 from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.provenance import (
     atomic_path,
@@ -38,19 +39,27 @@ from manifoldcloud.core.provenance import (
 )
 
 PROGRAM = "scripts/acquisition/fetch_diffsky.py"
-# Build and patch on which the reference values below and DEPTH_REFERENCE of the validation were measured. A test compares them with the default settings, so a change of build or patch asks for new measurements.
-MEASURED_ON = ("lsst_dp2_10_22_2026", 14)
-# Rows and synthetic rows of four source shells of patch 14 before the selection, read from the server on 4 December 2026.
+# Build and patches on which the reference values below and DEPTH_REFERENCE of the validation were measured. A test compares them with the default settings, so a change of build or patches asks for new measurements.
+MEASURED_ON = ("lsst_dp2_10_22_2026", (14, 13))
+# Rows and synthetic rows of four source shells before selection, read on 4 December 2026 for patch 14 and on 6 December 2026 for patch 13.
 REFERENCE_COUNTS = {
-    487: (207, 140),
-    442: (13_261, 10_080),
-    392: (47_795, 40_085),
-    300: (321_741, 270_350),
+    14: {
+        487: (207, 140),
+        442: (13_261, 10_080),
+        392: (47_795, 40_085),
+        300: (321_741, 270_350),
+    },
+    13: {
+        487: (177, 143),
+        442: (12_983, 9_998),
+        392: (50_786, 39_814),
+        300: (322_699, 270_432),
+    },
 }
-# Rows of step 300 with i < 25.3 and p_merge < 0.5, read on the same day.
-REFERENCE_STEP_300_BRIGHT = 129_710
-# Size in bytes of the 134 source files of patch 14, two for each shell, read on the same day.
-FULL_SOURCE_BYTES = 109_599_166_088
+# Rows of step 300 with i < 25.3 and p_merge < 0.5.
+REFERENCE_STEP_300_BRIGHT = {14: 129_710, 13: 130_533}
+# Size in bytes of the 134 source files of each patch, two for each shell.
+FULL_SOURCE_BYTES = {14: 109_599_166_088, 13: 109_915_690_108}
 # The original i-band limit at which the Flagship density is checked, used here for comparison.
 DENSITY_CUT = 25.3
 # The original i-band magnitude below which the depth check counts floor-halo galaxies. The reference shares of the validation were measured at this value, so it does not follow the gold-sample setting.
@@ -61,8 +70,8 @@ RETRY_WAITS = (30, 120)
 WORKERS = 3
 
 
-def diffsky_folder(root: str | Path, config: SimpleNamespace) -> Path:
-    """Return the folder for the configured catalogue's extracted shells.
+def diffsky_folder(root: str | Path, config: SimpleNamespace, patch: int) -> Path:
+    """Return the folder for a patch of the configured catalogue.
 
     Arguments
     ---------
@@ -70,13 +79,15 @@ def diffsky_folder(root: str | Path, config: SimpleNamespace) -> Path:
         Catalogue data root.
     config : types.SimpleNamespace
         Project settings containing the Diffsky catalogue name.
+    patch : int
+        Sky patch number.
 
     Returns
     -------
     pathlib.Path
         Folder for the raw Diffsky Parquet files and their manifest.
     """
-    return Path(root) / "raw" / "diffsky" / config.diffsky.catalogue
+    return Path(root) / "raw" / "diffsky" / config.diffsky.catalogue / f"patch_{patch}"
 
 
 def selected_steps(
@@ -150,6 +161,7 @@ def depth_statistics(
 def extract_shell(
     config: SimpleNamespace,
     location: str | Path,
+    patch: int,
     step: int,
     budget: TransferBudget | None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
@@ -158,9 +170,11 @@ def extract_shell(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings with the catalogue name, the patch, the requested columns and the i-band cut in mag.
+        Project settings with the catalogue name, the requested columns and the i-band cut in mag.
     location : str | pathlib.Path
         Local folder or HTTPS address that holds the source files.
+    patch : int
+        Sky patch number in the source file names.
     step : int
         Simulation step identifying the shell.
     budget : TransferBudget | None
@@ -177,7 +191,7 @@ def extract_shell(
         A file carries another version label than the configured catalogue.
     """
     parts, rows, members, size = [], {}, {}, 0
-    paths = shell_locations(location, step, config.diffsky.patch)
+    paths = shell_locations(location, step, patch)
     for (kind, _, synthetic), path in zip(KINDS, paths, strict=True):
         with open_file(path, budget=budget) as handle:
             
@@ -201,7 +215,7 @@ def extract_shell(
     merged = table["p_merge"].ge(0.5)
     return selected, {
         "catalogue": config.diffsky.catalogue,
-        "patch": int(config.diffsky.patch),
+        "patch": patch,
         "source_bytes": size,
         # The files carry no shell edges, so this is the range of the true redshifts of the rows.
         "z_range": [float(redshift.min()), float(redshift.max())] if len(table) else None,
@@ -221,6 +235,7 @@ def extract_shell(
 def extract_with_retries(
     config: SimpleNamespace,
     location: str | Path,
+    patch: int,
     step: int,
     budget: TransferBudget | None,
     *,
@@ -234,6 +249,8 @@ def extract_with_retries(
         Project settings supplying the Diffsky columns and the acquisition limit in mag.
     location : str | pathlib.Path
         Local folder path or HTTPS URL containing the HDF5 shells.
+    patch : int
+        Sky patch number in the source file names.
     step : int
         Simulation step identifying the shell.
     budget : TransferBudget | None
@@ -254,7 +271,7 @@ def extract_with_retries(
     waits = RETRY_WAITS if remote else ()
     for wait in (*waits, None):
         try:
-            return extract_shell(config, location, step, budget)
+            return extract_shell(config, location, patch, step, budget)
         except (OSError, aiohttp.ClientError) as error:
             if wait is None:
                 raise
@@ -265,11 +282,13 @@ def extract_with_retries(
             sleep(wait)
 
 
-def check_reference_counts(step: int, details: dict[str, Any]) -> None:
+def check_reference_counts(patch: int, step: int, details: dict[str, Any]) -> None:
     """Compare the source counts for a reference shell with the recorded values.
 
     Arguments
     ---------
+    patch : int
+        Sky patch on which the reference values were measured.
     step : int
         Simulation step identifying one of the reference shells.
     details : dict
@@ -281,14 +300,20 @@ def check_reference_counts(step: int, details: dict[str, Any]) -> None:
         A count differs from the reference value.
     """
     counts = details["rows_before"], details["synthetic_before"]
-    if counts != REFERENCE_COUNTS[step]:
+    reference = REFERENCE_COUNTS[patch][step]
+    if counts != reference:
         raise ValueError(
-            f"Step {step} has rows/synthetic {counts}, expected {REFERENCE_COUNTS[step]}"
+            f"Patch {patch}, step {step} has rows/synthetic {counts}, "
+            f"expected {reference}"
         )
-    if step == 300 and details["bright_and_unmerged"] != REFERENCE_STEP_300_BRIGHT:
+    if (
+        step == 300
+        and details["bright_and_unmerged"] != REFERENCE_STEP_300_BRIGHT[patch]
+    ):
         raise ValueError(
-            f"Step 300 bright and unmerged: {details["bright_and_unmerged"]:,}, "
-            f"expected {REFERENCE_STEP_300_BRIGHT:,}"
+            f"Patch {patch}, step 300 bright and unmerged: "
+            f"{details['bright_and_unmerged']:,}, "
+            f"expected {REFERENCE_STEP_300_BRIGHT[patch]:,}"
         )
 
 
@@ -393,7 +418,7 @@ def check(
     steps : collections.abc.Sequence[int]
         Simulation steps whose two files are measured.
     full : bool
-        Whether the steps cover the whole catalogue, so that the total is compared with the recorded size.
+        Whether the steps cover the whole patch, so that the total is compared with the recorded size where available.
     patch : int
         Sky patch number in the file names.
 
@@ -410,10 +435,12 @@ def check(
     print(
         f"Total source size: {total:,} bytes across {len(paths)} files of {len(steps)} shells"
     )
-    if full:
-        if total != FULL_SOURCE_BYTES:
+    reference = FULL_SOURCE_BYTES.get(patch)
+    if full and reference is not None:
+        if total != reference:
             raise ValueError(
-                f"Full Diffsky source size differs from {FULL_SOURCE_BYTES:,} bytes"
+                f"Full Diffsky source size differs from {reference:,} bytes "
+                f"for patch {patch}"
             )
         print("The total matches the size recorded for the catalogue.")
 
@@ -422,6 +449,7 @@ def store_shell(
     config: SimpleNamespace,
     location: str | Path,
     folder: Path,
+    patch: int,
     step: int,
     command: str,
 ) -> tuple[int, dict[str, Any], TransferBudget, float]:
@@ -430,11 +458,13 @@ def store_shell(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings with the catalogue name, the patch, the requested columns and the i-band cut in mag.
+        Project settings with the catalogue name, the requested columns and the i-band cut in mag.
     location : str | pathlib.Path
         Local folder or HTTPS address that holds the source files.
     folder : pathlib.Path
         Local raw output folder that holds the shells and manifest.
+    patch : int
+        Sky patch number in the source file names.
     step : int
         Simulation step identifying the shell.
     command : str
@@ -452,11 +482,12 @@ def store_shell(
     """
     started = perf_counter()
     budget = TransferBudget()
-    sources = shell_locations(location, step, config.diffsky.patch)
+    sources = shell_locations(location, step, patch)
     output = folder / f"shell_{step}.parquet"
     selected, details = extract_with_retries(
         config,
         location,
+        patch,
         step,
         budget,
         remote=not isinstance(sources[0], Path),
@@ -483,6 +514,7 @@ def store_shell_in_worker(
     config: SimpleNamespace,
     location: str | Path,
     folder: Path,
+    patch: int,
     step: int,
     command: str,
 ) -> tuple[int, dict[str, Any], TransferBudget, float]:
@@ -491,11 +523,13 @@ def store_shell_in_worker(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings with the catalogue name, the patch, the requested columns and the i-band cut in mag.
+        Project settings with the catalogue name, the requested columns and the i-band cut in mag.
     location : str | pathlib.Path
         Local folder or HTTPS address that holds the source files.
     folder : pathlib.Path
         Local raw output folder that holds the shells and manifest.
+    patch : int
+        Sky patch number in the source file names.
     step : int
         Simulation step identifying the shell.
     command : str
@@ -516,7 +550,7 @@ def store_shell_in_worker(
     Some errors of the HTTP client hold objects that cannot be sent from one process to another, so the worker sends the text of the error instead.
     """
     try:
-        return store_shell(config, location, folder, step, command)
+        return store_shell(config, location, folder, patch, step, command)
     except (OSError, ValueError, aiohttp.ClientError) as error:
         raise ValueError(f"{type(error).__name__}: {error}") from None
 
@@ -525,6 +559,7 @@ def read_shells(
     config: SimpleNamespace,
     location: str | Path,
     folder: Path,
+    patch: int,
     steps: Sequence[int],
     command: str,
     workers: int,
@@ -535,11 +570,13 @@ def read_shells(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings with the catalogue name, the patch, the requested columns and the i-band cut in mag.
+        Project settings with the catalogue name, the requested columns and the i-band cut in mag.
     location : str | pathlib.Path
         Local folder or HTTPS address that holds the source files.
     folder : pathlib.Path
         Local raw output folder that holds the shells and manifest.
+    patch : int
+        Sky patch number in the source file names.
     steps : collections.abc.Sequence[int]
         Simulation steps of the shells to store.
     command : str
@@ -560,7 +597,7 @@ def read_shells(
     """
     if workers == 1:
         for step in steps:
-            yield store_shell(config, location, folder, step, command)
+            yield store_shell(config, location, folder, patch, step, command)
         return
     with ProcessPoolExecutor(max_workers=workers) as pool:
         jobs = {
@@ -569,6 +606,7 @@ def read_shells(
                 config,
                 location,
                 folder,
+                patch,
                 step,
                 command,
             ): step
@@ -618,7 +656,12 @@ def report_shell(
         )
 
 
-def fetch(args: argparse.Namespace, config: SimpleNamespace, root: str | Path) -> None:
+def fetch(
+    args: argparse.Namespace,
+    config: SimpleNamespace,
+    root: str | Path,
+    patch: int,
+) -> None:
     """Extract the selected shells and curves, reusing verified outputs by default.
 
     Arguments
@@ -629,6 +672,8 @@ def fetch(args: argparse.Namespace, config: SimpleNamespace, root: str | Path) -
         Project settings containing the catalogue location, columns, steps and magnitude limits.
     root : str | pathlib.Path
         Catalogue data root where the Parquet, curves and manifest files are stored.
+    patch : int
+        Sky patch to acquire.
 
     Raises
     ------
@@ -638,16 +683,13 @@ def fetch(args: argparse.Namespace, config: SimpleNamespace, root: str | Path) -
     location = args.location or config.diffsky.location
     steps, full = selected_steps(args.steps, config)
     if full:
-        check(location, steps, full, config.diffsky.patch)
+        check(location, steps, full, patch)
     
     # Prepare the destination and one transfer counter for the whole run.
-    folder = diffsky_folder(root, config)
+    folder = diffsky_folder(root, config, patch)
     manifest = folder / "manifest.json"
     command = command_line(PROGRAM, args.arguments)
-    remote = not isinstance(
-        shell_locations(location, steps[0], config.diffsky.patch)[0],
-        Path,
-    )
+    remote = not isinstance(shell_locations(location, steps[0], patch)[0], Path)
     budget = TransferBudget()
     started = perf_counter()
     empty_steps, pending, failures = [], [], []
@@ -684,6 +726,7 @@ def fetch(args: argparse.Namespace, config: SimpleNamespace, root: str | Path) -
             config,
             location,
             folder,
+            patch,
             pending,
             command,
             WORKERS if remote else 1,
@@ -725,6 +768,7 @@ def fetch(args: argparse.Namespace, config: SimpleNamespace, root: str | Path) -
 def verify(
     config: SimpleNamespace,
     folder: Path,
+    patch: int,
     steps: Iterable[int] | None = None,
 ) -> dict[str, int | float | list[int]]:
     """Verify local Diffsky shells against their checksums, cuts and reference counts.
@@ -732,9 +776,11 @@ def verify(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings containing the Diffsky steps, columns, area in deg² and magnitude cut in mag, and the bounds of the Flagship box in degrees.
+        Project settings containing the Diffsky steps, columns and magnitude cut in mag, and the bounds of the Flagship boxes in degrees.
     folder : pathlib.Path
         Local folder with the extracted shells, curves and manifest.
+    patch : int
+        Sky patch to verify against its box and reference counts.
     steps : collections.abc.Iterable[int] | None, default None
         Shell numbers to check. None checks every configured shell and the transmission curves.
 
@@ -756,7 +802,8 @@ def verify(
     steps = list(config.diffsky.steps) if full else list(steps)
     manifest = folder / "manifest.json"
     limit = config.cuts.preselection_i
-    box = config.flagship.box
+    box = flagship_box(config, patch)
+    reference = REFERENCE_COUNTS.get(patch, {})
     checked = ["lsst_i_unlensed", "step", "lc_patch", "ra", "dec"]
     required = {*config.diffsky.columns, "is_synthetic", *checked}
     rows = bright = outside = 0
@@ -793,17 +840,17 @@ def verify(
             raise ValueError(
                 f"Diffsky shell {step} has rows labelled with another step."
             )
-        if not np.all(table.column("lc_patch").to_numpy() == config.diffsky.patch):
+        if not np.all(table.column("lc_patch").to_numpy() == patch):
             raise ValueError(
-                f"Diffsky shell {step} has rows from another patch than {config.diffsky.patch}."
+                f"Diffsky shell {step} has rows from another patch than {patch}."
             )
         if not np.all(magnitudes < limit):
             raise ValueError(
                 f"Diffsky shell {step} has rows that fail the acquisition limit "
                 f"i < {limit}."
             )
-        if step in REFERENCE_COUNTS:
-            check_reference_counts(step, details)
+        if step in reference:
+            check_reference_counts(patch, step, details)
             reference_steps.append(step)
         if len(magnitudes):
             faintest = max(faintest, float(magnitudes.max()))
@@ -822,7 +869,8 @@ def verify(
     
     # Report the checked rows and stop here when only a subset was requested.
     print(
-        f"Shells: {len(steps)} of {len(config.diffsky.steps)}, {rows:,} rows, all within the acquisition limit i < {limit}, "
+        f"Diffsky patch {patch}, shells: {len(steps)} of {len(config.diffsky.steps)}, "
+        f"{rows:,} rows, all within the acquisition limit i < {limit}, "
         f"faintest i = {faintest:.4f}"
     )
     print(
@@ -859,7 +907,7 @@ def verify(
             "The Diffsky transmission curves have no manifest record or differ from their "
             f"recorded checksum: {curves}"
         )
-    result["density"] = bright / config.diffsky.area_deg2
+    result["density"] = bright / box_area_deg2(box)
     print(
         f"Density at i < {DENSITY_CUT}: {result["density"]:,.0f} per deg^2 (no reference value is set)"
     )
@@ -893,6 +941,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--steps",
         help="Comma-separated subset of the catalogue steps (default: all)",
+    )
+    parser.add_argument(
+        "--patch",
+        type=int,
+        help="Diffsky sky patch number (default: all configured patches)",
     )
     parser.add_argument(
         "--location",
@@ -931,17 +984,25 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         config = load()
         root = resolve_data_root(args.data_root, config)
-        if args.verify:
-            steps = selected_steps(args.steps, config)[0] if args.steps else None
-            verify(config, diffsky_folder(root, config), steps)
-        elif args.check:
-            check(
-                args.location or config.diffsky.location,
-                *selected_steps(args.steps, config),
-                config.diffsky.patch,
-            )
-        else:
-            fetch(args, config, root)
+        patches = config.diffsky.patches
+        if args.patch is not None:
+            if args.patch not in patches:
+                parser.error(f"--patch must be one of {', '.join(map(str, patches))}")
+            patches = [args.patch]
+        for patch in patches:
+            if args.verify:
+                steps = selected_steps(args.steps, config)[0] if args.steps else None
+                verify(config, diffsky_folder(root, config, patch), patch, steps)
+            elif args.check:
+                print(f"Diffsky patch {patch}")
+                check(
+                    args.location or config.diffsky.location,
+                    *selected_steps(args.steps, config),
+                    patch,
+                )
+            else:
+                print(f"Diffsky patch {patch}", flush=True)
+                fetch(args, config, root, patch)
     except (OSError, ValueError, aiohttp.ClientError) as error:
         parser.exit(1, f"{error}\n")
 

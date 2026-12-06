@@ -63,11 +63,18 @@ from manifoldcloud.core.provenance import (
 )
 
 PROGRAM = "scripts/catalogue/validate.py"
-# Three shells of the build and patch named by MEASURED_ON of the Diffsky fetch (lsst_dp2_10_22_2026, patch 14): redshift range, magnitude bin with the most galaxies, and the share in per cent of the galaxies in haloes at the mass floor that are brighter than the depth cut.
+# Three shells per patch of the build named by MEASURED_ON of the Diffsky fetch: redshift range, magnitude bin with the most galaxies, and the share in per cent of the galaxies in haloes at the mass floor that are brighter than the depth cut.
 DEPTH_REFERENCE = {
-    442: ((0.10, 0.13), (22.5, 23.0), 71.2),
-    392: ((0.24, 0.27), (24.5, 25.0), 2.9),
-    300: ((0.62, 0.66), (26.5, 27.0), 0.1),
+    14: {
+        442: ((0.10, 0.13), (22.5, 23.0), 71.2),
+        392: ((0.24, 0.27), (24.5, 25.0), 2.9),
+        300: ((0.62, 0.66), (26.5, 27.0), 0.1),
+    },
+    13: {
+        442: ((0.10, 0.13), (22.0, 22.5), 72.1),
+        392: ((0.24, 0.27), (24.5, 25.0), 3.1),
+        300: ((0.62, 0.66), (26.5, 27.0), 0.1),
+    },
 }
 DEPTH_TOLERANCE_PP = 2.0
 # The LSST DESC Science Requirements Document's Rubin Year 1 source sample.
@@ -307,26 +314,39 @@ def summarise_catalogue(
     }
 
 
-def diffsky_depth(manifest: dict[str, Any]) -> dict[str, bool | list[dict[str, Any]]]:
-    """Compare pre-cut Diffsky measurements with the three reference shells.
+def diffsky_depth(
+    manifest: dict[str, Any],
+    patch: int,
+) -> dict[str, bool | list[dict[str, Any]]]:
+    """Compare pre-cut Diffsky measurements with the patch's three reference shells.
 
     Arguments
     ---------
     manifest : dict[str, Any]
         Raw Diffsky manifest with per-shell magnitude peak bins in mag and counts of floor-halo rows before the cut.
+    patch : int
+        Diffsky patch with measured depth references.
 
     Returns
     -------
     dict[str, bool | list[dict[str, Any]]]
         Overall pass flag and per-shell evidence, with dimensionless redshift ranges, peak bin edges in mag and differences in percentage points when available.
+
+    Raises
+    ------
+    ValueError
+        No depth references were measured for this patch.
     """
+    reference = DEPTH_REFERENCE.get(patch)
+    if reference is None:
+        raise ValueError(f"No depth references for Diffsky patch {patch}.")
     files = manifest.get("files", {})
     rows = []
     for step, (
         reference_z,
         reference_peak,
         reference_percent,
-    ) in DEPTH_REFERENCE.items():
+    ) in reference.items():
         details = files.get(f"shell_{step}.parquet", {}).get("details", {})
         depth = details.get("depth")
         row = {
@@ -996,14 +1016,15 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> No
         
         # Compare Diffsky's raw depth and transmission curves with the references.
         if "diffsky" in names:
-            source = diffsky_folder(root, config)
+            patch = config.diffsky.patches[0]
+            source = diffsky_folder(root, config, patch)
             manifest = source / "manifest.json"
             curve_file = args.curve_file or (
                 source
                 / f"diffsky_{config.diffsky.catalogue}_transmission_curves.hdf5"
             )
             inputs.extend((manifest, curve_file))
-            summary["diffsky_depth"] = diffsky_depth(load_manifest(manifest))
+            summary["diffsky_depth"] = diffsky_depth(load_manifest(manifest), patch)
             summary["diffsky_filter_curves"] = compare_filter_curves(curve_file)
             for row in summary["diffsky_depth"]["rows"]:
                 print(f"Diffsky depth: {row}")

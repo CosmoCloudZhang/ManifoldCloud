@@ -3,8 +3,8 @@
 catalogue = "lsst_dp2_10_22_2026"
 location = "https://portal.nersc.gov/cfs/hacc/aphearin/diffsky_data/lsst_dp2_10_22_2026/"
 steps = [97, 100, 102, 105, 107, 110, 113, 116, 119, 121, 124, 127, 131, 134, 137, 141, 144, 148, 151, 155, 159, 163, 167, 171, 176, 180, 184, 189, 194, 198, 203, 208, 213, 219, 224, 230, 235, 241, 247, 253, 259, 266, 272, 279, 286, 293, 300, 307, 315, 323, 331, 338, 347, 355, 365, 373, 382, 392, 401, 411, 421, 432, 442, 453, 464, 475, 487]
-patch = 14
-area_deg2 = 32.2289
+patches = [14, 13]
+area_deg2 = 64.4578
 h0 = 67.66
 omega_m = 0.3096446816
 columns = [
@@ -28,10 +28,16 @@ columns = [
   "log_stellar_mass", "log_sfr", "color_kind", "euclid_nisp_h",
 ]
 
-# The Flagship box is the footprint of the Diffsky patch, which lies inside the Flagship 2 octant. Its area must equal diffsky.area_deg2 to within 0.001 deg²; the fetch, the build and the validation stop if it does not. The raw Flagship 2 files are stored in a folder named after diffsky.patch.
-[flagship.box]
+# Each Flagship box follows the footprint of its Diffsky patch. Each box covers 32.2289 deg², and their sum must match diffsky.area_deg2, both within 0.001 deg². The raw files of each catalogue are stored in a separate folder for each patch.
+[flagship.boxes.patch_14]
 ra_min = 180.0
 ra_max = 210.0
+dec_min = 75.6385
+dec_max = 80.9313
+
+[flagship.boxes.patch_13]
+ra_min = 150.0
+ra_max = 180.0
 dec_min = 75.6385
 dec_max = 80.9313
 
@@ -41,9 +47,13 @@ preselection_i = 26.5
 # Gold-sample limit for Rubin Year 1 in the LSST DESC Science Requirements Document, one magnitude brighter than the median i-band depth after one year. Every comparison and the lensing sample use it. It is not the limit used to acquire the catalogues.
 year1_i = 24.1
 
-[seeds]
+[seeds.patch_14]
 noise_flagship = 42
 noise_diffsky = 43
+
+[seeds.patch_13]
+noise_flagship = 44
+noise_diffsky = 45
 
 [selection]
 # This bright limit is also the bright cut of every comparison.

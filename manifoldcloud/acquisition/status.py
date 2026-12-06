@@ -2,7 +2,7 @@
 
 The check is offline. It reads every stored file once to recompute its SHA-256, so it answers "is the raw data complete and unchanged?" before any later step.
 
-Run python scripts/acquisition/status.py to compare the stored raw files with their manifests and print the verified and missing files for each catalogue.
+Run python scripts/acquisition/status.py to compare the stored raw files with their manifests and print the verified and missing files for each patch of each catalogue.
 """
 
 import argparse
@@ -27,8 +27,9 @@ FLAGSHIP_FILES = {
 def diffsky_status(
     root: str | Path,
     config: SimpleNamespace,
+    patch: int,
 ) -> dict[str, Path | list[int] | int | bool]:
-    """Check which Diffsky files match their recorded checksums.
+    """Check which Diffsky files of a patch match their recorded checksums.
 
     Arguments
     ---------
@@ -36,13 +37,15 @@ def diffsky_status(
         Catalogue data root.
     config : types.SimpleNamespace
         Project settings containing the Diffsky catalogue name and simulation steps.
+    patch : int
+        Diffsky patch number.
 
     Returns
     -------
     dict[str, pathlib.Path | list[int] | int | bool]
         Raw folder, verified and missing shell steps, verified galaxy count and whether the transmission curves verify.
     """
-    folder = diffsky_folder(root, config)
+    folder = diffsky_folder(root, config, patch)
     manifest = folder / "manifest.json"
     verified, rows = [], 0
     for step in config.diffsky.steps:
@@ -63,22 +66,25 @@ def diffsky_status(
 def flagship_status(
     root: str | Path,
     config: SimpleNamespace,
+    patch: int,
 ) -> dict[str, Path | list[str] | int | None]:
-    """Check which Flagship files match their recorded checksums.
+    """Check which Flagship files of a patch match their recorded checksums.
 
     Arguments
     ---------
     root : str | pathlib.Path
         Catalogue data root.
     config : types.SimpleNamespace
-        Project settings containing the number of the Diffsky patch that names the Flagship folder.
+        Project settings containing the configured patches.
+    patch : int
+        Diffsky patch number that names the Flagship folder.
 
     Returns
     -------
     dict[str, pathlib.Path | list[str] | int | None]
         Raw folder, labels of verified and missing files, and the galaxy count if the catalogue verifies. None marks an unavailable count.
     """
-    folder = flagship_folder(root, config)
+    folder = flagship_folder(root, config, patch)
     manifest = folder / "manifest.json"
     entries = {
         label: verified_entry(manifest, folder / name)
@@ -94,43 +100,50 @@ def flagship_status(
 
 
 def report(root: str | Path, config: SimpleNamespace) -> bool:
-    """Print the acquisition status for both catalogues.
+    """Print the acquisition status for every patch of both catalogues.
 
     Arguments
     ---------
     root : str | pathlib.Path
         Data root containing the raw files and their manifests.
     config : types.SimpleNamespace
-        Project settings containing the Diffsky catalogue name and simulation steps.
+        Project settings containing the Diffsky catalogue name, patches and simulation steps.
 
     Returns
     -------
     bool
         True when all Flagship files, Diffsky shells and transmission curves match their checksums.
     """
-    diffsky, flagship = diffsky_status(root, config), flagship_status(root, config)
     print(f"Data root: {root}")
+    patches = config.diffsky.patches
+    steps = len(config.diffsky.steps)
+    complete = bool(patches)
+    for patch in patches:
+        # Report the Diffsky shells and curves.
+        diffsky = diffsky_status(root, config, patch)
+        print(
+            f"Diffsky {config.diffsky.catalogue} patch {patch}: "
+            f"{len(diffsky["verified"])} of {steps} shells verified, "
+            f"{diffsky["rows"]:,} rows"
+        )
+        if diffsky["missing"]:
+            missing = ", ".join(map(str, diffsky["missing"]))
+            print(f"  missing or changed steps: {missing}")
+        curves = "verified" if diffsky["curves"] else "missing or changed"
+        print(f"  transmission curves: {curves}")
+        
+        # Report the Flagship queries and results.
+        flagship = flagship_status(root, config, patch)
+        rows = f", {flagship["rows"]:,} rows" if flagship["rows"] is not None else ""
+        print(
+            f"Flagship 2 patch {patch}: {len(flagship["verified"])} of "
+            f"{len(FLAGSHIP_FILES)} files verified{rows}"
+        )
+        if flagship["missing"]:
+            print(f"  missing or changed: {", ".join(flagship["missing"])}")
+        if diffsky["missing"] or not diffsky["curves"] or flagship["missing"]:
+            complete = False
     
-    # Report the Diffsky shells and curves.
-    print(
-        f"Diffsky {config.diffsky.catalogue}: {len(diffsky["verified"])} of {len(config.diffsky.steps)} "
-        f"shells verified, {diffsky["rows"]:,} rows"
-    )
-    if diffsky["missing"]:
-        print(f"  missing or changed steps: {", ".join(map(str, diffsky["missing"]))}")
-    print(
-        f"  transmission curves: {"verified" if diffsky["curves"] else "missing or changed"}"
-    )
-    
-    # Report the Flagship queries and results.
-    rows = f", {flagship["rows"]:,} rows" if flagship["rows"] is not None else ""
-    print(
-        f"Flagship 2 box: {len(flagship["verified"])} of {len(FLAGSHIP_FILES)} files verified{rows}"
-    )
-    if flagship["missing"]:
-        print(f"  missing or changed: {", ".join(flagship["missing"])}")
-    
-    complete = not diffsky["missing"] and diffsky["curves"] and not flagship["missing"]
     print("Acquisition complete." if complete else "Acquisition incomplete.")
     return complete
 

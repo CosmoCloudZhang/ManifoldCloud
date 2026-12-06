@@ -417,7 +417,7 @@ def validation_root(comparison_files: dict[str, Path]) -> Path:
             row_count=6,
             details=preparation_attributes(name, config),
         )
-    source = diffsky_folder(root, config)
+    source = diffsky_folder(root, config, 14)
     source.mkdir(parents=True)
     manifest = {
         "files": {
@@ -591,7 +591,7 @@ def test_diffsky_depth_enforces_peak_and_percentage_point_tolerance() -> None:
             "shell_300.parquet": _depth_entry(26.5, 1000, 1),
         }
     }
-    matches = diffsky_depth(manifest)
+    matches = diffsky_depth(manifest, 14)
     assert matches["passed"]
     assert [row["floor_halo_bright_percent"] for row in matches["rows"]] == [
         73.2,
@@ -603,10 +603,29 @@ def test_diffsky_depth_enforces_peak_and_percentage_point_tolerance() -> None:
     manifest["files"]["shell_442.parquet"] = _depth_entry(22.5, 1000, 733)
     manifest["files"]["shell_392.parquet"] = _depth_entry(24.0, 1000, 29)
     del manifest["files"]["shell_300.parquet"]
-    different = diffsky_depth(manifest)
+    different = diffsky_depth(manifest, 14)
     assert not different["passed"]
     assert [(row["step"], row["status"]) for row in different["rows"]] == [
         (442, "failed"),
         (392, "failed"),
         (300, "missing"),
     ]
+
+
+def test_diffsky_depth_uses_the_reference_of_the_patch() -> None:
+    """The fabricated peak and share for patch 13 use its own reference values."""
+    manifest = {
+        "files": {
+            "shell_442.parquet": _depth_entry(22.0, 1000, 721),
+            "shell_392.parquet": _depth_entry(24.5, 1000, 31),
+            "shell_300.parquet": _depth_entry(26.5, 1000, 1),
+        }
+    }
+    depth = diffsky_depth(manifest, 13)
+    assert depth["passed"]
+    assert [row["expected_floor_halo_bright_percent"] for row in depth["rows"]] == [
+        72.1,
+        3.1,
+        0.1,
+    ]
+    assert not diffsky_depth(manifest, 14)["passed"]

@@ -107,12 +107,18 @@ def test_box_area_is_the_solid_angle_between_the_bounds() -> None:
     assert box_area_deg2(BOX) == pytest.approx(32.228892, abs=1e-6)
 
 
-def test_default_box_covers_the_area_of_the_settings() -> None:
-    """The box of the default settings has the area that the settings give for both catalogues."""
+def test_default_boxes_cover_the_area_of_the_settings() -> None:
+    """Both default boxes cover equal parts of the configured area."""
     with (ROOT / "config" / "default.toml").open("rb") as source:
         config = tomllib.load(source)
-    area = box_area_deg2(config["flagship"]["box"])
-    assert abs(area - config["diffsky"]["area_deg2"]) < AREA_TOLERANCE
+    assert config["diffsky"]["patches"] == [14, 13]
+    boxes = config["flagship"]["boxes"]
+    assert boxes["patch_14"] == BOX
+    assert boxes["patch_13"] == {**BOX, "ra_min": 150.0, "ra_max": 180.0}
+    areas = [box_area_deg2(box) for box in boxes.values()]
+    area = config["diffsky"]["area_deg2"]
+    assert areas == pytest.approx([area / 2, area / 2], abs=AREA_TOLERANCE)
+    assert sum(areas) == pytest.approx(area, abs=AREA_TOLERANCE)
 
 
 def test_box_data_query_selects_the_approved_columns() -> None:
@@ -121,12 +127,11 @@ def test_box_data_query_selects_the_approved_columns() -> None:
         config = tomllib.load(source)
     flagship = config["flagship"]
     assert flagship["table"] == TABLE
-    assert flagship["box"] == BOX
     assert flagship["columns"] == COLUMNS
     data_query = build_data_query(
         flagship["table"],
         flagship["columns"],
-        [flagship["box"]],
+        [flagship["boxes"]["patch_14"]],
         i_limit=config["cuts"]["preselection_i"],
     )
     selected = re.search(r"\bSELECT\s+(.*?)\s+FROM\b", data_query, re.I | re.S)[1]
