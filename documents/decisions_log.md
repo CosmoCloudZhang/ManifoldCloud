@@ -900,3 +900,72 @@ The ten validation figures are unchanged as well, byte for byte. All five notebo
 - Several packages of the recipe carry no version, among them `matplotlib`, `fsspec`, `aiohttp` and `requests`, so a later update of the environment can move them.
 - Rows of the neighbouring Diffsky patches can lie inside the box. They are not in the files of patch 14 and have not been counted.
 - The notebooks do not state the roles of the two catalogues.
+
+## 2026-12-07 Patch 13 joins patch 14
+
+On 6 December the mentor said, “Yes, add patch 13 first and validate gold sample selection on both patch 13 & 14”. Patch 13 covers 32.2289 deg² from right ascension 150° to 180° and declination 75.6385° to 80.9313°. Together with patch 14 it gives both catalogues a footprint of 64.4578 deg², from right ascension 150° to 210°. [Default settings](../config/default.toml) · [Reproduction guide](reproduce_data.md)
+
+### Measurements before the fetch
+
+The inspected rows carried `lc_patch` 13 and ranged from right ascension 149.59° to 180.32°. The server listed 134 Diffsky source files totalling 109,915,690,108 bytes for patch 13. The sampled low-redshift shells showed the following differences.
+
+| Measure | Patch 14 | Patch 13 |
+|---|---:|---:|
+| Rows in the 21 shells below z = 0.66 | 1,726,938 | 1,717,172 |
+| Rows with original 16 < i < 24.1 and z from 0 to 0.1 | 10,936 | 11,357 |
+| Rows with original 16 < i < 24.1 and z from 0.1 to 0.2 | 55,796 | 57,174 |
+| Rows with original 16 < i < 24.1 and z from 0.2 to 0.3 | 102,123 | 109,017 |
+| Galaxies in resolved haloes at z < 0.3 | 38,249 | 46,588 |
+| Rows inside the other patch's box, in shells below z = 0.5 | 36 | 52 |
+
+Patch 13 had 22% more galaxies in resolved haloes at z < 0.3 in that comparison. On patch 14, the pre-fetch gold-sample calculation gave 307,185 Flagship 2 and 163,693 Diffsky galaxies below z = 0.3, with 77% of the Diffsky galaxies synthetic. The one-patch build reached 8.2 GB on the 16 GB test Mac. In the trial with doubled rows, the validation took 87 s against 51 s, and the noise, selection and validation notebooks took 94, 44 and 41 s against 46, 23 and 21 s.
+
+### Acquisition
+
+The mentor's Flagship 2 count query for patch 13 gave the same counts with or without the restriction to `kind` 0 or 1. Its density at original i < 25.3 was 190,442 galaxies per deg², 1.2% below the reference of 192,700 and within the 10% tolerance. The data query saved all 14,148,660 predicted rows and verification passed. The manifest intervals from SQL registration to result registration were 104.44 s for the count and 688.90 s for the fetch, after sign-in. [Flagship fetch](../manifoldcloud/acquisition/fetch_flagship.py)
+
+| Flagship 2 patch 13 count | Rows |
+|---|---:|
+| All rows | 29,407,328 |
+| i < 26.5 | 14,148,660 |
+| i < 25.5 | 7,084,604 |
+| i < 25.3 | 6,137,732 |
+| i < 24.5 | 3,400,013 |
+| i < 24.1 | 2,508,275 |
+
+Diffsky patch 13 verified all 67 shells and the transmission curves. The stored shells contain 10,011,313 galaxies, of which 915 lie outside the box of their patch, and give 161,752 galaxies per deg² at original i < 25.3. The four reference shells matched, including the 130,533 bright, unmerged rows before the acquisition cut in step 300. The fetch transferred 13,693,589,928 payload bytes in 4,713.57 s. Acquisition status then confirmed that both patches of both catalogues were complete. [Diffsky fetch](../manifoldcloud/acquisition/fetch_diffsky.py)
+
+### Layout and build
+
+The settings list patches 14 and 13 in order and give each its own Flagship 2 box and seeds. Each catalogue stores its raw files and their manifests in a separate folder for each patch. The fetch commands accept `--patch`, while status and sampling cover all configured patches. The build harmonises, observes and selects one patch at a time, appends it before reading the next, writes a 16-bit `patch` column after `id` and numbers `id` across each combined catalogue. The HDF5 attributes give patch statistics over 32.2289 deg² per patch and combined statistics over 64.4578 deg². [Combined catalogue build](../manifoldcloud/catalogue/build.py)
+
+```text
+Flagship 2
+  patch 14: 14,324,734 rows, 1,569,857 sample rows
+  patch 13: 14,148,660 rows, 1,573,981 sample rows
+Diffsky
+  patch 14: 9,906,507 rows, 1,703,836 sample rows
+  patch 13: 10,011,313 rows, 1,744,294 sample rows
+```
+
+The combined build took 172.01 s and peaked at 9,298,043,568 bytes. The two files hold 28,473,394 Flagship 2 and 19,917,820 Diffsky rows.
+
+### Rows outside the footprint
+
+The independent count on the combined files found 897 Diffsky rows outside the box of patch 14 and 915 outside the box of patch 13, the same counts as raw verification. It found 1,487 Diffsky rows outside the union of the boxes, or 0.007% of the stored rows. Of those, 1,099 are satellites and 388 are centrals, with 100 synthetic rows. Half lie within 0.15 arcmin of the footprint and the farthest is 5.75 arcmin away. In Flagship 2, 38 rows lie up to 0.013 arcsec outside the footprint, within the rounding of the 32-bit coordinates.
+
+| Diffsky rows | Outside the footprint | Of |
+|---|---:|---:|
+| Stored | 1,487 | 19,917,820 |
+| Original stage | 850 | 4,680,880 |
+| Observed stage | 845 | 4,740,698 |
+| Lensing sample | 681 | 3,448,130 |
+
+### Checks
+
+The raw sample verification passed for 283,817 Flagship 2 rows and 199,087 Diffsky rows. The independent catalogue check matched every earlier value in all 41 Flagship 2 and 40 Diffsky columns, the flag `sample` included, and matched patch 14's five cumulative counts and both densities exactly. It found patch 14 followed by patch 13 in both files and finite shear noise on every row. The validation passed all six depth checks and produced the summary and ten figures. All five notebooks ran to the end with zero errors, and each patch's i-band noise replay matched its stored measurements.
+
+### Left open
+
+- The catalogue stage is compared in the entry on the gold sample.
+- The halo-mass floor of Diffsky sets the low-redshift ratio between the two catalogues.
