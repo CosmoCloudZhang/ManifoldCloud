@@ -6,11 +6,11 @@ Read the notebooks in the order shown. All five use patches 14 and 13, which spa
 
 | Notebook | Inputs | What it shows and measures | Measured run time |
 |---|---|---|---:|
-| [acquisition/dataset.ipynb](acquisition/dataset.ipynb) | Full raw Parquet catalogues | Describes the kinds of galaxies in each catalogue. Compares redshift, magnitude and colour after the same cuts. | 17 s |
-| [catalogue/harmonisation.ipynb](catalogue/harmonisation.ipynb) | Full raw Parquet and combined HDF5 catalogues | Works through flux, identifiers and galaxy sizes. Checks the row counts and photometry and compares sizes and shapes. | 29 s |
-| [catalogue/noise.ipynb](catalogue/noise.ipynb) | Full raw Parquet and combined HDF5 catalogues | Replays the measurements with each patch's seed and checks them against the combined files. Compares magnitude errors and detection limits. Counts which galaxies enter or leave the window and measures how their colours change. | 116 s |
-| [catalogue/selection.ipynb](catalogue/selection.ipynb) | Combined HDF5 catalogues | Explains the cuts on the signal-to-noise ratio, the squared size ratio and the shear noise. Measures how many galaxies each cut removes and compares the resulting samples. | 44 s |
-| [catalogue/validation.ipynb](catalogue/validation.ipynb) | Combined HDF5 catalogues | Measures the differences at each stage and compares the samples with Rubin Year 1. Shows how the limit on the squared size ratio and the synthetic galaxies change the samples. | 42 s |
+| [acquisition/dataset.ipynb](acquisition/dataset.ipynb) | Full raw Parquet catalogues | Describes the kinds of galaxies in each catalogue. Compares redshift, magnitude and colour after the same cuts. | 19 s |
+| [catalogue/harmonisation.ipynb](catalogue/harmonisation.ipynb) | Full raw Parquet and combined HDF5 catalogues | Works through flux, identifiers and galaxy sizes. Checks the row counts and photometry and compares sizes and shapes. | 30 s |
+| [catalogue/noise.ipynb](catalogue/noise.ipynb) | Full raw Parquet and combined HDF5 catalogues | Replays the measurements with each patch's seed and checks them against the combined files. Compares magnitude errors and detection limits. Counts which galaxies enter or leave the window and measures how their colours change. | 121 s |
+| [catalogue/selection.ipynb](catalogue/selection.ipynb) | Combined HDF5 catalogues | Explains the cuts on the signal-to-noise ratio and the squared size ratio. Measures how many galaxies each cut removes, compares the gold samples and counts the gold galaxies below the shear-noise limit. | 48 s |
+| [catalogue/validation.ipynb](catalogue/validation.ipynb) | Combined HDF5 catalogues | Measures the differences at each stage and gives the gold sample patch by patch. Compares the gold galaxies below the shear-noise limit with Rubin Year 1 and shows how the squared size-ratio limit and synthetic galaxies affect the gold samples. | 44 s |
 
 ## The full catalogue files
 

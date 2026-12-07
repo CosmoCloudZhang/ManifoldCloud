@@ -4,7 +4,7 @@ ManifoldCloud supports a mentored student research project on photometric-redshi
 
 This repository holds the shared conda environment, the code that acquires the two simulated catalogues and the reference preparation. The students develop the analysis that follows.
 
-The word "reference" has three uses here. The reference catalogue is always Diffsky. The mentor's reference preparation is the mentor's version of the catalogue code, which runs on both catalogues. The Rubin Year 1 reference is the source sample that the survey expects after one year, with which the validation compares both lensing samples.
+The word "reference" has three uses here. The reference catalogue is always Diffsky. The mentor's reference preparation is the mentor's version of the catalogue code, which runs on both catalogues. The Rubin Year 1 reference is the source sample that the survey expects after one year. The validation compares it with the gold galaxies below the shear-noise limit in each catalogue.
 
 ## Status
 
@@ -12,7 +12,7 @@ The word "reference" has three uses here. The reference catalogue is always Diff
 |---|---|---|
 | `manifoldcloud.core` | Settings, logging, provenance | Complete |
 | `manifoldcloud.acquisition` | Retrieve Flagship 2 and Diffsky | Both patches acquired and verified |
-| `manifoldcloud.catalogue` | Harmonisation, Rubin Year 1 noise, lensing selection and validation | Mentor's reference version, run on the full two-patch catalogues. Students write their own conversion and check it against this version. |
+| `manifoldcloud.catalogue` | Harmonisation, Rubin Year 1 noise, gold-sample selection and validation | Mentor's reference version, run on the full two-patch catalogues. Students write their own conversion and check it against this version. |
 | Map training, redshift calibration, evaluation | | Not started; developed by the students |
 
 ## Install
@@ -79,7 +79,7 @@ python scripts/acquisition/sample.py --verify
 
 The reference build took about three minutes and wrote two combined HDF5 catalogues totalling about 5 GB under `outputs/data/catalogue/`.
 
-The [dataset notebook](notebooks/acquisition/dataset.ipynb) describes the rows of the full raw catalogues and compares redshift, magnitude and colour after the same cuts. The following notebooks measure what changes during [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb) and [lensing selection](notebooks/catalogue/selection.ipynb), then [compare the stages and check the samples against Rubin Year 1](notebooks/catalogue/validation.ipynb).
+The [dataset notebook](notebooks/acquisition/dataset.ipynb) describes the rows of the full raw catalogues and compares redshift, magnitude and colour after the same cuts. The following notebooks measure what changes during [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb) and [gold-sample selection](notebooks/catalogue/selection.ipynb), then [compare the stages and check the gold galaxies below the shear-noise limit against Rubin Year 1](notebooks/catalogue/validation.ipynb).
 
 ## Layout
 
