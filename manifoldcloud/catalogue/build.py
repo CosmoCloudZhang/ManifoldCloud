@@ -38,6 +38,7 @@ from manifoldcloud.catalogue.selection import (
     seeing,
     select,
     selection_steps,
+    shear_check,
 )
 from manifoldcloud.catalogue.sizes import SIZE_RULE
 from manifoldcloud.core.config import load, resolve_data_root
@@ -205,14 +206,14 @@ def preparation_attributes(
     name : str
         Catalogue key, flagship or diffsky.
     config : types.SimpleNamespace
-        Acquisition, conversion, patch, photometry, area and selection settings.
+        Acquisition, conversion, patch, photometry, area, gold and source settings.
     model : photerr.LsstErrorModel | None, default None
         Photometry model. None creates the Rubin Year 1 model.
 
     Returns
     -------
     dict[str, Any]
-        Catalogue key, acquisition settings, size rule, conversion settings, noise model, patch order, seeds, batch size, seeing in arcseconds, selection limits, coefficients and area in square degrees, in the order in which they are stored.
+        Catalogue key, acquisition settings, size rule, conversion settings, noise model, patch order, seeds, batch size, seeing in arcseconds, gold selection limits, source limits, coefficients and area in square degrees, in the order in which they are stored.
 
     Notes
     -----
@@ -266,6 +267,7 @@ def preparation_attributes(
         "batch_rows": BATCH_ROWS,
         "seeing": seeing(model),
         "selection": {**vars(config.selection), "year1_i": config.cuts.year1_i},
+        "source": vars(config.source).copy(),
         "coefficients": {
             "a": a,
             "b": b,
@@ -288,7 +290,7 @@ def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Pat
     root : str | Path
         Data root containing the combined catalogue and its manifest.
     config : types.SimpleNamespace
-        Settings that name the raw files and hold the photometry seeds, area and selection limits.
+        Settings that name the raw files and hold the photometry seeds, area, gold and source limits.
 
     Returns
     -------
@@ -389,14 +391,14 @@ def build_catalogue(
     root : str | Path
         Data root containing raw catalogue files and receiving the combined catalogue.
     config : types.SimpleNamespace
-        Catalogue, photometry seeds, area and selection settings.
+        Catalogue, photometry seeds, area, gold and source settings.
     command : str
         Repository-relative command recorded in the manifest.
 
     Returns
     -------
     dict[str, Any]
-        Attributes written with the catalogue, including selection counts and densities in galaxies per square arcminute.
+        Attributes written with the catalogue, including gold and shear-check counts and densities in galaxies per square arcminute.
 
     Raises
     ------
@@ -431,12 +433,14 @@ def build_catalogue(
             
             # Measure this patch with its own area before writing it.
             patch_cuts = selection_steps(table, config)
+            shear_noise = table.loc[shear_check(table, config), "shape_noise"]
             patch_attributes[str(patch)] = {
                 "rows": len(table),
                 "selection_steps": patch_cuts,
-                "density": patch_cuts["shape_noise"] / patch_area_arcmin2,
-                "effective_density": effective_density(
-                    table.loc[table["sample"], "shape_noise"], patch_area_arcmin2
+                "density": patch_cuts["resolution"] / patch_area_arcmin2,
+                "shear_rows": len(shear_noise),
+                "shear_effective_density": effective_density(
+                    shear_noise, patch_area_arcmin2
                 ),
             }
             table["id"] += rows
@@ -444,19 +448,21 @@ def build_catalogue(
             _append_rows(file, table, rows)
             rows += len(table)
             cuts.update(patch_cuts)
-            del table
+            del table, shear_noise
         
         # Equal patch areas make the mean effective density the footprint density.
-        total_effective = sum(
-            metrics["effective_density"] for metrics in patch_attributes.values()
+        shear_rows = sum(metrics["shear_rows"] for metrics in patch_attributes.values())
+        shear_effective = sum(
+            metrics["shear_effective_density"] for metrics in patch_attributes.values()
         ) / len(patches)
         attributes = {
             "catalogue": name,
             "rows": rows,
             **settings,
             "selection_steps": dict(cuts),
-            "density": cuts["shape_noise"] / area_arcmin2,
-            "effective_density": total_effective,
+            "density": cuts["resolution"] / area_arcmin2,
+            "shear_rows": shear_rows,
+            "shear_effective_density": shear_effective,
             "patches": patch_attributes,
         }
         _write_attributes(file, attributes)
@@ -500,16 +506,19 @@ def main(argv: Sequence[str] | None = None) -> None:
             for criterion, count in attributes["selection_steps"].items():
                 print(f"  {criterion}: {count:,} rows")
             print(
-                f"  sample density: {attributes['density']:.3f} galaxies per square arcminute"
+                f"  gold density: {attributes['density']:.3f} "
+                "galaxies per square arcminute"
             )
             print(
-                f"  effective density: {attributes['effective_density']:.3f} galaxies per square arcminute",
+                f"  below the shear-noise limit: {attributes['shear_rows']:,} rows, "
+                f"{attributes['shear_effective_density']:.3f} effective galaxies "
+                "per square arcminute",
                 flush=True,
             )
             for patch, metrics in attributes["patches"].items():
                 print(
                     f"  patch {patch}: {metrics['rows']:,} rows, "
-                    f"{metrics['selection_steps']['shape_noise']:,} sample rows",
+                    f"{metrics['selection_steps']['resolution']:,} gold rows",
                     flush=True,
                 )
     except (ValueError, OSError) as error:

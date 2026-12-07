@@ -109,7 +109,7 @@ def test_stage_colours_follow_the_pipeline_and_avoid_the_catalogues() -> None:
     assert STAGE_COLOURS == {
         "original": "darkblue",
         "observed": "olive",
-        "sample": "darkred",
+        "gold": "darkred",
     }
     assert not set(STAGE_COLOURS.values()) & set(CATALOGUE_COLOURS.values())
 

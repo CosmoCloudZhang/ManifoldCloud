@@ -177,7 +177,7 @@ def test_catalogue_layout_and_round_trip(tmp_path: Path) -> None:
             "id": np.array([3, 2**60], dtype=np.int64),
             "ra": np.array([195.2, 195.9], dtype=np.float64),
             "mag_i": np.array([23.0, np.nan], dtype=np.float32),
-            "sample": np.array([True, False], dtype=np.bool_),
+            "gold": np.array([True, False], dtype=np.bool_),
         }
     )
     attributes = {
@@ -201,8 +201,8 @@ def test_catalogue_layout_and_round_trip(tmp_path: Path) -> None:
     # Check that both readers recover the original rows.
     pd.testing.assert_frame_equal(build.read_catalogue(path), table)
     pd.testing.assert_frame_equal(
-        build.read_catalogue(path, ["sample", "id"]),
-        table[["sample", "id"]],
+        build.read_catalogue(path, ["gold", "id"]),
+        table[["gold", "id"]],
     )
     pd.testing.assert_frame_equal(
         pd.DataFrame(tables_io.read(str(path)))[table.columns], table
@@ -256,7 +256,7 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
             "snr": np.float32,
             "resolution": np.float32,
             "shape_noise": np.float32,
-            "sample": np.bool_,
+            "gold": np.bool_,
         }
         assert table.dtypes.to_dict() == expected_types
         np.testing.assert_array_equal(table["id"], [0, 1])
@@ -283,12 +283,19 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
             "selection_steps",
         ):
             assert isinstance(json.loads(attrs[attribute]), dict)
+        assert json.loads(attrs["source"]) == vars(config.source)
         selection_steps = json.loads(attrs["selection_steps"])
-        assert selection_steps["shape_noise"] == table["sample"].sum()
+        gold_rows = table["gold"].sum()
+        assert selection_steps["resolution"] == gold_rows
+        noise = table["shape_noise"]
+        limit = config.source.shape_noise_max
+        shear = table["gold"] & np.isfinite(noise) & (noise < limit)
         area = config.diffsky.area_deg2
-        assert attrs["density"] == table["sample"].sum() / (area * 3600)
-        assert 0.0 <= attrs["effective_density"] <= attrs["density"]
-        assert f"  patch 14: 2 rows, {table['sample'].sum()} sample rows" in printed
+        assert attrs["density"] == gold_rows / (area * 3600)
+        assert attrs["shear_rows"] == shear.sum()
+        assert 0.0 <= attrs["shear_effective_density"] <= attrs["density"]
+        assert "effective_density" not in attrs
+        assert f"  patch 14: 2 rows, {gold_rows} gold rows" in printed
         entry = verified_entry(manifest, path)
         assert entry["row_count"] == len(original)
         digests[name] = entry["sha256"]
@@ -318,7 +325,7 @@ def test_build_reads_the_seed_and_configured_area_of_patch_13(
     attrs = build.build_catalogue("flagship", tmp_path, config, command="test patch 13")
     assert attrs["seeds"] == {"13": 44}
     area = config.diffsky.area_deg2 * 3600
-    assert attrs["density"] == attrs["selection_steps"]["shape_noise"] / area
+    assert attrs["density"] == attrs["selection_steps"]["resolution"] / area
 
 
 @pytest.mark.parametrize(
@@ -381,14 +388,14 @@ def test_combined_catalogue_keeps_patch_order_and_first_patch_values(
     assert list(patches) == ["14", "13"]
     assert patches["14"] == initial["patches"]["14"]
     totals = json.loads(attrs["selection_steps"])
-    assert len(totals) == 5
+    assert list(totals) == ["mag_i_obs", "z_true", "snr", "resolution"]
     for cut, count in totals.items():
         assert count == sum(data["selection_steps"][cut] for data in patches.values())
     for patch, data in patches.items():
-        rows = table.loc[table["patch"] == int(patch), "sample"]
+        rows = table.loc[table["patch"] == int(patch), "gold"]
         assert data["rows"] == len(rows)
-        assert data["selection_steps"]["shape_noise"] == rows.sum()
-        assert f"  patch {patch}: {len(rows)} rows, {rows.sum()} sample rows" in printed
+        assert data["selection_steps"]["resolution"] == rows.sum()
+        assert f"  patch {patch}: {len(rows)} rows, {rows.sum()} gold rows" in printed
     assert build.check_catalogue(name, tmp_path, config) == path
 
 
@@ -509,19 +516,25 @@ def test_patch_densities_use_the_configured_area_per_patch(
     # Use bright rows so the area choice is observable in each patch's density.
     attrs = build.build_catalogue("flagship", tmp_path, config, command="test density")
     table = build.read_catalogue(build.catalogue_path(tmp_path, "flagship"))
+    noise = table["shape_noise"]
     for patch, data in attrs["patches"].items():
-        selected = table["sample"] & (table["patch"] == int(patch))
-        noise = table.loc[selected, "shape_noise"]
-        assert len(noise) > 0
-        assert data["density"] == len(noise) / 3600
-        weights = 0.26**2 / (0.26**2 + noise.to_numpy(dtype=np.float64)**2)
+        gold = table["gold"] & (table["patch"] == int(patch))
+        shear = gold & np.isfinite(noise) & (noise < config.source.shape_noise_max)
+        shear_noise = noise.loc[shear].to_numpy(dtype=np.float64)
+        assert len(shear_noise) > 0
+        assert data["density"] == gold.sum() / 3600
+        assert data["shear_rows"] == len(shear_noise)
+        weights = 0.26**2 / (0.26**2 + shear_noise**2)
         density = weights.sum() / 3600
-        assert data["effective_density"] == pytest.approx(density, rel=1e-12)
-    assert attrs["density"] == table["sample"].sum() / 7200
-    assert attrs["effective_density"] == pytest.approx(
-        sum(data["effective_density"] for data in attrs["patches"].values()) / 2,
-        rel=1e-12,
+        assert data["shear_effective_density"] == pytest.approx(density, rel=1e-12)
+    assert attrs["density"] == table["gold"].sum() / 7200
+    assert attrs["shear_rows"] == sum(
+        data["shear_rows"] for data in attrs["patches"].values()
     )
+    mean_density = sum(
+        data["shear_effective_density"] for data in attrs["patches"].values()
+    ) / 2
+    assert attrs["shear_effective_density"] == pytest.approx(mean_density, rel=1e-12)
 
 
 def test_check_accepts_a_fresh_catalogue_and_names_what_went_stale(

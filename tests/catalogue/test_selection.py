@@ -1,4 +1,4 @@
-"""Check the lensing calculations and the successive Year 1 cuts."""
+"""Check the lensing calculations, the gold cuts and the shear check."""
 
 from types import SimpleNamespace
 
@@ -12,6 +12,7 @@ from manifoldcloud.catalogue.selection import (
     second_moment_radius,
     select,
     selection_steps,
+    shear_check,
 )
 from manifoldcloud.core.config import load
 
@@ -74,8 +75,8 @@ def test_equal_band_signal_to_noise_with_unequal_fluxes() -> None:
     pd.testing.assert_frame_equal(result[table.columns], table)
 
 
-def test_all_selection_boundaries_are_strict() -> None:
-    """Every selection threshold excludes rows that equal the boundary."""
+def test_all_gold_selection_boundaries_are_strict() -> None:
+    """The four gold cuts exclude rows that equal their thresholds."""
     config = load()
     cuts = config.selection
     passes = {
@@ -92,21 +93,58 @@ def test_all_selection_boundaries_are_strict() -> None:
         {"z_true": cuts.z_max},
         {"snr": cuts.snr_min},
         {"resolution": cuts.resolution_min},
-        {"shape_noise": cuts.shape_noise_max},
     ]
     table = pd.DataFrame([passes, *(passes | failure for failure in failures)])
     
     result = select(table, config)
-    assert result["sample"].tolist() == [True] + [False] * len(failures)
-    assert result["sample"].dtype == np.bool_
+    assert result.columns.tolist() == [*table.columns, "gold"]
+    assert result["gold"].tolist() == [True] + [False] * len(failures)
+    assert result["gold"].dtype == np.bool_
     pd.testing.assert_frame_equal(result[table.columns], table)
     assert list(selection_steps(table, config).items()) == [
-        ("mag_i_obs", 6),
-        ("z_true", 4),
-        ("snr", 3),
-        ("resolution", 2),
-        ("shape_noise", 1),
+        ("mag_i_obs", 5),
+        ("z_true", 3),
+        ("snr", 2),
+        ("resolution", 1),
     ]
+
+
+def test_gold_includes_a_row_above_the_shear_noise_limit() -> None:
+    """A row above the shear-noise limit still passes the four gold cuts."""
+    config = load()
+    table = pd.DataFrame(
+        {
+            "mag_i_obs": [23.0],
+            "z_true": [1.0],
+            "snr": [20.0],
+            "resolution": [1.0],
+            "shape_noise": [1.5 * config.source.shape_noise_max],
+        }
+    )
+    assert select(table, config)["gold"].tolist() == [True]
+
+
+def test_shear_check_requires_gold_and_finite_shape_noise_below_the_limit() -> None:
+    """The shear check keeps gold rows with finite shape noise below the limit."""
+    config = load()
+    limit = config.source.shape_noise_max
+    table = pd.DataFrame(
+        {
+            "gold": [True, True, True, False, True, True, True],
+            "shape_noise": [
+                limit / 2,
+                limit,
+                1.5 * limit,
+                limit / 2,
+                np.inf,
+                -np.inf,
+                np.nan,
+            ],
+        }
+    )
+    result = shear_check(table, config)
+    assert result.dtype == np.bool_
+    np.testing.assert_array_equal(result, [True, False, False, False, False, False, False])
 
 
 @pytest.mark.parametrize(
@@ -114,15 +152,13 @@ def test_all_selection_boundaries_are_strict() -> None:
     [
         ("snr", np.inf),
         ("resolution", np.inf),
-        ("shape_noise", np.inf),
-        ("shape_noise", -np.inf),
     ],
 )
-def test_nonfinite_lensing_quantities_are_not_selected(
+def test_nonfinite_signal_or_resolution_is_not_selected(
     column: str,
     value: float,
 ) -> None:
-    """Selection rejects rows with nonfinite lensing quantities.
+    """Gold selection rejects rows with nonfinite signal or resolution.
 
     Arguments
     ---------
@@ -141,7 +177,7 @@ def test_nonfinite_lensing_quantities_are_not_selected(
         }
     )
     table[column] = value
-    assert not select(table, load())["sample"].any()
+    assert not select(table, load())["gold"].any()
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
@@ -163,7 +199,7 @@ def test_zero_size_or_signal_gives_infinite_shape_noise() -> None:
     )
     result = lensing_quantities(table)
     assert np.isposinf(result["shape_noise"]).all()
-    assert not select(result, load())["sample"].any()
+    assert not select(result, load())["gold"].any()
 
 
 def test_effective_density_weights_shapes_and_divides_by_area() -> None:

@@ -1,4 +1,4 @@
-"""Compute lensing quantities and the Rubin Year 1 lensing selection."""
+"""Compute lensing quantities and select the Rubin Year 1 gold sample."""
 
 from collections.abc import Iterator
 from types import SimpleNamespace
@@ -181,18 +181,17 @@ def _remaining(
         inclusive="neither",
     ).to_numpy()
     yield "z_true", keep
-    for column, compare, limit in (
-        ("snr", np.greater, limits.snr_min),
-        ("resolution", np.greater, limits.resolution_min),
-        ("shape_noise", np.less, limits.shape_noise_max),
+    for column, limit in (
+        ("snr", limits.snr_min),
+        ("resolution", limits.resolution_min),
     ):
         values = table[column].to_numpy()
-        keep &= np.isfinite(values) & compare(values, limit)
+        keep &= np.isfinite(values) & (values > limit)
         yield column, keep
 
 
 def select(table: pd.DataFrame, config: SimpleNamespace) -> pd.DataFrame:
-    """Add a flag for galaxies passing every Year 1 lensing cut.
+    """Add a flag for galaxies passing the four gold-sample cuts.
 
     Arguments
     ---------
@@ -204,15 +203,15 @@ def select(table: pd.DataFrame, config: SimpleNamespace) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        Original rows with a boolean sample column.
+        Original rows with a Boolean gold column.
     """
     for _, keep in _remaining(table, config):
         pass
-    return table.assign(sample=keep)
+    return table.assign(gold=keep)
 
 
 def selection_steps(table: pd.DataFrame, config: SimpleNamespace) -> dict[str, int]:
-    """Return the cumulative count after each cut, in selection order.
+    """Return the cumulative count after each gold-sample cut.
 
     Arguments
     ---------
@@ -230,6 +229,26 @@ def selection_steps(table: pd.DataFrame, config: SimpleNamespace) -> dict[str, i
         column: int(np.count_nonzero(keep))
         for column, keep in _remaining(table, config)
     }
+
+
+def shear_check(table: pd.DataFrame, config: SimpleNamespace) -> NDArray[np.bool_]:
+    """Find gold galaxies with finite shear noise below the source limit.
+
+    Arguments
+    ---------
+    table : pandas.DataFrame
+        Galaxy rows with gold membership and dimensionless shear noise.
+    config : types.SimpleNamespace
+        Source settings containing the shear-noise limit.
+
+    Returns
+    -------
+    numpy.typing.NDArray[numpy.bool_]
+        Mask of shape (rows,) for the shear-noise check.
+    """
+    noise = table["shape_noise"].to_numpy()
+    gold = table["gold"].to_numpy(dtype=bool)
+    return gold & np.isfinite(noise) & (noise < config.source.shape_noise_max)
 
 
 def effective_density(shape_noise: ArrayLike, area_arcmin2: float) -> float:

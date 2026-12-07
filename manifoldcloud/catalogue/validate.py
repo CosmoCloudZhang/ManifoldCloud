@@ -31,6 +31,7 @@ from manifoldcloud.catalogue.selection import (
     effective_density,
     select,
     selection_steps,
+    shear_check,
 )
 from manifoldcloud.core.comparison import (
     COLOURS,
@@ -189,12 +190,12 @@ def _lensing_histogram(
     *,
     logarithmic: bool,
 ) -> dict[str, list[float] | list[int]]:
-    """Bin a lensing quantity for the selected sample.
+    """Bin a lensing quantity for the gold sample.
 
     Arguments
     ---------
     values : np.ndarray
-        Dimensionless lensing measurements, shape (selected rows,).
+        Dimensionless lensing measurements, shape (gold rows,).
     logarithmic : bool
         Use bins of width 0.1 in base-ten log space for positive values when true, or bins of width 0.01 in linear space otherwise.
 
@@ -228,16 +229,16 @@ def summarise_catalogue(
     Arguments
     ---------
     path : Path | str
-        Combined HDF5 catalogue containing original magnitudes, sizes, redshifts, lensing quantities and selection flags.
+        Combined HDF5 catalogue containing original magnitudes, sizes, redshifts, lensing quantities and the gold flag.
     area_deg2 : float
         Catalogue area in square degrees.
     config : SimpleNamespace
-        Loaded Year 1 magnitude limit in mag and lensing selection settings.
+        Loaded Year 1 magnitude limit in mag, gold cuts and shear-noise limit.
 
     Returns
     -------
     dict[str, Any]
-        Counts, distributions, median sizes in arcsec, colours and i-band errors in mag, and selected-sample statistics including both densities per square arcminute.
+        Counts, distributions, median sizes in arcsec, colours and i-band errors in mag, and statistics for the gold sample and the shear check with densities per square arcminute.
 
     Raises
     ------
@@ -258,7 +259,7 @@ def summarise_catalogue(
             "mag_i_obs",
             "mag_i_err",
             *LENSING_COLUMNS,
-            "sample",
+            "gold",
         ],
     )
     
@@ -277,13 +278,15 @@ def summarise_catalogue(
     finite_size = finite_mag & np.isfinite(size)
     sizes = pd.Series(size[finite_size]).groupby(mag_bins[finite_size]).median()
     
-    # Extract the selected rows for lensing and redshift statistics.
-    sample = table["sample"].to_numpy()
+    # Measure lensing quantities and redshifts for the gold galaxies.
+    gold = table["gold"].to_numpy(dtype=bool)
     selected = {
-        column: table[column].to_numpy()[sample]
+        column: table[column].to_numpy()[gold]
         for column in ("z_true", *LENSING_COLUMNS)
     }
-    sample_rows = int(sample.sum())
+    gold_rows = int(gold.sum())
+    shear_noise = table["shape_noise"].to_numpy()[shear_check(table, config)]
+    shear_rows = len(shear_noise)
     area_arcmin2 = area_deg2 * 3600
     i_label = str(float(i_limit)).replace(".", "_")
     return {
@@ -303,11 +306,15 @@ def summarise_catalogue(
             table["mag_i_err"].to_numpy()[(magnitude > 24.0) & (magnitude < 24.2)]
         ),
         "selection_steps": selection_steps(table, config),
-        "density": sample_rows / area_arcmin2,
-        "effective_density": effective_density(selected["shape_noise"], area_arcmin2),
-        "sample": {
-            "rows": sample_rows,
-            "redshift_distribution": _counts(z_bins[sample & finite_z], "z_lo"),
+        "density": gold_rows / area_arcmin2,
+        "shear": {
+            "rows": shear_rows,
+            "density": shear_rows / area_arcmin2,
+            "effective_density": effective_density(shear_noise, area_arcmin2),
+        },
+        "gold": {
+            "rows": gold_rows,
+            "redshift_distribution": _counts(z_bins[gold & finite_z], "z_lo"),
             "medians": {column: _median(values) for column, values in selected.items()},
             "histograms": {
                 column: _lensing_histogram(
@@ -468,7 +475,7 @@ def _stage_masks(
     Arguments
     ---------
     table : pandas.DataFrame
-        Rows with true redshift, original and observed i and the stored sample flag.
+        Rows with true redshift, original and observed i and the stored gold flag.
     config : types.SimpleNamespace
         Magnitude and redshift limits of the comparison cuts.
 
@@ -481,7 +488,7 @@ def _stage_masks(
     return {
         "original": passes_cuts(table["mag_i"], redshift, config),
         "observed": passes_cuts(table["mag_i_obs"], redshift, config),
-        "sample": table["sample"].to_numpy(dtype=bool),
+        "gold": table["gold"].to_numpy(dtype=bool),
     }
 
 
@@ -501,7 +508,7 @@ def stage_tables(
     Returns
     -------
     dict[str, dict[str, pandas.DataFrame]]
-        A table of all nine quantities for each stage and catalogue. Sample photometry uses the observed magnitudes.
+        A table of all nine quantities for each stage and catalogue. The gold sample uses the observed magnitudes.
     """
     columns = [
         "z_true",
@@ -509,9 +516,9 @@ def stage_tables(
         *(f"{column}_obs" for column in MAG_COLUMNS),
         "a_hl",
         "b_hl",
-        "sample",
+        "gold",
     ]
-    stages = {"original": {}, "observed": {}, "sample": {}}
+    stages = {"original": {}, "observed": {}, "gold": {}}
     for name, path in paths.items():
         table = read_catalogue(path, columns)
         for stage, keep in _stage_masks(table, config).items():
@@ -586,7 +593,7 @@ def composition(
     dict[str, dict[str, dict[str, int | float | None]]]
         Counts by catalogue and stage, including all rows, with the largest finite p_merge for Diffsky. The maximum is None for Flagship 2 or when unavailable.
     """
-    columns = ["z_true", "mag_i", "mag_i_obs", "sample", "is_central", "is_synthetic"]
+    columns = ["z_true", "mag_i", "mag_i_obs", "gold", "is_central", "is_synthetic"]
     results = {}
     for name, path in paths.items():
         projection = [*columns, "p_merge"] if name == "diffsky" else columns
@@ -629,33 +636,69 @@ def _mean_redshift(redshift: np.ndarray) -> float | None:
     return float(redshift.mean(dtype=np.float64)) if redshift.size else None
 
 
+def _summarise_patches(
+    path: str | Path,
+    config: SimpleNamespace,
+) -> dict[str, dict[str, int | float | None]]:
+    """Measure rows, gold density and gold redshifts in each configured patch.
+
+    Arguments
+    ---------
+    path : str | Path
+        Combined HDF5 catalogue containing patch numbers, gold flags and redshifts.
+    config : types.SimpleNamespace
+        Settings with the patch numbers and their total area in square degrees.
+
+    Returns
+    -------
+    dict[str, dict[str, int | float | None]]
+        Total and gold row counts, gold density per square arcminute, mean true redshift and gold rows below true redshift 0.3, keyed by patch number as text.
+    """
+    table = read_catalogue(path, ("patch", "gold", "z_true"))
+    patches = config.diffsky.patches
+    area_arcmin2 = (config.diffsky.area_deg2 / len(patches)) * 3600
+    numbers = table["patch"].to_numpy()
+    gold = table["gold"].to_numpy(dtype=bool)
+    redshift = table["z_true"].to_numpy()
+    results = {}
+    for patch in patches:
+        inside = numbers == patch
+        gold_redshift = redshift[inside & gold]
+        results[str(patch)] = {
+            "rows": int(np.count_nonzero(inside)),
+            "gold_rows": len(gold_redshift),
+            "gold_density": len(gold_redshift) / area_arcmin2,
+            "gold_mean_redshift": _mean_redshift(gold_redshift),
+            "gold_rows_below_0_3": int(np.count_nonzero(gold_redshift < 0.3)),
+        }
+    return results
+
+
 def _selection_statistics(
     table: pd.DataFrame,
     keep: NDArray[np.bool_],
     area_arcmin2: float,
 ) -> dict[str, int | float | None]:
-    """Measure one sample after applying its selection mask.
+    """Measure the gold sample for the given selection mask.
 
     Arguments
     ---------
     table : pandas.DataFrame
-        Candidate rows with true redshift and measured shape noise.
+        Candidate rows with true redshifts.
     keep : numpy.typing.NDArray[numpy.bool_]
-        Sample membership, shape (rows,).
+        Gold sample membership, shape (rows,).
     area_arcmin2 : float
         Catalogue sky area in square arcminutes.
 
     Returns
     -------
     dict[str, int | float | None]
-        Row count, ordinary and effective densities per square arcminute, and mean and median true redshift.
+        Row count, density per square arcminute, and mean and median true redshift.
     """
     redshift = table["z_true"].to_numpy()[keep]
-    noise = table["shape_noise"].to_numpy()[keep]
     return {
         "rows": len(redshift),
         "density": len(redshift) / area_arcmin2,
-        "effective_density": effective_density(noise, area_arcmin2),
         "mean_redshift": _mean_redshift(redshift),
         "median_redshift": float(np.median(redshift)) if redshift.size else None,
     }
@@ -666,7 +709,7 @@ def sensitivity(
     config: SimpleNamespace,
     limits: Sequence[float] = (0.1, 0.5, 1.0),
 ) -> dict[str, Any]:
-    """Measure how the size-ratio limit and synthetic galaxies affect the selected samples.
+    """Measure how the size-ratio limit and synthetic galaxies affect the gold samples.
 
     Arguments
     ---------
@@ -680,7 +723,7 @@ def sensitivity(
     Returns
     -------
     dict[str, Any]
-        Per-catalogue sample statistics keyed by size-ratio limit under limits, plus the same statistics for Diffsky without its synthetic galaxies at the configured limit.
+        Per-catalogue gold-sample statistics keyed by size-ratio limit under limits, plus the same statistics for Diffsky without its synthetic galaxies at the configured limit.
     """
     area_arcmin2 = config.diffsky.area_deg2 * 3600
     current = float(config.selection.resolution_min)
@@ -694,12 +737,12 @@ def sensitivity(
     by_limit = {str(limit): {} for limit in trial_limits}
     without_synthetic = None
     for name, path in paths.items():
-        columns = ["z_true", "mag_i_obs", *LENSING_COLUMNS]
+        columns = ["z_true", "mag_i_obs", "snr", "resolution"]
         if name == "diffsky":
             columns.append("is_synthetic")
         table = read_catalogue(path, columns)
         for value, trial in trial_configs.items():
-            keep = select(table, trial)["sample"].to_numpy()
+            keep = select(table, trial)["gold"].to_numpy()
             key = str(value)
             if key in by_limit:
                 by_limit[key][name] = _selection_statistics(table, keep, area_arcmin2)
@@ -790,21 +833,26 @@ def reference_redshift_distribution(
     return density
 
 
-def _weighted_sample(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
-    """Read the selected true redshifts and calculate the shape-noise weights.
+def _weighted_sample(
+    path: str | Path,
+    config: SimpleNamespace,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Read and weight true redshifts of gold galaxies below the shear-noise limit.
 
     Arguments
     ---------
     path : str | Path
-        Combined HDF5 catalogue with the sample flag and shape noise columns.
+        Combined HDF5 catalogue with the gold flag and shape noise columns.
+    config : types.SimpleNamespace
+        Settings with the shear-noise limit.
 
     Returns
     -------
     tuple[numpy.ndarray, numpy.ndarray]
         True redshifts and dimensionless Chang et al. (2013) equation 9 weights, in corresponding row order.
     """
-    table = read_catalogue(path, ("z_true", "shape_noise", "sample"))
-    selected = table["sample"].to_numpy(dtype=bool)
+    table = read_catalogue(path, ("z_true", "shape_noise", "gold"))
+    selected = shear_check(table, config)
     redshift = table["z_true"].to_numpy()[selected]
     shape_noise = table["shape_noise"].to_numpy()[selected].astype(np.float64)
     intrinsic_variance = INTRINSIC_SHAPE_NOISE**2
@@ -816,14 +864,14 @@ def reference_summary(
     paths: Mapping[str, str | Path],
     config: SimpleNamespace,
 ) -> dict[str, Any]:
-    """Summarise the weighted sample redshifts and the Rubin Year 1 reference.
+    """Summarise the weighted gold galaxies below the shear-noise limit and the Rubin Year 1 reference.
 
     Arguments
     ---------
     paths : Mapping[str, str | Path]
         Combined HDF5 catalogue paths by catalogue name.
     config : types.SimpleNamespace
-        Settings with the catalogue area and the redshift limits.
+        Settings with the catalogue area and the redshift and shear-noise limits.
 
     Returns
     -------
@@ -845,7 +893,7 @@ def reference_summary(
     
     catalogues = {}
     for name, path in paths.items():
-        redshift, weights = _weighted_sample(path)
+        redshift, weights = _weighted_sample(path, config)
         mean_redshift = median_redshift = None
         if redshift.size:
             mean_redshift = float(np.average(redshift, weights=weights))
@@ -870,14 +918,14 @@ def plot_redshift_reference(
     paths: Mapping[str, str | Path],
     config: SimpleNamespace,
 ) -> Figure:
-    """Compare the weighted redshift distributions with Rubin Year 1.
+    """Compare the weighted redshifts of gold galaxies below the shear-noise limit with Rubin Year 1.
 
     Arguments
     ---------
     paths : Mapping[str, str | Path]
         Combined HDF5 catalogue paths by catalogue name.
     config : types.SimpleNamespace
-        Settings with the catalogue area and the redshift limits.
+        Settings with the catalogue area and the redshift and shear-noise limits.
 
     Returns
     -------
@@ -892,7 +940,7 @@ def plot_redshift_reference(
     figure = Figure(figsize=figure_size(), layout="constrained")
     axis = figure.subplots()
     for name, colour in CATALOGUE_COLOURS.items():
-        redshift, weights = _weighted_sample(paths[name])
+        redshift, weights = _weighted_sample(paths[name], config)
         counts, _ = np.histogram(redshift, bins=edges, weights=weights)
         axis.stairs(
             counts / (area_arcmin2 * np.diff(edges)),
@@ -911,7 +959,7 @@ def plot_redshift_reference(
         xlim=(z_min, z_max),
     )
     axis.legend()
-    figure.suptitle("Lensing samples and Rubin Year 1")
+    figure.suptitle("Gold galaxies below the shear-noise limit and Rubin Year 1")
     return figure
 
 
@@ -937,7 +985,7 @@ def plot_comparison(
     titles = {
         "original": f"Original ({rule})",
         "observed": f"Observed ({rule})",
-        "sample": "Lensing sample",
+        "gold": "Gold sample",
     }
     photometry = quantities(config, PHOTOMETRY)
     structure = quantities(config, ("z_true", "i", *STRUCTURE))
@@ -1027,14 +1075,16 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
         check_footprint(config)
         command = command_line(PROGRAM, argv)
         names = CATALOGUES if args.catalogue == "both" else (args.catalogue,)
-        summary = {"catalogues": {}, "year1_i": config.cuts.year1_i}
+        summary = {"catalogues": {}, "patches": {}, "year1_i": config.cuts.year1_i}
         combined = {name: check_catalogue(name, root, config) for name in names}
         inputs = list(combined.values())
         for name, path in combined.items():
             result = summarise_catalogue(path, config.diffsky.area_deg2, config)
             summary["catalogues"][name] = result
+            summary["patches"][name] = _summarise_patches(path, config)
             print(
-                f"{CATALOGUE_LABELS[name]}: {result['rows']:,} rows; {result['totals']}; {result['sample']['rows']:,} selected",
+                f"{CATALOGUE_LABELS[name]}: {result['rows']:,} rows; "
+                f"{result['totals']}; {result['gold']['rows']:,} gold",
                 flush=True,
             )
         
@@ -1084,7 +1134,7 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
         if stages is not None:
             with plot_style():
                 figures = plot_comparison(stages, config)
-                figures["sample_redshift_reference"] = plot_redshift_reference(
+                figures["gold_shear_reference"] = plot_redshift_reference(
                     combined, config,
                 )
                 for name, figure in figures.items():

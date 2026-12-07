@@ -821,7 +821,7 @@ def plot_mismatch(stages: Mapping[str, pd.DataFrame]) -> Figure:
     Arguments
     ---------
     stages : collections.abc.Mapping[str, pandas.DataFrame]
-        Mismatch tables for the original, observed and sample stages.
+        Mismatch tables for the original, observed and gold stages.
 
     Returns
     -------

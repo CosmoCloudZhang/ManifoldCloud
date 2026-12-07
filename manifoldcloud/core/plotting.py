@@ -19,7 +19,7 @@ CATALOGUE_COLOURS = {"flagship": "darkcyan", "diffsky": "darkorange"}
 STAGE_COLOURS = {
     "original": "darkblue",
     "observed": "olive",
-    "sample": "darkred",
+    "gold": "darkred",
 }
 
 

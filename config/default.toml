@@ -44,7 +44,7 @@ dec_max = 80.9313
 [cuts]
 # Acquisition limit: the raw catalogues keep every galaxy whose original i magnitude is below this value.
 preselection_i = 26.5
-# Gold-sample limit for Rubin Year 1 in the LSST DESC Science Requirements Document, one magnitude brighter than the median i-band depth after one year. Every comparison and the lensing sample use it. It is not the limit used to acquire the catalogues.
+# Gold-sample limit for Rubin Year 1 in the LSST DESC Science Requirements Document, one magnitude brighter than the median i-band depth after one year. Every comparison and the gold sample use it. It is not the limit used to acquire the catalogues.
 year1_i = 24.1
 
 [seeds.patch_14]
@@ -55,13 +55,17 @@ noise_diffsky = 43
 noise_flagship = 44
 noise_diffsky = 45
 
+# The magnitude, true-redshift, signal-to-noise and size-ratio cuts use these settings and cuts.year1_i to define the gold sample, which has no cut on shear noise.
 [selection]
 # This bright limit is also the bright cut of every comparison.
 i_min = 16.0
 z_min = 0.0
 z_max = 3.0
-# The three lensing limits follow Zhang et al. (2026): μ > 10, η > 0.1 and σ_γ < σ_ε = 0.26.
+# The signal and size limits follow Zhang et al. (2026): μ > 10 and η > 0.1.
 snr_min = 10.0
 # The limit is on the squared ratio of galaxy size to PSF size, η = r_gal² / r_PSF² (Chang et al. 2013, equation 15), stored in the column resolution. It guards against unresolved sources.
 resolution_min = 0.1
+
+[source]
+# The later cut σ_γ < σ_ε = 0.26 follows Zhang et al. (2026) and applies when the source sample is defined from photometric redshifts. The catalogue stage computes σ_γ for every galaxy and counts gold galaxies below the limit as a check.
 shape_noise_max = 0.26

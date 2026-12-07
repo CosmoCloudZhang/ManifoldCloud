@@ -423,7 +423,7 @@ def test_plot_mismatch_draws_one_bar_per_quantity_and_stage() -> None:
         {"ks_distance": np.linspace(0.1, 0.9, 9)},
         index=[*PHOTOMETRY, *STRUCTURE],
     )
-    stages = {"original": distances, "observed": distances, "sample": distances}
+    stages = {"original": distances, "observed": distances, "gold": distances}
     figure = plot_mismatch(stages)
     
     axis, = figure.axes
@@ -435,7 +435,7 @@ def test_plot_mismatch_draws_one_bar_per_quantity_and_stage() -> None:
             assert bar.get_edgecolor() == pytest.approx(to_rgba(colour))
     legend, = figure.legends
     labels = [text.get_text() for text in legend.get_texts()]
-    assert labels == ["Original", "Observed", "Sample"]
+    assert labels == ["Original", "Observed", "Gold"]
     # The legend lies above the panel, clear of the tallest bar.
     assert axis.get_legend() is None
     figure.canvas.draw()

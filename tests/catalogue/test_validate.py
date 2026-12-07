@@ -42,7 +42,7 @@ def catalogue_file(tmp_path: Path) -> Path:
     Returns
     -------
     Path
-        Temporary HDF5 catalogue with two rows already marked as selected.
+        Temporary HDF5 catalogue with two rows already marked as gold.
     """
     frame = pd.DataFrame(
         {
@@ -59,14 +59,14 @@ def catalogue_file(tmp_path: Path) -> Path:
             "snr": [20.0, 24.0, 10.0, 20.0, 20.0, 20.0],
             # The fifth row sits on the configured limit, which the strict cut excludes.
             "resolution": [1.0, 3.0, 1.0, 1.0, load().selection.resolution_min, 1.0],
-            "shape_noise": [0.13, 0.195, 0.1, 0.1, 0.19, 0.1],
+            "shape_noise": [0.13, 0.39, 0.1, 0.1, 0.19, 0.1],
         },
         dtype="float32",
     )
     path = catalogue_path(tmp_path, "flagship")
     write_catalogue(
         path,
-        frame.assign(sample=[True, True, False, False, False, False]),
+        frame.assign(gold=[True, True, False, False, False, False]),
         {},
     )
     return path
@@ -119,13 +119,13 @@ def test_catalogue_summary_matches_counts_colours_and_sizes(
     assert [row["median_a_hl"] for row in result["sizes"]] == pytest.approx([0.2, 0.5])
 
 
-def test_catalogue_summary_reports_lensing_sample(catalogue_file: Path) -> None:
-    """The summary reports cut counts, densities and selected-sample statistics.
+def test_catalogue_summary_reports_gold_and_shear_check(catalogue_file: Path) -> None:
+    """The summary reports gold statistics and separately counts the shear check.
 
     Arguments
     ---------
     catalogue_file : Path
-        Fabricated HDF5 catalogue with two selected rows.
+        Fabricated HDF5 catalogue with one gold row on each side of the shear-noise limit.
     """
     result = summarise_catalogue(catalogue_file, area_deg2=2, config=load())
     assert result["median_i_error"] == pytest.approx(0.17)
@@ -134,21 +134,26 @@ def test_catalogue_summary_reports_lensing_sample(catalogue_file: Path) -> None:
         "z_true": 4,
         "snr": 3,
         "resolution": 2,
-        "shape_noise": 2,
     }
     assert result["density"] == pytest.approx(2 / 7200)
-    # Shape-noise values of one half and three quarters of 0.26 have weights 0.8 and 0.64.
-    assert result["effective_density"] == pytest.approx(1.44 / 7200)
-    sample = result["sample"]
-    assert sample["rows"] == 2
-    assert sample["redshift_distribution"] == [
+    # The gold row with shape noise of half of 0.26 has a shear weight of 0.8.
+    assert "effective_density" not in result
+    assert result["shear"] == pytest.approx(
+        {"rows": 1, "density": 1 / 7200, "effective_density": 0.8 / 7200}
+    )
+    gold = result["gold"]
+    assert gold["rows"] == 2
+    assert gold["redshift_distribution"] == [
         {"z_lo": 0.0, "count": 1},
         {"z_lo": 0.1, "count": 1},
     ]
-    assert sample["medians"] == pytest.approx(
-        {"z_true": 0.12, "snr": 22.0, "resolution": 2.0, "shape_noise": 0.1625}
+    assert gold["medians"] == pytest.approx(
+        {"z_true": 0.12, "snr": 22.0, "resolution": 2.0, "shape_noise": 0.26}
     )
-    assert set(sample["histograms"]) == {"snr", "resolution", "shape_noise"}
+    assert set(gold["histograms"]) == {"snr", "resolution", "shape_noise"}
+    histogram = gold["histograms"]["shape_noise"]
+    assert histogram["edges"][-1] > 0.26
+    assert sum(histogram["counts"]) == 2
 
 
 def test_catalogue_summary_allows_empty_catalogue(
@@ -171,10 +176,11 @@ def test_catalogue_summary_allows_empty_catalogue(
     for key in ("number_counts", "redshift_distribution", "colours", "sizes"):
         assert result[key] == []
     assert result["median_i_error"] is None
-    assert result["density"] == result["effective_density"] == 0.0
-    assert result["sample"]["rows"] == 0
-    assert result["sample"]["redshift_distribution"] == []
-    assert result["sample"]["medians"] == dict.fromkeys(
+    assert result["density"] == 0.0
+    assert result["shear"] == {"rows": 0, "density": 0.0, "effective_density": 0.0}
+    assert result["gold"]["rows"] == 0
+    assert result["gold"]["redshift_distribution"] == []
+    assert result["gold"]["medians"] == dict.fromkeys(
         ("z_true", "snr", "resolution", "shape_noise")
     )
     with pytest.raises(ValueError, match="area"):
@@ -199,7 +205,8 @@ def comparison_files(tmp_path: Path) -> dict[str, Path]:
             "is_central": [True, False, False, True, False, True],
             "is_synthetic": [False, False, False, False, False, False],
             "p_merge": [np.nan] * 6,
-            "sample": [True, False, True, False, False, False],
+            "gold": [True, False, True, False, False, False],
+            "shape_noise": [0.13, 0.13, 0.39, 0.13, 0.13, 0.13],
         },
         "diffsky": {
             "z_true": [0.5, 0.75, 1.0, 1.25, 0.25, 3.0],
@@ -208,7 +215,8 @@ def comparison_files(tmp_path: Path) -> dict[str, Path]:
             "is_central": [True, False, True, True, False, True],
             "is_synthetic": [True, False, True, False, False, False],
             "p_merge": [0.0, 0.125, 0.0, 0.5, 0.75, 0.0],
-            "sample": [True, True, False, False, False, False],
+            "gold": [True, True, False, False, False, False],
+            "shape_noise": [0.13] * 6,
         },
     }
     original_i = np.array([21, 22, 25, 25, 16, 22], dtype=np.float32)
@@ -221,12 +229,11 @@ def comparison_files(tmp_path: Path) -> dict[str, Path]:
             frame[f"mag_{band}"] = original_i + offset
             frame[f"mag_{band}_obs"] = observed_i + offset
         frame = frame.assign(
-            patch=np.array([13, 13, 13, 14, 14, 14], dtype=np.int16),
+            patch=np.array([13, 13, 14, 14, 14, 14], dtype=np.int16),
             a_hl=major,
             b_hl=major / 2,
             mag_i_err=0.1,
             snr=20.0,
-            shape_noise=0.13,
         )
         path = catalogue_path(tmp_path, catalogue)
         write_catalogue(path, frame, {})
@@ -236,7 +243,7 @@ def comparison_files(tmp_path: Path) -> dict[str, Path]:
 
 @pytest.fixture
 def comparison_config() -> SimpleNamespace:
-    """Use a two-square-degree area and the limit behind the stored sample flags."""
+    """Use a two-square-degree area and the limit behind the stored gold flags."""
     config = load()
     config.diffsky.area_deg2 = 2.0
     config.selection.resolution_min = 0.5
@@ -247,7 +254,7 @@ def test_stage_tables_apply_stage_cuts_and_include_structure(
     comparison_files: dict[str, Path],
     comparison_config: SimpleNamespace,
 ) -> None:
-    """Each stage uses its matching magnitude columns, cuts and sample flag.
+    """Each stage uses its matching magnitude columns, cuts and gold flag.
 
     Arguments
     ---------
@@ -263,7 +270,7 @@ def test_stage_tables_apply_stage_cuts_and_include_structure(
             ([0.25, 0.6, 1.25], [21, 23, 23]),
             ([0.5, 0.75, 1.25], [22, 23, 23]),
         ),
-        "sample": (([0.25, 0.6], [21, 23]), ([0.5, 0.75], [22, 23])),
+        "gold": (([0.25, 0.6], [21, 23]), ([0.5, 0.75], [22, 23])),
     }
     assert set(stages) == set(memberships)
     for stage, expected in memberships.items():
@@ -292,7 +299,7 @@ def test_compare_stages_reports_counts_means_and_worked_distance(
     """
     stages = stage_tables(comparison_files, comparison_config)
     summary = compare_stages(stages, comparison_config)
-    assert set(summary) == {"original", "observed", "sample"}
+    assert set(summary) == {"original", "observed", "gold"}
     for stage, counts in summary.items():
         rows = 3 if stage == "observed" else 2
         for record in counts["catalogues"].values():
@@ -325,7 +332,7 @@ def test_composition_counts_row_types_in_each_stage(
         Settings for the magnitude and redshift cuts.
     """
     result = composition(comparison_files, comparison_config)
-    stages = ("all", "original", "observed", "sample")
+    stages = ("all", "original", "observed", "gold")
     keys = ("centrals", "satellites", "synthetic", "max_p_merge")
     expected = {
         "flagship": (
@@ -361,7 +368,7 @@ def test_sensitivity_changes_resolution_without_mutating_inputs(
     comparison_files : dict[str, Path]
         Two fabricated combined catalogue paths.
     comparison_config : SimpleNamespace
-        Settings for the stored sample and the comparison area.
+        Settings for the gold cuts and the comparison area.
     """
     before = {name: path.read_bytes() for name, path in comparison_files.items()}
     original_limits = vars(comparison_config.selection).copy()
@@ -374,7 +381,6 @@ def test_sensitivity_changes_resolution_without_mutating_inputs(
         {
             "rows": 1,
             "density": 1 / 7200,
-            "effective_density": 0.8 / 7200,
             "mean_redshift": 0.75,
             "median_redshift": 0.75,
         }
@@ -615,9 +621,15 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
     # Both patches contribute to each catalogue's counts and the area of each density.
     area_deg2 = validation_config.diffsky.area_deg2
     area_arcmin2 = area_deg2 * 3600
-    for catalogue in result["catalogues"].values():
+    shear_rows = {"flagship": 1, "diffsky": 2}
+    for name, catalogue in result["catalogues"].items():
+        count = shear_rows[name]
         assert catalogue["density"] == pytest.approx(2 / area_arcmin2)
-        assert catalogue["effective_density"] == pytest.approx(1.6 / area_arcmin2)
+        assert catalogue["shear"] == pytest.approx({
+            "rows": count,
+            "density": count / area_arcmin2,
+            "effective_density": 0.8 * count / area_arcmin2,
+        })
         for row in catalogue["number_counts"]:
             assert row["per_deg2"] == pytest.approx(row["count"] / area_deg2)
     for stage in result["comparison"].values():
@@ -626,14 +638,33 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
     for limit in result["sensitivity"]["limits"].values():
         for data in limit.values():
             assert data["density"] == pytest.approx(data["rows"] / area_arcmin2)
-            assert data["effective_density"] == pytest.approx(
-                0.8 * data["rows"] / area_arcmin2
-            )
+            assert set(data) == {"rows", "density", "mean_redshift", "median_redshift"}
     non_synthetic = result["sensitivity"]["diffsky_without_synthetic"]
     assert non_synthetic["density"] == pytest.approx(2 / area_arcmin2)
-    assert non_synthetic["effective_density"] == pytest.approx(1.6 / area_arcmin2)
-    for data in result["reference"]["catalogues"].values():
-        assert data["effective_density"] == pytest.approx(1.6 / area_arcmin2)
+    for name, data in result["reference"]["catalogues"].items():
+        assert data["effective_density"] == pytest.approx(
+            0.8 * shear_rows[name] / area_arcmin2
+        )
+    assert result["reference"]["catalogues"]["flagship"]["mean_redshift"] == 0.25
+    
+    # Each patch uses half the footprint area even when their row counts differ.
+    patch_area = area_arcmin2 / 2
+    expected_patches = {
+        "flagship": {"13": (1, 0.25, 1), "14": (1, 0.6, 0)},
+        "diffsky": {"13": (2, 0.625, 0), "14": (0, None, 0)},
+    }
+    assert set(result["patches"]) == set(expected_patches)
+    for name, expected in expected_patches.items():
+        patches = result["patches"][name]
+        assert set(patches) == set(expected)
+        for patch, (gold_rows, mean_redshift, below) in expected.items():
+            assert patches[patch] == pytest.approx({
+                "rows": 2 if patch == "13" else 4,
+                "gold_rows": gold_rows,
+                "gold_density": gold_rows / patch_area,
+                "gold_mean_redshift": mean_redshift,
+                "gold_rows_below_0_3": below,
+            })
     
     # The report records both depth manifests and the first patch's curves.
     entry = verified_entry(summary.with_name("manifest.json"), summary)
@@ -649,7 +680,7 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
         first / curve_name,
     ]
     
-    # The CLI still publishes the same ten verified figures.
+    # The CLI publishes ten verified figures, including the gold stage.
     figures_folder = outputs / "figures" / "data_validation"
     figures = sorted(figures_folder.glob("*.pdf"))
     assert {path.stem for path in figures} == {
@@ -658,11 +689,11 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
         "original_structure",
         "observed_numbers",
         "observed_corner",
-        "sample_numbers",
-        "sample_corner",
-        "sample_structure",
+        "gold_numbers",
+        "gold_corner",
+        "gold_structure",
         "mismatch",
-        "sample_redshift_reference",
+        "gold_shear_reference",
     }
     for figure in figures:
         with figure.open("rb") as stream:
