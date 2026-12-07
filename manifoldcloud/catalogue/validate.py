@@ -1,6 +1,6 @@
 """Summarise the combined catalogues and check Diffsky's raw depth and filters.
 
-Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifests of the configured patches and the filter curves. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots under outputs/tables and outputs/figures/data_validation with their manifests.
+Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifests of the configured patches and the filter curves. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots with their manifests under tables/ and figures/data_validation/ in outputs/ or the folder named by --outputs. A command with a data root other than the one in the settings requires --outputs.
 """
 
 import argparse
@@ -47,7 +47,12 @@ from manifoldcloud.core.comparison import (
     plot_numbers,
     quantities,
 )
-from manifoldcloud.core.config import OUTPUTS, load, resolve_data_root
+from manifoldcloud.core.config import (
+    DEFAULT_DATA_ROOT,
+    OUTPUTS,
+    load,
+    resolve_data_root,
+)
 from manifoldcloud.core.plotting import (
     CATALOGUE_COLOURS,
     CATALOGUE_LABELS,
@@ -969,15 +974,15 @@ def _publish_pdf(figure: Figure, path: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> None:
+def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -> None:
     """Validate the combined catalogues and write summaries and figures.
 
     Arguments
     ---------
     argv : Sequence[str] | None, default None
         Command arguments without the script name. None reads the process arguments.
-    outputs : Path | str, default OUTPUTS
-        Root for the figures, tables and their manifests.
+    outputs : Path | str | None, default None
+        Root for the figures, tables and their manifests. --outputs takes precedence. If neither names a folder, the command writes to outputs/ in the repository and requires the data root of the settings.
 
     Raises
     ------
@@ -990,6 +995,12 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> No
         type=Path,
         help="Folder for catalogue data (default: outputs/data)",
     )
+    parser.add_argument(
+        "--outputs",
+        type=Path,
+        metavar="FOLDER",
+        help="Folder for the summary and figures (default: outputs/ in the repository)",
+    )
     parser.add_argument("--catalogue", choices=(*CATALOGUES, "both"), default="both")
     parser.add_argument(
         "--curve-file",
@@ -1001,8 +1012,19 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> No
     # Check that each requested combined catalogue belongs to the present settings, then measure it.
     try:
         config = load()
-        check_footprint(config)
         root = resolve_data_root(args.data_root, config)
+        destination = args.outputs if args.outputs is not None else outputs
+        if destination is None:
+            configured_root = getattr(config, "data_root", None) or DEFAULT_DATA_ROOT
+            configured_root = Path(configured_root).expanduser().resolve()
+            if root.expanduser().resolve() != configured_root:
+                parser.error(
+                    f"The data root {root} is not the one of the settings, "
+                    "so --outputs must name the folder for the summary and the figures."
+                )
+            destination = OUTPUTS
+        
+        check_footprint(config)
         command = command_line(PROGRAM, argv)
         names = CATALOGUES if args.catalogue == "both" else (args.catalogue,)
         summary = {"catalogues": {}, "year1_i": config.cuts.year1_i}
@@ -1055,7 +1077,7 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str = OUTPUTS) -> No
             print("A comparison needs both catalogues.")
         
         # Draw and export using the same parameters for both operations.
-        outputs = Path(outputs)
+        outputs = Path(destination)
         report = outputs / "tables" / "data_validation_summary.json"
         write_json(report, summary)
         paths = [report]

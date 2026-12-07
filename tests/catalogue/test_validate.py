@@ -506,6 +506,79 @@ def test_main_writes_only_the_requested_catalogue_and_output_folder(
     } == initial_outputs
 
 
+def test_main_writes_to_the_outputs_option(
+    tmp_path: Path,
+    validation_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The outputs option sends a trial validation's summary to the chosen folder.
+
+    Arguments
+    ---------
+    validation_root : Path
+        Root containing the fabricated catalogues and Diffsky fixtures.
+    """
+    default_outputs = tmp_path / "default_outputs"
+    monkeypatch.setattr(validate, "OUTPUTS", default_outputs)
+    outputs = tmp_path / "trial_outputs"
+    validate.main([
+        "--data-root",
+        str(validation_root),
+        "--outputs",
+        str(outputs),
+        "--catalogue",
+        "flagship",
+    ])
+    assert (outputs / "tables" / "data_validation_summary.json").is_file()
+    assert not default_outputs.exists()
+
+
+def test_main_requires_an_output_folder_for_a_different_data_root(
+    tmp_path: Path,
+    validation_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The command requires an output folder when data come from a different root.
+
+    Arguments
+    ---------
+    validation_root : Path
+        Root containing the fabricated catalogues and Diffsky fixtures.
+    """
+    default_outputs = tmp_path / "default_outputs"
+    monkeypatch.setattr(validate, "OUTPUTS", default_outputs)
+    with pytest.raises(SystemExit) as failure:
+        validate.main(["--data-root", str(validation_root)])
+    assert failure.value.code == 2
+    assert "--outputs must name the folder" in capsys.readouterr().err
+    assert not default_outputs.exists()
+
+
+def test_main_uses_default_outputs_for_the_configured_data_root(
+    tmp_path: Path,
+    validation_root: Path,
+    validation_config: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The command writes to the default output folder for the settings' data root.
+
+    Arguments
+    ---------
+    validation_root : Path
+        Root containing the fabricated catalogues and Diffsky fixtures.
+    validation_config : SimpleNamespace
+        Settings for the local validation CLI.
+    """
+    default_outputs = tmp_path / "default_outputs"
+    monkeypatch.setattr(validate, "OUTPUTS", default_outputs)
+    monkeypatch.delenv("MANIFOLDCLOUD_DATA_ROOT", raising=False)
+    validation_config.data_root = str(validation_root)
+    validate.main(["--catalogue", "flagship"])
+    summary = default_outputs / "tables" / "data_validation_summary.json"
+    assert summary.is_file()
+
+
 def test_main_writes_ten_pdfs_and_the_comparison_summary(
     tmp_path: Path,
     validation_root: Path,
