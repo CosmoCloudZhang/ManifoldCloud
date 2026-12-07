@@ -969,3 +969,95 @@ The raw sample verification passed for 283,817 Flagship 2 rows and 199,087 Diffs
 
 - The catalogue stage is compared in the entry on the gold sample.
 - The halo-mass floor of Diffsky sets the low-redshift ratio between the two catalogues.
+
+## 2026-12-07 The gold sample replaces the lensing sample
+
+On 6 December 2026 the mentor asked for the staging of the SOM workflow of Zhang et al. (2026): a gold sample with simple cuts on the signal-to-noise ratio and the size ratio, photometric redshift point estimates on the gold sample, and the shear-noise cut only later, when the lens and source samples are defined. Until then the catalogue stage flagged the weak-lensing shear sample directly. The change was made after patch 13 had joined patch 14 and was validated on both patches. The harmonisation, the noise and the three lensing quantities did not change. [Default settings](../config/default.toml) · [Selection](../manifoldcloud/catalogue/selection.py) · [Catalogue validation](../manifoldcloud/catalogue/validate.py)
+
+### The definition
+
+A galaxy belongs to the gold sample if 16 < observed i < 24.1, 0 < z_true < 3, μ > 10 and η > 0.1, each as a strict inequality. No cut on the shear noise σ_γ belongs to it. The column `gold` replaces the column `sample`, and `shape_noise` still holds σ_γ for every row. The limit σ_γ < σ_ε = 0.26 moved from `[selection]` to the new table `[source]` of the settings. The thresholds on μ and η and the bright limit are those of the mentor's `OBSERVE.py`. That script uses a faint limit of 24.05, and this project keeps 24.1, the decision of 3 December.
+
+### The point-spread function behind η
+
+η assumes a circular Gaussian point-spread function with a full width at half maximum of 1.02 arcsec in r and 0.99 arcsec in i, the seeing of the `photerr` model that also draws the photometric errors. Its second-moment radius is the width divided by 2√(ln 2). The two bands are combined with the inverse variances of the flux errors. `OBSERVE.py` uses 0.83 and 0.80 arcsec. On patch 14 those widths would make η larger by a factor of 1.515 and the gold samples larger by 55,034 Flagship 2 and 3,208 Diffsky galaxies.
+
+### What comes later
+
+The gold sample is the input of the photometric redshift point estimates and of the redshift calibration. In the mentor's `TARGET.py` the source sample is 0.05 ≤ z_phot < 2.95 with σ_γ < 0.26, and the lens sample is 0.2 ≤ z_phot < 1.2 with i < 4 z_phot + 18. Neither is built yet.
+
+### Measured on both patches
+
+Flagship 2 holds 28,473,394 rows and Diffsky 19,917,820, over 64.4578 deg².
+
+| Cut, applied in order | Flagship 2 | Diffsky |
+|---|---:|---:|
+| 16 < observed i < 24.1 | 5,101,472 | 4,759,131 |
+| 0 < z_true < 3 | 5,101,472 | 4,740,698 |
+| μ > 10 | 4,566,197 | 4,342,977 |
+| η > 0.1: the gold sample | 4,271,262 | 4,334,772 |
+
+| Gold sample | Flagship 2 | Diffsky |
+|---|---:|---:|
+| Per arcmin² | 18.406797 | 18.680491 |
+| Mean z_true | 0.745411 | 0.827437 |
+| Median z_true | 0.661010 | 0.771656 |
+| At z_true < 0.3 | 619,576 | 336,129 |
+| Centrals | 2,772,539 | 3,890,549 |
+| Satellites | 1,498,723 (35.09%) | 444,223 (10.25%) |
+| Synthetic | 0 (0.00%) | 1,841,446 (42.48%) |
+| With σ_γ < 0.26 | 3,143,838 | 3,448,130 |
+| Effective per arcmin² of those | 10.826829 | 11.823276 |
+
+| Catalogue | Patch | Rows | Gold rows | Gold per arcmin² | Mean z_true | Gold at z_true < 0.3 |
+|---|---:|---:|---:|---:|---:|---:|
+| Flagship 2 | 14 | 14,324,734 | 2,136,809 | 18.416950 | 0.748722 | 307,185 |
+| Flagship 2 | 13 | 14,148,660 | 2,134,453 | 18.396644 | 0.742096 | 312,391 |
+| Diffsky | 14 | 9,906,507 | 2,143,017 | 18.470457 | 0.826485 | 163,693 |
+| Diffsky | 13 | 10,011,313 | 2,191,755 | 18.890525 | 0.828369 | 172,436 |
+
+| Quantity | Original KS distance | Observed KS distance | Gold KS distance |
+|---|---:|---:|---:|
+| z_true | 0.096241 | 0.096267 | 0.107226 |
+| i | 0.026253 | 0.027376 | 0.018048 |
+| u − g | 0.113477 | 0.047868 | 0.045529 |
+| g − r | 0.087508 | 0.076580 | 0.097274 |
+| r − i | 0.097149 | 0.087455 | 0.096971 |
+| i − z | 0.091913 | 0.040820 | 0.048851 |
+| z − y | 0.122161 | 0.040872 | 0.048820 |
+| log₁₀(a/arcsec) | 0.111148 | 0.109598 | 0.076021 |
+| b/a | 0.068264 | 0.068935 | 0.065274 |
+
+With a limit on η of 0.5 the gold samples hold 3,232,385 and 3,830,076 galaxies, and with 1.0 they hold 2,447,016 and 3,004,146. The Diffsky gold sample without synthetic galaxies holds 2,493,326 galaxies with a mean z_true of 0.9431.
+
+### Checks
+
+Every column of the files of Part K is unchanged, value for value, on both patches, and the gold galaxies with σ_γ < 0.26 are the earlier lensing sample, row for row. The comparisons of the original and the observed stage, the depth check, the filter curves and the comparison with Rubin Year 1 have the numbers they had before the change. An independent calculation of the gold sample from its definition, made without the package's selection, agrees with the stored flag, with the attributes and with every count, density, mean redshift and distance of the summary for each patch. For patch 14 it also gives the values measured on 6 December before patch 13 was added: 2,136,809 Flagship 2 and 2,143,017 Diffsky gold galaxies. The full test suite passed 218 cases with two deselected. `flagship.hdf5` has 2,903,866,770 bytes and the SHA-256 `4d29352e665dd201cc529aa5ecc391742e47f4e95842ad7e26088604dec375cb`, and `diffsky.hdf5` has 2,092,509,748 bytes and `354adebe85e7ac5bcc8265b860c1f2a12d25e85f523c9c52a6fb931f38c914bd`. The dataset, harmonisation and noise notebooks print and draw what they did before the change, and 60 sentences of the notebooks were rewritten.
+
+### Left open
+
+- The seeing behind η is that of the noise model. Whether to use the 0.83 and 0.80 arcsec of `OBSERVE.py` is the mentor's choice.
+- The source and lens samples wait for the photometric redshifts.
+- The Diffsky gold sample holds fewer galaxies at z_true < 0.3 than the Flagship 2 gold sample in each patch. The difference comes from the halo-mass floor of Diffsky.
+
+## 2026-12-07 Three corrections after the code review of 7 December
+
+A review of the whole project on 7 December 2026, made after patch 13 had joined patch 14, found three weaknesses outside the gold sample. The mentor asked for them to be corrected in the same part of the work. Each has a commit of its own, made before the gold sample was defined. [Catalogue build](../manifoldcloud/catalogue/build.py) · [Catalogue validation](../manifoldcloud/catalogue/validate.py) · [Flagship 2 fetch](../manifoldcloud/acquisition/fetch_flagship.py)
+
+### The record of a combined catalogue
+
+`check_catalogue` compared the noise model, the seeds, the selection and the area of a stored catalogue with the present settings. It accepted the stored file after a change of `flagship.h`, `diffsky.h0`, `diffsky.omega_m`, `cuts.preselection_i` or `flagship.table`, and after a Flagship 2 box was moved at the same area. The first three change stored masses and Diffsky sizes. The record of a catalogue now holds two further keys. `acquisition` holds the acquisition limit and, for Flagship 2, the table and the boxes. `conversion` holds `flagship.h` for Flagship 2 and `diffsky.h0` and `diffsky.omega_m` for Diffsky. The check names either key when it differs. On the catalogues of this entry each of the seven changes, made to a copy of the settings in memory, is refused. On the catalogues of the entry before, all seven were accepted.
+
+### The output folder of the validation
+
+`validate.py` wrote its summary and its figures to `outputs/` whatever the data root, so a trial run on another data root replaced the production files. It now takes `--outputs`. With a data root other than the one of the settings it stops unless that option names a folder. A run with `--outputs` on the production data root wrote a summary that is byte for byte the one under `outputs/`.
+
+### The sign-in of the Flagship 2 fetch
+
+`fetch_flagship.py` signed in again for each patch, so a run over both patches waited at a second prompt after the first download. It now signs in once, before the first patch that needs CosmoHub, and keeps that session for the others. The e-mail and the password are still discarded after the sign-in.
+
+### Left open
+
+- The record states the acquisition settings as they were at the build. The build does not compare the raw files with them. `fetch_flagship.py --verify` compares the stored Flagship 2 query with the settings. A Diffsky shell does not record the limit it was fetched with, and `fetch_diffsky.py --verify` requires only that no stored row is fainter than the limit of the settings.
+- Whether CosmoHub keeps one session for the whole fetch of both patches has not been tried. If it does not, the command stops after the first patch is stored and the same command continues with the second.
+- The review also listed, at lower priority and unchanged here: values written out in more than one place (25.3, the count cuts of the Flagship 2 query, the magnitude window of the error check, 0.26), manifests that record the package version and no commit, conversion facts whose source no tracked file gives (that the Diffsky radii are physical and not comoving kiloparsecs, and where `flagship.h`, `diffsky.h0` and `diffsky.omega_m` come from), Ruff outside the environment recipe, three commands without the `__main__` guard, seven acquired columns that nothing reads, and two definitions of the count below the gold-sample limit in the validation summary.
