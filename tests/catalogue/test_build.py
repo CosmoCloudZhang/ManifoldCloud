@@ -573,6 +573,79 @@ def test_check_accepts_a_fresh_catalogue_and_names_what_went_stale(
         build.check_catalogue("flagship", tmp_path, config)
 
 
+@pytest.mark.parametrize(
+    "name, section, setting, value, recorded_key",
+    [
+        ("flagship", "flagship", "h", 0.7123, "conversion"),
+        ("diffsky", "diffsky", "h0", 71.23, "conversion"),
+        ("diffsky", "diffsky", "omega_m", 0.2512, "conversion"),
+        ("flagship", "cuts", "preselection_i", 25.123, "acquisition"),
+        ("diffsky", "cuts", "preselection_i", 25.123, "acquisition"),
+        ("flagship", "flagship", "table", "another_table", "acquisition"),
+    ],
+)
+def test_check_names_changed_acquisition_and_conversion_settings(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+    name: str,
+    section: str,
+    setting: str,
+    value: float | str,
+    recorded_key: str,
+) -> None:
+    """The check names the recorded key when one acquisition or conversion setting changes.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    name : str
+        Catalogue key, flagship or diffsky.
+    section : str
+        Settings table that holds the changed value.
+    setting : str
+        Key that holds the changed value in the settings table.
+    value : float | str
+        Value to use in place of the one recorded at the build.
+    recorded_key : str
+        Catalogue record key that the error names.
+    """
+    config, _ = raw_files
+    build.build_catalogue(name, tmp_path, config, command="test recorded settings")
+    changed = deepcopy(config)
+    setattr(getattr(changed, section), setting, value)
+    with pytest.raises(ValueError, match=rf"other settings \({recorded_key}\)"):
+        build.check_catalogue(name, tmp_path, changed)
+
+
+def test_check_notices_a_moved_box_for_flagship_only(
+    tmp_path: Path,
+    two_patch_files: SimpleNamespace,
+) -> None:
+    """Moving a box at the same area invalidates only the Flagship catalogue.
+
+    Arguments
+    ---------
+    two_patch_files : SimpleNamespace
+        Settings for two patches of fabricated raw files.
+    """
+    config = two_patch_files
+    for name in ("flagship", "diffsky"):
+        build.build_catalogue(name, tmp_path, config, command="test moved box")
+    
+    # Move the second box without changing its area.
+    changed = deepcopy(config)
+    box = flagship_box(changed, 13)
+    box.ra_min += 1.0
+    box.ra_max += 1.0
+    assert check_footprint(changed) == pytest.approx(check_footprint(config))
+    with pytest.raises(ValueError, match=r"other settings \(acquisition\)"):
+        build.check_catalogue("flagship", tmp_path, changed)
+    assert build.check_catalogue("diffsky", tmp_path, changed) == build.catalogue_path(
+        tmp_path, "diffsky"
+    )
+
+
 def test_cli_stops_at_a_box_of_another_area(
     tmp_path: Path,
     raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],

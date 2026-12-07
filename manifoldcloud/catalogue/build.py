@@ -17,6 +17,7 @@ import pandas as pd
 from photerr import LsstErrorModel
 
 from manifoldcloud.acquisition.fetch_flagship import check_footprint
+from manifoldcloud.acquisition.flagship import flagship_box
 from manifoldcloud.catalogue.harmonise import (
     BANDS,
     CATALOGUES,
@@ -204,14 +205,14 @@ def preparation_attributes(
     name : str
         Catalogue key, flagship or diffsky.
     config : types.SimpleNamespace
-        Patches, photometry seeds, area and selection settings.
+        Acquisition, conversion, patch, photometry, area and selection settings.
     model : photerr.LsstErrorModel | None, default None
         Photometry model. None creates the Rubin Year 1 model.
 
     Returns
     -------
     dict[str, Any]
-        Catalogue key, size rule, noise model, patch order, seeds, batch size, seeing in arcseconds, selection limits, coefficients and area in square degrees, in the order in which they are stored.
+        Catalogue key, acquisition settings, size rule, conversion settings, noise model, patch order, seeds, batch size, seeing in arcseconds, selection limits, coefficients and area in square degrees, in the order in which they are stored.
 
     Notes
     -----
@@ -220,6 +221,19 @@ def preparation_attributes(
     model = make_noise_model() if model is None else model
     patches = list(config.diffsky.patches)
     seed_name = f"noise_{name}"
+    acquisition: dict[str, Any] = {"preselection_i": config.cuts.preselection_i}
+    if name == "flagship":
+        bounds = ("ra_min", "ra_max", "dec_min", "dec_max")
+        boxes = {str(patch): flagship_box(config, patch) for patch in patches}
+        acquisition["table"] = config.flagship.table
+        acquisition["boxes"] = {
+            patch: {bound: getattr(box, bound) for bound in bounds}
+            for patch, box in boxes.items()
+        }
+        conversion = {"h": config.flagship.h}
+    else:
+        conversion = {"h0": config.diffsky.h0, "omega_m": config.diffsky.omega_m}
+    
     settings = {
         key: getattr(model.params, key)
         for key in (
@@ -236,7 +250,9 @@ def preparation_attributes(
     a, b, c = SHAPE_COEFFICIENTS
     return {
         "catalogue": name,
+        "acquisition": acquisition,
         "size_rule": SIZE_RULE,
+        "conversion": conversion,
         "noise_model": {
             "class": "photerr.LsstErrorModel",
             **settings,
