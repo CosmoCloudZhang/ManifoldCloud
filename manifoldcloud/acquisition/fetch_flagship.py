@@ -2,7 +2,7 @@
 
 The script signs in to CosmoHub's web API, submits the SQL, waits for the query and downloads its Parquet result. It leaves counts.parquet, flagship.parquet, the SQL and manifest.json under raw/flagship2/patch_<number>/ in the data root, named after the Diffsky patch whose footprint the box shares. A result that is already stored and matches its checksum is not queried again. The e-mail and password are asked for at a prompt and are never stored.
 
-Run python scripts/acquisition/fetch_flagship.py with --check, --fetch, --verify or --columns. Add --patch N to act on one patch, or omit it to act on all patches in settings order. The catalogue settings supply the table, columns, boxes and magnitude cut.
+Run python scripts/acquisition/fetch_flagship.py with --check, --fetch, --verify or --columns. Add --patch N to act on one patch, or omit it to act on all patches in settings order. A run over several patches signs in once if it needs CosmoHub and keeps the session for those patches. The catalogue settings supply the table, columns, boxes and magnitude cut.
 """
 
 import argparse
@@ -799,6 +799,7 @@ def main(
         parser.error("--poll-interval must be finite and nonnegative")
     
     # Check local results before opening a CosmoHub session.
+    client = None
     try:
         config = load()
         patches = config.diffsky.patches
@@ -834,23 +835,27 @@ def main(
                 if args.check:
                     report_counts(config, _files(folder, True)[1], patch)
             else:
-                with CosmoHubClient() as client:
+                if client is None:
+                    client = CosmoHubClient()
                     _sign_in(client, os.environ if environ is None else environ)
-                    if args.columns:
-                        _save_columns(config, folder, command, client)
-                    else:
-                        _acquire(
-                            config,
-                            folder,
-                            patch,
-                            command,
-                            client,
-                            count=args.check,
-                            resume=args.resume,
-                            poll_interval=args.poll_interval,
-                        )
+                if args.columns:
+                    _save_columns(config, folder, command, client)
+                else:
+                    _acquire(
+                        config,
+                        folder,
+                        patch,
+                        command,
+                        client,
+                        count=args.check,
+                        resume=args.resume,
+                        poll_interval=args.poll_interval,
+                    )
     except (CosmoHubError, OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
+    finally:
+        if client is not None:
+            client.close()
 
 
 if __name__ == "__main__":

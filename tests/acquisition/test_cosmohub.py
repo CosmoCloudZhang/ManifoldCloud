@@ -594,6 +594,39 @@ def test_a_stored_result_is_not_queried_again(
 
 
 @responses.activate
+def test_check_signs_in_once_for_both_patches_and_reuses_stored_counts(
+    tmp_path: Path,
+) -> None:
+    """The two-patch count check signs in once and reads verified results offline later."""
+    config = load()
+    columns = fetch_flagship._required_columns(config, count=True)
+    counts = pd.DataFrame({column: [1] for column in columns})
+    reply = tmp_path / "counts.parquet"
+    counts.to_parquet(reply, index=False)
+    _serve_query(reply)
+    data = tmp_path / "data"
+    data.mkdir()
+    args = ["--check", "--data-root", str(data), "--poll-interval", "0"]
+    main(args, environ=ENV.copy())
+    requests_made = [
+        (call.request.method, urlsplit(call.request.url).path)
+        for call in responses.calls
+    ]
+    assert requests_made.count(("GET", "/user")) == 1
+    assert requests_made.count(("POST", "/queries")) == 2
+    for patch in (14, 13):
+        folder = fetch_flagship.flagship_folder(data, config, patch)
+        output = folder / "counts.parquet"
+        pd.testing.assert_frame_equal(pd.read_parquet(output), counts)
+        assert verified_entry(folder / "manifest.json", output) is not None
+    
+    # A cached check needs neither replies nor credentials.
+    responses.reset()
+    main(args, environ={})
+    assert not responses.calls
+
+
+@responses.activate
 def test_counts_and_verify_use_the_selected_patch_area(
     tmp_path: Path,
     flagship_parquet: tuple[Path, pd.DataFrame],
