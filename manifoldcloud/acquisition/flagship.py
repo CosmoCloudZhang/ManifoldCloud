@@ -8,6 +8,7 @@ from types import SimpleNamespace
 I_FLUX = "lsst_i_el_model3_ext"
 I_MAG = f"-2.5 * log10({I_FLUX}) - 48.6"
 KINDS = "kind IN (0, 1)"
+# Every count query measures these limits and adds the acquisition limit if absent.
 COUNT_CUTS = (26.5, 25.5, 25.3, 24.5, 24.1)
 
 
@@ -183,9 +184,47 @@ def build_data_query(
     )
 
 
+def count_cuts(i_limit: float) -> tuple[float, ...]:
+    """Return the count limits including the acquisition limit, faintest first.
+
+    Arguments
+    ---------
+    i_limit : float
+        Exclusive upper limit on original i-band magnitude, in mag.
+
+    Returns
+    -------
+    tuple[float, ...]
+        Distinct count limits in descending magnitude order.
+    """
+    return tuple(sorted({*COUNT_CUTS, i_limit}, reverse=True))
+
+
+def count_label(cut: float) -> str:
+    """Return the count column name for an i-band magnitude limit.
+
+    Arguments
+    ---------
+    cut : float
+        Exclusive upper limit on original i-band magnitude, in mag.
+
+    Returns
+    -------
+    str
+        The n_i prefix followed by the SQL magnitude literal with its decimal point removed.
+
+    Raises
+    ------
+    ValueError
+        The magnitude limit is not finite.
+    """
+    return "n_i" + _number(cut).replace(".", "")
+
+
 def build_count_query(
     table: str,
     boxes: Iterable[Mapping[str, float] | SimpleNamespace],
+    i_limit: float,
 ) -> str:
     """Count all objects and galaxies, with and without each depth cut.
 
@@ -195,6 +234,8 @@ def build_count_query(
         Name of the Flagship table in CosmoHub.
     boxes : Iterable[Mapping[str, float] | SimpleNamespace]
         Footprint boxes with right ascension and declination bounds in degrees.
+    i_limit : float
+        Exclusive upper limit on original i-band magnitude, in mag.
 
     Returns
     -------
@@ -204,15 +245,15 @@ def build_count_query(
     Raises
     ------
     ValueError
-        The table identifier or footprint is invalid.
+        The table identifier, footprint or magnitude cut is invalid.
     """
     expressions = [
         "COUNT(*) AS n_all",
         f"SUM(CASE WHEN {KINDS} THEN 1 ELSE 0 END) AS n_kind_01",
     ]
-    for cut in COUNT_CUTS:
-        label = f"n_i{int(round(10 * cut))}"
-        bright = f"{I_FLUX} > 0 AND {I_MAG} < {cut}"
+    for cut in count_cuts(i_limit):
+        label = count_label(cut)
+        bright = f"{I_FLUX} > 0 AND {I_MAG} < {_number(cut)}"
         expressions.append(f"SUM(CASE WHEN {bright} THEN 1 ELSE 0 END) AS {label}")
         expressions.append(
             f"SUM(CASE WHEN {KINDS} AND {bright} THEN 1 ELSE 0 END) AS {label}_kind_01"

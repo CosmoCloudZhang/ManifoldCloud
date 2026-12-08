@@ -13,9 +13,12 @@ import pytest
 
 from manifoldcloud.acquisition.fetch_flagship import AREA_TOLERANCE
 from manifoldcloud.acquisition.flagship import (
+    COUNT_CUTS,
     box_area_deg2,
     build_count_query,
     build_data_query,
+    count_cuts,
+    count_label,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -169,6 +172,12 @@ def test_data_query_filters_both_boxes_with_half_open_bounds() -> None:
 
 def test_count_query_reports_all_and_galaxy_counts_at_every_cut() -> None:
     """The count query reports total and galaxy-only counts at each magnitude cut."""
+    assert count_cuts(26.5) == COUNT_CUTS
+    sql = build_count_query(TABLE, [BOX], 26.5)
+    assert sql.count(" AS n_i") == 10
+    assert count_label(26.45) == "n_i2645"
+    
+    # Execute the default count query against one galaxy and one other object per cut.
     magnitudes = (26.0, 25.4, 25.0, 24.3, 23.8)
     rows = [
         (2 * index + kind, 195, 78, kind, _flux(magnitude))
@@ -183,7 +192,7 @@ def test_count_query_reports_all_and_galaxy_counts_at_every_cut() -> None:
         )
     )
     with closing(_connection(rows)) as connection:
-        result = connection.execute(build_count_query(TABLE, [BOX]))
+        result = connection.execute(sql)
         counts = dict(
             zip(
                 (column[0] for column in result.description),

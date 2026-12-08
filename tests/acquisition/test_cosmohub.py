@@ -16,7 +16,13 @@ import responses
 from manifoldcloud.acquisition import fetch_flagship
 from manifoldcloud.acquisition.cosmohub import CosmoHubClient, CosmoHubError
 from manifoldcloud.acquisition.fetch_flagship import main
-from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
+from manifoldcloud.acquisition.flagship import (
+    box_area_deg2,
+    build_count_query,
+    count_cuts,
+    count_label,
+    flagship_box,
+)
 from manifoldcloud.core.config import load
 from manifoldcloud.core.provenance import verified_entry
 
@@ -509,10 +515,16 @@ def _acquire(
         Project settings used for later checks against the stored results.
     """
     config = load()
-    cuts = [f"n_i{int(round(cut * 10))}" for cut in fetch_flagship.COUNT_CUTS]
+    cuts = count_cuts(config.cuts.preselection_i)
+    labels = [count_label(cut) for cut in cuts]
     counts = {
         name: [0]
-        for name in ["n_all", "n_kind_01", *cuts, *(f"{cut}_kind_01" for cut in cuts)]
+        for name in [
+            "n_all",
+            "n_kind_01",
+            *labels,
+            *(f"{label}_kind_01" for label in labels),
+        ]
     }
     counts.update({name: [value] for name, value in count_row.items()})
     for name, table, step in (
@@ -591,6 +603,24 @@ def test_a_stored_result_is_not_queried_again(
     # Simulate interruption after the query is saved.
     fetch_flagship._save_query(config, folder, 14, "test", False)
     assert not fetch_flagship._stored(config, folder, 14, False)
+
+
+def test_count_query_includes_the_configured_acquisition_limit() -> None:
+    """The count request and its required columns include a non-default limit."""
+    config = load()
+    config.cuts.preselection_i = 26.0
+    assert count_cuts(26.0) == (26.5, 26.0, 25.5, 25.3, 24.5, 24.1)
+    columns = fetch_flagship._required_columns(config, count=True)
+    assert len(columns) == 14
+    assert "n_i260_kind_01" in columns
+    
+    # Check that the generated request counts both populations at the new limit.
+    sql = fetch_flagship._query(config, 14, count=True)
+    assert sql == build_count_query(
+        config.flagship.table, [flagship_box(config, 14)], 26.0
+    )
+    assert "< 26.0 THEN 1 ELSE 0 END) AS n_i260," in sql
+    assert "AS n_i260_kind_01" in sql
 
 
 @responses.activate

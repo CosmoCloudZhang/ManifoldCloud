@@ -20,11 +20,12 @@ import pyarrow.parquet as pq
 
 from manifoldcloud.acquisition.cosmohub import CosmoHubClient, CosmoHubError
 from manifoldcloud.acquisition.flagship import (
-    COUNT_CUTS,
     I_FLUX,
     box_area_deg2,
     build_count_query,
     build_data_query,
+    count_cuts,
+    count_label,
     flagship_box,
 )
 from manifoldcloud.core.config import load, resolve_data_root
@@ -136,22 +137,6 @@ def check_footprint(config: SimpleNamespace) -> float:
     return total
 
 
-def _count_label(cut: float) -> str:
-    """Convert an i-band magnitude threshold to its count column prefix.
-
-    Arguments
-    ---------
-    cut : float
-        Limiting i-band magnitude, in mag.
-
-    Returns
-    -------
-    str
-        Prefix formed from the magnitude in tenths, such as n_i253.
-    """
-    return f"n_i{int(round(cut * 10))}"
-
-
 def _public_metadata(value: Any) -> Any:
     """Remove private fields recursively from a CosmoHub JSON response.
 
@@ -232,8 +217,8 @@ def _required_columns(config: SimpleNamespace, count: bool) -> list[str]:
             "n_all",
             "n_kind_01",
             *(
-                f"{_count_label(cut)}{suffix}"
-                for cut in COUNT_CUTS
+                f"{count_label(cut)}{suffix}"
+                for cut in count_cuts(config.cuts.preselection_i)
                 for suffix in ("", "_kind_01")
             ),
         ]
@@ -299,7 +284,7 @@ def _query(config: SimpleNamespace, patch: int, count: bool) -> str:
     catalogue = config.flagship
     box = flagship_box(config, patch)
     if count:
-        return build_count_query(catalogue.table, [box])
+        return build_count_query(catalogue.table, [box], config.cuts.preselection_i)
     return build_data_query(
         catalogue.table,
         catalogue.columns,
@@ -467,8 +452,8 @@ def report_counts(config: SimpleNamespace, path: Path, patch: int) -> None:
         )
     
     # Compare the selected counts with the reference density.
-    expected = row.get(f"{_count_label(config.cuts.preselection_i)}_kind_01")
-    bright = row.get(f"{_count_label(REFERENCE_CUT)}_kind_01")
+    expected = row.get(f"{count_label(config.cuts.preselection_i)}_kind_01")
+    bright = row.get(f"{count_label(REFERENCE_CUT)}_kind_01")
     if not isinstance(expected, int) or not isinstance(bright, int):
         print(
             "The counts for the selection are missing, so the data query cannot be checked in advance."
@@ -659,7 +644,7 @@ def verify(
             )
     (count_row,) = pq.read_table(counts).to_pylist()
     box, limit = flagship_box(config, patch), config.cuts.preselection_i
-    expected = count_row.get(f"{_count_label(limit)}_kind_01")
+    expected = count_row.get(f"{count_label(limit)}_kind_01")
     if expected is None:
         raise ValueError(
             f"The count query has no column for the i < {limit} selection."
