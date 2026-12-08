@@ -1061,3 +1061,26 @@ A review of the whole project on 7 December 2026, made after patch 13 had joined
 - The record states the acquisition settings as they were at the build. The build does not compare the raw files with them. `fetch_flagship.py --verify` compares the stored Flagship 2 query with the settings. A Diffsky shell does not record the limit it was fetched with, and `fetch_diffsky.py --verify` requires only that no stored row is fainter than the limit of the settings.
 - Whether CosmoHub keeps one session for the whole fetch of both patches has not been tried. If it does not, the command stops after the first patch is stored and the same command continues with the second.
 - The review also listed, at lower priority and unchanged here: values written out in more than one place (25.3, the count cuts of the Flagship 2 query, the magnitude window of the error check, 0.26), manifests that record the package version and no commit, conversion facts whose source no tracked file gives (that the Diffsky radii are physical and not comoving kiloparsecs, and where `flagship.h`, `diffsky.h0` and `diffsky.omega_m` come from), Ruff outside the environment recipe, three commands without the `__main__` guard, seven acquired columns that nothing reads, and two definitions of the count below the gold-sample limit in the validation summary.
+
+## 2026-12-08 Nine corrections after the second code review
+
+A second review of the whole project on 7 December 2026, at the pushed commit `e148319`, ranked sixteen issues. The mentor asked for a plan for the code items 1 and 3 to 10. Each has a commit of its own. No setting, formula, seed or stored column changed, and the build and the validation of that day gave the combined files, the summary and the ten figures the bytes they had before. [Catalogue build](../manifoldcloud/catalogue/build.py) · [Diffsky fetch](../manifoldcloud/acquisition/fetch_diffsky.py) · [Flagship 2 fetch](../manifoldcloud/acquisition/fetch_flagship.py)
+
+### The tests
+
+The tests loaded `config/local.toml` with the settings. With the one-patch override that `config/local.example.toml` suggests, 16 tests failed and one, without an HTTP mock, went on to a sign-in at CosmoHub. The tests now set `MANIFOLDCLOUD_DEFAULTS_ONLY`, with which `load()` reads `config/default.toml` alone, and a connection from a test to another machine is refused unless the test is marked `network`. Two one-line faults had passed the suite: every patch observed with the seed of the first, and `flagship.h` ignored. Tests now compare the stored photometry of each patch with the noise of its own seed and the masses with the h of the settings. The byte-range reader of Diffsky has three tests against a server on this machine. The suite has 239 cases.
+
+### Stored files and the settings
+
+The record of a combined catalogue holds the SHA-256 of every raw file, 2 for Flagship 2 and 134 for Diffsky, and the check compares them with the raw manifests. A raw file stored again at the same path is therefore noticed, also when its rows are the same and only its bytes differ. The Diffsky verification of a complete patch requires that its faintest row lie within 0.01 mag of the acquisition limit; the stored patches 14 and 13 end 6.2e-10 and 4.8e-07 mag from it, and under a limit of 27.0 both are refused. The Flagship 2 verification refuses a result older than its SQL, the state that a failed query leaves after a change of the settings. The count query adds the acquisition limit of the settings to its five fixed limits when it is not among them; at 26.5 the SQL is unchanged and the stored counts stay valid.
+
+### The environment, the notebooks and the validation
+
+Every package of `environment.yml` is pinned to its installed minor release, and pandas to 3.1.2, because pandas writes its version into every Parquet file. The installed environment did not change. The notebooks call `resolve_data_root` and use no name with a leading underscore; the two relations of `photerr` that have no public name are called in one place, `noise_to_signal` and `limiting_magnitude` of `noise.py`. The five notebooks print and draw what they did before. A validation of one catalogue stops unless `--outputs` names a folder.
+
+### Left open
+
+- The size ratio treats every bulge as a de Vaucouleurs profile, and Flagship 2 gives each bulge its own Sérsic index in `bulge_nsersic`, from 0.5 to 6 with a median of 1.9. With each bulge's own index the Flagship 2 gold sample would lose 137,240 galaxies, 3.2%, and 14% at a limit of 0.5 on η. Whether to use the index is the mentor's decision.
+- The three column meanings of step 1.1 of the reproduction guide have not been recorded as checked.
+- `--fetch` of Diffsky still reuses a stored shell on its checksum, and the build does not run the limit check; `--verify` is the check.
+- The review's lower-priority points are unchanged: values keyed by patch in the code, repeated literals, `--resume` with any query id, the version without a commit in the manifests, and stale sentences in `noise.py`, the harmonisation notebook and `report/README.md`.
