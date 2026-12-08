@@ -12,6 +12,7 @@ CONFIG_DIR = REPOSITORY / "config"
 OUTPUTS = REPOSITORY / "outputs"
 DEFAULT_DATA_ROOT = OUTPUTS / "data"
 DATA_ROOT_ENV = "MANIFOLDCLOUD_DATA_ROOT"
+DEFAULTS_ONLY_ENV = "MANIFOLDCLOUD_DEFAULTS_ONLY"
 DATA_ROOT_HELP = "Choose another folder with --data-root, MANIFOLDCLOUD_DATA_ROOT, or data_root in config/local.toml."
 
 
@@ -63,7 +64,7 @@ def load(config_dir: str | Path | None = None) -> SimpleNamespace:
     Arguments
     ---------
     config_dir : str | Path | None, default None
-        Folder containing default.toml and, optionally, local.toml. None selects the repository's config folder.
+        Folder containing default.toml and, optionally, local.toml. None selects the repository's config folder and skips local.toml if MANIFOLDCLOUD_DEFAULTS_ONLY is non-empty. An explicit folder includes its local.toml if present, regardless of that variable.
 
     Returns
     -------
@@ -74,7 +75,8 @@ def load(config_dir: str | Path | None = None) -> SimpleNamespace:
     with (directory / "default.toml").open("rb") as stream:
         settings = tomllib.load(stream)
     local = directory / "local.toml"
-    if local.is_file():
+    read_local = config_dir is not None or not os.environ.get(DEFAULTS_ONLY_ENV)
+    if read_local and local.is_file():
         with local.open("rb") as stream:
             settings = _merge(settings, tomllib.load(stream))
     return _namespace(settings)

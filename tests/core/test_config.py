@@ -1,5 +1,7 @@
 """Check overrides and data-root resolution without touching local configuration."""
 
+import os
+import socket
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +11,7 @@ import pytest
 from manifoldcloud.core.config import (
     DATA_ROOT_ENV,
     DEFAULT_DATA_ROOT,
+    DEFAULTS_ONLY_ENV,
     REPOSITORY,
     load,
     resolve_data_root,
@@ -59,3 +62,28 @@ def test_local_toml_merge(tmp_path: Path) -> None:
     assert Path(config.data_root) == Path("/catalogues")
     assert config.diffsky.location == "local"
     assert config.diffsky.steps == [487]
+
+
+def test_defaults_only_leaves_explicit_config_folders_alone(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The defaults-only switch skips overrides in the repository folder."""
+    (tmp_path / "default.toml").write_text("[diffsky]\npatches = [14, 13]\n")
+    (tmp_path / "local.toml").write_text("[diffsky]\npatches = [14]\n")
+    monkeypatch.setattr("manifoldcloud.core.config.CONFIG_DIR", tmp_path)
+    monkeypatch.setenv(DEFAULTS_ONLY_ENV, "1")
+    assert load().diffsky.patches == [14, 13]
+    assert load(tmp_path).diffsky.patches == [14]
+    monkeypatch.delenv(DEFAULTS_ONLY_ENV)
+    assert load().diffsky.patches == [14]
+
+
+def test_session_uses_defaults_and_refuses_remote_connections() -> None:
+    """The test session reads only defaults and rejects a remote socket address."""
+    assert os.environ[DEFAULTS_ONLY_ENV] == "1"
+    with (
+        socket.socket() as connection,
+        pytest.raises(OSError, match="Tests run offline"),
+    ):
+        connection.connect(("192.0.2.1", 443))
