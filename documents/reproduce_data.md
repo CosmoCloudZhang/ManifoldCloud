@@ -40,15 +40,15 @@ Use your CosmoHub account to acquire Flagship 2. The script signs in through Cos
 
 CosmoHub publishes no documentation for this API. The script makes the same calls as the CosmoHub website, and both queries ran this way on 26 November 2026 and again for patch 14 on 5 December and patch 13 on 6 December. If CosmoHub changes the API, the script stops and names the step that failed.
 
-### 1.1 Check three column meanings
+### 1.1 Three column meanings
 
-On the catalogue 353 page in CosmoHub, read the column descriptions and confirm that:
+The conversion relies on three meanings of Flagship 2 columns. They were read on 8 December 2026 in the descriptions that CosmoHub stores for catalogue 353, release 1.1. [Decisions log](decisions_log.md)
 
-- the `_el_model3_ext` fluxes include internal dust and emission lines;
-- `bulge_r50` and `disk_r50` are major-axis half-light radii;
-- `bulge_fraction` is a fraction of flux.
+- The `_el_model3_ext` fluxes hold the continuum and the emission lines, with the galaxy's internal attenuation and without the extinction of the Milky Way. Confirmed.
+- `bulge_fraction` is the flux of the bulge divided by the total flux. Confirmed.
+- `bulge_r50` and `disk_r50` are half-light radii in arcseconds. Confirmed. That they are measured along the major axis is not stated; the conversion assumes it.
 
-Record the outcome in [decisions_log.md](decisions_log.md). If one differs, change `config/default.toml` before querying.
+After a new release of the catalogue, read the descriptions again with the command of "Checking the column names" below. If one differs, change `config/default.toml` or the conversion before querying.
 
 ### 1.2 Check: run the count query
 
@@ -100,7 +100,7 @@ The check is offline. For each requested patch it recomputes the checksums and r
 
 ### Checking the column names
 
-`python scripts/acquisition/fetch_flagship.py --columns --patch 14` signs in and compares the requested column names with the catalogue's metadata. It was tested only against fabricated replies and has not been run against CosmoHub. The script already asks CosmoHub to check each query before submitting it, so this step is optional.
+`python scripts/acquisition/fetch_flagship.py --columns --patch 14` signs in, compares the requested column names with the catalogue's metadata and stores the metadata, with the description of every column, as `catalog_metadata.json` in the folder of the patch. It ran against CosmoHub for the first time on 8 December 2026 and found all 26 requested columns among the 399 of the catalogue. The script already asks CosmoHub to check each query before submitting it, so this step is optional.
 
 ## 2. Diffsky
 

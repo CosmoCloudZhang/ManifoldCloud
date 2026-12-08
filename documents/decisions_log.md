@@ -1134,3 +1134,14 @@ Whether they settle step 1.1 of the reproduction guide is for the mentor to read
 - Another machine. The clone, the environment and the stored files were on the same Mac.
 - A sign-in other than the mentor's.
 - The servers on another day. Diffsky is read from its author's folder at NERSC, which is not a release.
+
+## 2026-12-08 The three column meanings of Flagship 2
+
+Step 1.1 of the reproduction guide asked for three meanings to be confirmed at CosmoHub and for the outcome to be recorded here. The descriptions that `fetch_flagship.py --columns` stored on 8 December 2026 for catalogue 353, release 1.1, are copied in the entry before this one. They settle two meanings and part of the third. Step 1.1 now states the outcome in place of the instruction. [Reproduction guide](reproduce_data.md) · [Harmonisation](../manifoldcloud/catalogue/harmonise.py)
+
+- The fluxes: confirmed. A flux ending `_el_model3_ext` holds the continuum and the emission lines with internal attenuation. The variant ending `_el_model3_ext_odonnell_ext` adds the extinction of the Milky Way, and the package does not read it.
+- The bulge fraction: confirmed. `bulge_fraction` is the flux of the bulge divided by the total flux.
+- The sizes: confirmed in part. `bulge_r50` and `disk_r50` are half-light radii in arcseconds, and `disk_r50` is 1.678 times the scale length of the exponential disk. No description says that a radius is measured along the major axis, which the conversion assumes when it takes each radius as the major half-light axis and multiplies it by the axis ratio for the minor one. Two descriptions point that way without settling it: `median_major_axis` is described as a scale length of the semi-major axis, and the axis ratios are those of the projected semi-axes.
+- What the open part is worth. If both radii were circularised, the square root of the product of the two axes, the squared size ratio of a gold galaxy would have a median of 2.25 in place of 1.30, and the Flagship 2 gold sample would hold 4,432,744 galaxies in place of 4,271,262, 3.8% more; at a limit of 0.5 on η, 17% more. The estimate keeps the stored photometry, and larger galaxies would also be noisier. For comparison, the bulge-profile choice recorded the same day is worth 3.2% in the other direction.
+- Two more descriptions agree with the conversion: `log_stellar_mass` is in solar masses divided by h², and `bulge_nsersic` runs from 0.5 to 6.
+- The section on shapes and sizes of the catalogue's paper, Euclid Collaboration: Castander et al. (2025), has not been read for this point.
