@@ -109,7 +109,7 @@ outputs/              generated data, figures and tables (ignored by git)
   data/               raw and combined catalogues, manifests and samples
   figures/            figures from production runs of the scripts
   tables/             summary tables from production runs of the scripts
-report/               LaTeX sources of the written reports
+report/               LaTeX sources of the written reports, none yet
 scratch/              quick notes, scripts, prompts and exploratory results (ignored by git)
 environment.yml       the single environment recipe
 pyproject.toml        package metadata, pytest and Ruff settings

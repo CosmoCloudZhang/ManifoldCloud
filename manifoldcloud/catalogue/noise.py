@@ -136,14 +136,14 @@ def observe(
     model: LsstErrorModel | None = None,
     batch_rows: int = BATCH_ROWS,
 ) -> pd.DataFrame:
-    """Observe consecutive batches with one generator for the entire catalogue.
+    """Observe consecutive batches of one table with a single generator.
 
     Arguments
     ---------
     table : pandas.DataFrame
         Galaxy rows with original Rubin magnitudes in mag and major and minor half-light axes in arcseconds.
     seed : int
-        Seed for the catalogue-wide generator.
+        Seed for the generator of this table. The build calls the function once for each patch, with the seed of that patch.
     model : photerr.LsstErrorModel | None, default None
         Photometry model. None creates the Rubin Year 1 model once for all batches.
     batch_rows : int, default BATCH_ROWS
