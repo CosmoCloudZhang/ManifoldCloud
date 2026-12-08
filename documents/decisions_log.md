@@ -1084,3 +1084,12 @@ Every package of `environment.yml` is pinned to its installed minor release, and
 - The three column meanings of step 1.1 of the reproduction guide have not been recorded as checked.
 - `--fetch` of Diffsky still reuses a stored shell on its checksum, and the build does not run the limit check; `--verify` is the check.
 - The review's lower-priority points are unchanged: values keyed by patch in the code, repeated literals, `--resume` with any query id, the version without a commit in the manifests, and stale sentences in `noise.py`, the harmonisation notebook and `report/README.md`.
+
+## 2026-12-08 The bulge profile stays de Vaucouleurs in both catalogues
+
+The second review of 7 December 2026 found that the size ratio treats every bulge as a de Vaucouleurs profile, while Flagship 2 gives each bulge a Sérsic index of its own. On 8 December 2026 the mentor decided to keep the present method if the index is available for Flagship 2 only, so that the two catalogues are treated alike. It is available for Flagship 2 only. No code changed. [Lensing quantities](../manifoldcloud/catalogue/selection.py) · [Reproduction guide](reproduce_data.md)
+
+- Flagship 2 has `bulge_nsersic`, from 0.5 to 6 with a median of 1.9. The column is acquired and nothing reads it.
+- Diffsky has no Sérsic index. The header of `lc_cores-487.14.diffsky_gals.hdf5` of `lsst_dp2_10_22_2026`, read on 8 December 2026, lists 269 datasets, and none has the word in its name or its description. The file gives a bulge by its half-mass radius `r50_bulge_2d`, its projected axes `alpha_bulge` and `beta_bulge` and the axis ratios of an ellipsoid, so the profile of a Diffsky bulge is an assumption of this project in any case.
+- The factors between the half-light radius and the second-moment radius therefore stay 1.46 for every disk and 4.66 for every bulge.
+- The cost is known. With each bulge's own index the Flagship 2 gold sample would lose 137,240 galaxies, 3.2%, at the present limit η > 0.1, and 14% at a limit of 0.5. A stricter limit on η would reopen the decision.
