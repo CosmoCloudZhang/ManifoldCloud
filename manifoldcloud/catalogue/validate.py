@@ -636,7 +636,7 @@ def _mean_redshift(redshift: np.ndarray) -> float | None:
     return float(redshift.mean(dtype=np.float64)) if redshift.size else None
 
 
-def _summarise_patches(
+def summarise_patches(
     path: str | Path,
     config: SimpleNamespace,
 ) -> dict[str, dict[str, int | float | None]]:
@@ -1081,7 +1081,7 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
         for name, path in combined.items():
             result = summarise_catalogue(path, config.diffsky.area_deg2, config)
             summary["catalogues"][name] = result
-            summary["patches"][name] = _summarise_patches(path, config)
+            summary["patches"][name] = summarise_patches(path, config)
             print(
                 f"{CATALOGUE_LABELS[name]}: {result['rows']:,} rows; "
                 f"{result['totals']}; {result['gold']['rows']:,} gold",

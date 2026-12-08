@@ -3,7 +3,13 @@
 import numpy as np
 import pandas as pd
 
-from manifoldcloud.catalogue.noise import add_noise, make_noise_model, observe
+from manifoldcloud.catalogue.noise import (
+    add_noise,
+    limiting_magnitude,
+    make_noise_model,
+    noise_to_signal,
+    observe,
+)
 
 BANDS = "ugrizy"
 
@@ -105,3 +111,32 @@ def test_larger_galaxies_have_larger_i_band_errors() -> None:
         rtol=0,
         atol=0.0005,
     )
+
+
+def test_point_source_limits_match_photerr() -> None:
+    """The coadded point-source limits agree with photerr in every Rubin band."""
+    model = make_noise_model()
+    no_size = np.zeros(1)
+    five_sigma = model.getLimitingMags(nSigma=5, coadded=True)
+    one_sigma = model.getLimitingMags(nSigma=1, coadded=True)
+    for band in BANDS:
+        column = f"mag_{band}"
+        ratio = noise_to_signal(model, [five_sigma[column]], no_size, no_size, column)
+        limit = limiting_magnitude(model, 1.0, no_size, no_size, column)
+        np.testing.assert_allclose(ratio, [0.2], rtol=1e-9, atol=0, err_msg=column)
+        np.testing.assert_allclose(
+            limit, [one_sigma[column]], rtol=0, atol=1e-9, err_msg=column
+        )
+
+
+def test_extended_source_limit_is_brighter_and_inverts_the_ratio() -> None:
+    """The i-band magnitude at the given ratio is brighter for extended sources."""
+    model = make_noise_model()
+    column = "mag_i"
+    major = np.array([0.3, 0.6])
+    minor = np.array([0.2, 0.4])
+    point_limit = model.getLimitingMags(nSigma=1, coadded=True)[column]
+    limit = limiting_magnitude(model, 1.0, major, minor, column)
+    assert (limit < point_limit).all()
+    ratio = noise_to_signal(model, limit, major, minor, column)
+    np.testing.assert_allclose(ratio, [1.0, 1.0], rtol=1e-9, atol=0)

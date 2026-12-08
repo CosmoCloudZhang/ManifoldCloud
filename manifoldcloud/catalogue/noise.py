@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike, NDArray
 from photerr import LsstErrorModel
 
 from manifoldcloud.catalogue.harmonise import BANDS, MAG_COLUMNS
@@ -66,6 +67,67 @@ def add_noise(
         observed[f"{column}_obs"] = measurements[column].astype(np.float32)
         observed[f"{column}_err"] = measurements[f"{column}_err"].astype(np.float32)
     return table.assign(**observed)
+
+
+def noise_to_signal(
+    model: LsstErrorModel,
+    magnitudes: ArrayLike,
+    major: NDArray,
+    minor: NDArray,
+    column: str,
+) -> NDArray[np.float64]:
+    """Return one band's coadded noise-to-signal ratios using photerr's private relation.
+
+    Arguments
+    ---------
+    model : photerr.LsstErrorModel
+        Photometry model for the observations.
+    magnitudes : numpy.typing.ArrayLike
+        Original magnitudes in mag, shape (rows,).
+    major : numpy.typing.NDArray
+        Major half-light axes in arcseconds, shape (rows,).
+    minor : numpy.typing.NDArray
+        Minor half-light axes in arcseconds, shape (rows,).
+    column : str
+        Model band column, such as mag_i.
+
+    Returns
+    -------
+    numpy.typing.NDArray[numpy.float64]
+        Dimensionless noise-to-signal ratio of each row.
+    """
+    values = np.asarray(magnitudes, dtype=np.float64).reshape(-1, 1)
+    return model._get_nsr_from_mags(values, major, minor, [column]).ravel()
+
+
+def limiting_magnitude(
+    model: LsstErrorModel,
+    ratio: float,
+    major: NDArray,
+    minor: NDArray,
+    column: str,
+) -> NDArray[np.float64]:
+    """Return one band's limiting magnitudes using photerr's private inverse relation.
+
+    Arguments
+    ---------
+    model : photerr.LsstErrorModel
+        Photometry model for the observations.
+    ratio : float
+        Dimensionless coadded noise-to-signal ratio at the limit.
+    major : numpy.typing.NDArray
+        Major half-light axes in arcseconds, shape (rows,).
+    minor : numpy.typing.NDArray
+        Minor half-light axes in arcseconds, shape (rows,).
+    column : str
+        Model band column, such as mag_i.
+
+    Returns
+    -------
+    numpy.typing.NDArray[numpy.float64]
+        Limiting magnitude of each row, in mag.
+    """
+    return model._get_mags_from_nsr(ratio, major, minor, [column]).ravel()
 
 
 def observe(
