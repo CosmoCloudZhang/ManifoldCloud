@@ -779,6 +779,41 @@ def test_verify_ties_the_stored_sql_to_the_settings(
 
 
 @responses.activate
+def test_verify_refuses_a_result_older_than_its_query(
+    tmp_path: Path,
+    flagship_parquet: tuple[Path, pd.DataFrame],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Offline verification requires a result from the most recent saved query.
+
+    Arguments
+    ---------
+    flagship_parquet : tuple[Path, pandas.DataFrame]
+        Fabricated Flagship result with the galaxy row used to build the catalogue.
+    """
+    _, row = flagship_parquet
+    row["kind"] = 0
+    data = tmp_path / "data"
+    data.mkdir()
+    config = _acquire(tmp_path, data, row, {"n_i265_kind_01": 1})
+    folder = fetch_flagship.flagship_folder(data, config, 14)
+    monkeypatch.setattr(
+        fetch_flagship,
+        "REFERENCE_DENSITY",
+        1 / box_area_deg2(flagship_box(config, 14)),
+    )
+    fetch_flagship.verify(config, folder, 14)
+    
+    # Save the same SQL again without storing a fresh result.
+    fetch_flagship._save_query(config, folder, 14, "test", count=False)
+    with pytest.raises(
+        ValueError,
+        match=r"data query is newer than its result.*Run --fetch again",
+    ):
+        fetch_flagship.verify(config, folder, 14)
+
+
+@responses.activate
 def test_verify_tells_a_missing_file_from_a_changed_one(
     tmp_path: Path,
     flagship_parquet: tuple[Path, pd.DataFrame],

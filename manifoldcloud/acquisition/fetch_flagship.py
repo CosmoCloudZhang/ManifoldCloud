@@ -639,7 +639,7 @@ def verify(
                 f"The Flagship {label} has no manifest record or differs from its recorded checksum: {path}"
             )
     
-    # Confirm that the recorded SQL matches the current settings.
+    # Confirm that the recorded SQL matches the current settings and precedes its result.
     for count, label, step in (
         (True, "count query", "--check"),
         (False, "data query", "--fetch"),
@@ -651,6 +651,11 @@ def verify(
         ):
             raise ValueError(
                 f"The stored Flagship {label} is missing or differs from the query that the settings describe now: {query}. Run {step} again."
+            )
+        if not _stored(config, folder, patch, count):
+            raise ValueError(
+                f"The stored Flagship {label} is newer than its result, so the result "
+                f"answers an earlier query: {query}. Run {step} again."
             )
     (count_row,) = pq.read_table(counts).to_pylist()
     box, limit = flagship_box(config, patch), config.cuts.preselection_i
