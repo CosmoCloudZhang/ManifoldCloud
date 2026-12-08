@@ -45,6 +45,7 @@ from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.provenance import (
     atomic_path,
     command_line,
+    load_manifest,
     portable_source,
     record_file,
     verified_entry,
@@ -280,6 +281,49 @@ def preparation_attributes(
     }
 
 
+def raw_checksums(
+    name: str,
+    root: str | Path,
+    config: SimpleNamespace,
+) -> dict[str, str]:
+    """Return the raw manifest checksums in source order.
+
+    Arguments
+    ---------
+    name : str
+        Catalogue key, flagship or diffsky.
+    root : str | Path
+        Data root containing the raw acquisition files.
+    config : types.SimpleNamespace
+        Settings that name the raw files.
+
+    Returns
+    -------
+    dict[str, str]
+        SHA-256 checksums keyed by source paths relative to the combined manifest.
+
+    Raises
+    ------
+    ValueError
+        A named raw file has no checksum in its folder's manifest.
+    """
+    combined_manifest = catalogue_path(root, name).with_name("manifest.json")
+    records: dict[Path, dict[str, Any]] = {}
+    checksums = {}
+    for path in raw_paths(name, root, config):
+        manifest = path.with_name("manifest.json")
+        if manifest not in records:
+            records[manifest] = load_manifest(manifest)["files"]
+        record = records[manifest].get(portable_source(manifest, path), {})
+        checksum = record.get("sha256")
+        if checksum is None:
+            raise ValueError(
+                f"Unverified raw file: {path}. Run python scripts/acquisition/status.py."
+            )
+        checksums[portable_source(combined_manifest, path)] = checksum
+    return checksums
+
+
 def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Path:
     """Return a combined catalogue after checking that it belongs to the present settings.
 
@@ -300,11 +344,11 @@ def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Pat
     Raises
     ------
     ValueError
-        The catalogue is missing, differs from its manifest record, was built from other raw files than the settings name, or was built with other settings.
+        The catalogue is missing, differs from its manifest record, was built from other raw files or raw checksums, or was built with other settings.
 
     Notes
     -----
-    A combined catalogue keeps its path when the settings change, so a file built from an earlier build of Diffsky or an earlier box would otherwise be read as the present one. The check reads the file once for its checksum and makes no other use of the raw files.
+    A combined catalogue keeps its path when the settings change, so a file built from an earlier build of Diffsky or an earlier box would otherwise be read as the present one. The check reads the combined file once for its checksum and uses only the raw manifests to check its sources.
     """
     path = catalogue_path(root, name)
     remedy = "Run python scripts/catalogue/build.py."
@@ -322,10 +366,15 @@ def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Pat
             "The combined catalogue was built from other raw files than the settings "
             f"name now: {path}. {remedy}"
         )
+    stored = entry.get("details", {})
+    if stored.get("raw_sha256") != raw_checksums(name, root, config):
+        raise ValueError(
+            "The combined catalogue records no checksums of its raw files, or other "
+            f"checksums than the raw manifests hold now: {path}. {remedy}"
+        )
     
     # Compare the stored settings with the present ones in their JSON form.
     present = json.loads(json.dumps(preparation_attributes(name, config)))
-    stored = entry.get("details", {})
     changed = [key for key, value in present.items() if stored.get(key) != value]
     if changed:
         raise ValueError(
@@ -409,6 +458,7 @@ def build_catalogue(
     patches = config.diffsky.patches
     if not patches:
         raise ValueError("The catalogue build requires at least one patch.")
+    checksums = raw_checksums(name, root, config)
     model = make_noise_model()
     settings = preparation_attributes(name, config, model)
     area_arcmin2 = config.diffsky.area_deg2 * 3600
@@ -474,7 +524,7 @@ def build_catalogue(
         source=raw_paths(name, root, config),
         command=command,
         row_count=rows,
-        details=attributes,
+        details={**attributes, "raw_sha256": checksums},
     )
     return attributes
 

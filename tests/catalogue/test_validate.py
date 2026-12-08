@@ -1,6 +1,7 @@
 """Check validation statistics, stage comparisons and command output."""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from manifoldcloud.catalogue import validate
 from manifoldcloud.catalogue.build import (
     catalogue_path,
     preparation_attributes,
+    raw_checksums,
     read_catalogue,
     write_catalogue,
 )
@@ -411,7 +413,7 @@ def validation_root(
     comparison_files: dict[str, Path],
     validation_config: SimpleNamespace,
 ) -> Path:
-    """Add both local Diffsky depth manifests and the first patch's filter curves.
+    """Add raw manifests with depth evidence and the first patch's filter curves.
 
     Arguments
     ---------
@@ -428,6 +430,25 @@ def validation_root(
     root = comparison_files["diffsky"].parent.parent
     config = validation_config
     
+    # Give each configured raw file a recorded digest without creating the file.
+    raw_records = {}
+    for name in comparison_files:
+        for raw in raw_paths(name, root, config):
+            entries = raw_records.setdefault(raw.parent, {})
+            digest = sha256(raw.relative_to(root).as_posix().encode()).hexdigest()
+            entries[raw.name] = {"sha256": digest}
+    measurements = ((13, 22.0, 721, 31), (14, 22.5, 712, 29))
+    for patch, peak, bright_442, bright_392 in measurements:
+        source = diffsky_folder(root, config, patch)
+        entries = raw_records[source]
+        entries["shell_442.parquet"].update(_depth_entry(peak, 1000, bright_442))
+        entries["shell_392.parquet"].update(_depth_entry(24.5, 1000, bright_392))
+        entries["shell_300.parquet"].update(_depth_entry(26.5, 1000, 1))
+    for folder, entries in raw_records.items():
+        folder.mkdir(parents=True)
+        manifest = {"files": entries}
+        (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    
     # Record each combined file as built from the present raw files with the present settings.
     for name, path in comparison_files.items():
         record_file(
@@ -436,20 +457,11 @@ def validation_root(
             source=raw_paths(name, root, config),
             command="test",
             row_count=6,
-            details=preparation_attributes(name, config),
+            details={
+                **preparation_attributes(name, config),
+                "raw_sha256": raw_checksums(name, root, config),
+            },
         )
-    measurements = ((13, 22.0, 721, 31), (14, 22.5, 712, 29))
-    for patch, peak, bright_442, bright_392 in measurements:
-        source = diffsky_folder(root, config, patch)
-        source.mkdir(parents=True)
-        manifest = {
-            "files": {
-                "shell_442.parquet": _depth_entry(peak, 1000, bright_442),
-                "shell_392.parquet": _depth_entry(24.5, 1000, bright_392),
-                "shell_300.parquet": _depth_entry(26.5, 1000, 1),
-            }
-        }
-        (source / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     
     # Only the first patch supplies curves for the default comparison.
     source = diffsky_folder(root, config, config.diffsky.patches[0])
@@ -726,7 +738,7 @@ def test_main_reports_a_failed_depth_shell_and_accepts_explicit_curves(
     )
     manifest = diffsky_folder(validation_root, config, 14) / "manifest.json"
     records = json.loads(manifest.read_text(encoding="utf-8"))
-    records["files"]["shell_392.parquet"] = _depth_entry(24.0, 1000, 29)
+    records["files"]["shell_392.parquet"].update(_depth_entry(24.0, 1000, 29))
     manifest.write_text(json.dumps(records), encoding="utf-8")
     
     # Keep the evidence for both patches even when the command reports a failure.

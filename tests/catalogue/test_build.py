@@ -18,7 +18,13 @@ from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
 from manifoldcloud.catalogue import build
 from manifoldcloud.catalogue.harmonise import raw_paths, read_raw
 from manifoldcloud.core.config import load
-from manifoldcloud.core.provenance import record_file, sha256, verified_entry
+from manifoldcloud.core.provenance import (
+    load_manifest,
+    record_file,
+    sha256,
+    verified_entry,
+    write_json,
+)
 from tests.catalogue.helpers import SCHEMA_FIELDS
 
 
@@ -584,6 +590,43 @@ def test_check_accepts_a_fresh_catalogue_and_names_what_went_stale(
     path.unlink()
     with pytest.raises(ValueError, match=rf"Missing combined catalogue.*{remedy}"):
         build.check_catalogue("flagship", tmp_path, config)
+
+
+def test_check_refuses_changed_or_unrecorded_raw_checksums(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+) -> None:
+    """A combined catalogue needs the current checksums of all its raw files.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    """
+    config, (flagship, _) = raw_files
+    for name in ("flagship", "diffsky"):
+        build.build_catalogue(name, tmp_path, config, command="test raw checksums")
+    flagship_path = build.catalogue_path(tmp_path, "flagship")
+    diffsky_path = build.catalogue_path(tmp_path, "diffsky")
+    manifest_path = flagship_path.with_name("manifest.json")
+    manifest = load_manifest(manifest_path)
+    flagship_record = manifest["files"][flagship_path.name]
+    raw_path, = raw_paths("flagship", tmp_path, config)
+    recorded = flagship_record["details"]["raw_sha256"]
+    assert recorded == build.raw_checksums("flagship", tmp_path, config)
+    assert recorded == {"../raw/flagship2/patch_14/flagship.parquet": sha256(raw_path)}
+    
+    # Store different rows with a new checksum at the original path.
+    _store_raw(raw_path.parent, raw_path.name, flagship.iloc[[0]])
+    with pytest.raises(ValueError, match="other checksums"):
+        build.check_catalogue("flagship", tmp_path, config)
+    assert build.check_catalogue("diffsky", tmp_path, config) == diffsky_path
+    
+    # An earlier manifest has no raw checksums, even for an otherwise valid file.
+    del manifest["files"][diffsky_path.name]["details"]["raw_sha256"]
+    write_json(manifest_path, manifest)
+    with pytest.raises(ValueError, match="other checksums"):
+        build.check_catalogue("diffsky", tmp_path, config)
 
 
 @pytest.mark.parametrize(
