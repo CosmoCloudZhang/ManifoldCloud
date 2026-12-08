@@ -17,11 +17,13 @@ from manifoldcloud.core.comparison import (
     PHOTOMETRY,
     STRUCTURE,
     blend_counts,
+    change_table,
     comparison_table,
     contour_layers,
     cuts_label,
     enclosing_levels,
     mismatch,
+    outside_ranges,
     passes_cuts,
     plot_change,
     plot_corner,
@@ -139,6 +141,51 @@ def test_mismatch_compares_medians_and_cumulative_distributions() -> None:
     assert measured.loc["z_true", "ks_distance"] == 0.0
     assert measured.loc["i", "ks_distance"] == 1.0
     assert measured.loc["g-r", "ks_distance"] == pytest.approx(0.5, abs=0.02)
+
+
+def test_comparison_tables_report_changes_and_rows_outside_ranges(
+    comparison_config: SimpleNamespace,
+) -> None:
+    """Stage tables measure counts, median shifts and out-of-range shares.
+
+    Arguments
+    ---------
+    comparison_config : SimpleNamespace
+        Settings that put the redshift plot range between 0 and 3.
+    """
+    before = {
+        "flagship": pd.DataFrame({"z_true": [-1.0, 0.0, 2.0, 3.0]}),
+        "diffsky": pd.DataFrame({"z_true": [0.5, 1.5]}),
+    }
+    after = {
+        "flagship": before["flagship"].iloc[1:],
+        "diffsky": before["diffsky"].iloc[:0],
+    }
+    ranges = quantities(comparison_config, ("z_true",))
+    
+    changes = change_table(before, after, ranges)
+    expected = pd.DataFrame(
+        {
+            "rows_before": [4, 2],
+            "rows_after": [3, 0],
+            "median_before": [1.0, 1.0],
+            "median_after": [2.0, np.nan],
+            "median_change": [1.0, np.nan],
+        },
+        index=pd.MultiIndex.from_tuples(
+            [("flagship", "z_true"), ("diffsky", "z_true")],
+            names=["catalogue", "quantity"],
+        ),
+    )
+    pd.testing.assert_frame_equal(changes, expected)
+    
+    assert outside_ranges(before, ranges).loc["z_true"].to_dict() == {
+        "flagship": 25.0,
+        "diffsky": 0.0,
+    }
+    remaining = outside_ranges(after, ranges).loc["z_true"]
+    assert remaining["flagship"] == 0.0
+    assert np.isnan(remaining["diffsky"])
 
 
 def test_enclosing_levels_follow_cumulative_counts() -> None:

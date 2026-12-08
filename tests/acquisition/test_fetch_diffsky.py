@@ -1,5 +1,6 @@
 """Exercise the Diffsky fetch command using the two local files of a shell."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -171,6 +172,7 @@ def _run(command: Sequence[str], *options: str) -> str:
         capture_output=True,
         text=True,
         timeout=30,
+        env={**os.environ, "PYTHONPATH": str(SCRIPT.parents[2])},
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout + result.stderr
@@ -990,6 +992,21 @@ def test_verify_requires_a_complete_patch_to_reach_the_limit(tmp_path: Path) -> 
     subset = fetch_diffsky.verify(config, folder, 14, [100, 102])
     assert subset["shells"] == 2
     assert subset["faintest_i"] == result["faintest_i"]
+
+
+def test_depth_statistics_counts_floor_halo_rows_and_the_bright_subset() -> None:
+    """The depth record gives the peak bin and counts the bright floor-halo rows."""
+    table = pd.DataFrame(
+        {
+            "lsst_i_unlensed": [22.1, 22.3, 24.5, 23.9, np.nan],
+            "logmp_obs": [10.55, 10.7, 10.52, 10.59, 10.55],
+        }
+    )
+    assert fetch_diffsky.depth_statistics(table, 24.1) == {
+        "mag_bin_peak": [22.0, 22.5],
+        "floor_halo_rows": 4,
+        "floor_halo_bright_rows": 2,
+    }
 
 
 def test_reference_shell_counts_and_bright_count_are_selected_by_patch() -> None:

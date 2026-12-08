@@ -1,5 +1,7 @@
 """Check the common galaxy schema using both complete synthetic raw schemas."""
 
+from copy import deepcopy
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -102,6 +104,25 @@ def test_flagship_flux_round_trip_and_bulge_only_sizes(
         result["b_hl"],
         [np.sqrt(0.3 * 0.15 ** 2 + 0.7 * 0.4 ** 2), 0.55 * 0.7],
     )
+
+
+def test_harmonise_uses_the_flagship_h_setting(
+    raw_catalogues: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    """A smaller Flagship h increases the stored stellar masses.
+
+    Arguments
+    ---------
+    raw_catalogues : tuple[pd.DataFrame, pd.DataFrame]
+        Fabricated raw rows, including Flagship stellar masses in provider units.
+    """
+    flagship, _ = raw_catalogues
+    config = deepcopy(CONFIG)
+    config.flagship.h = 0.5
+    original = harmonise("flagship", flagship, CONFIG)["log_mstar"]
+    adjusted = harmonise("flagship", flagship, config)["log_mstar"]
+    difference = 2 * np.log10(CONFIG.flagship.h / 0.5)
+    np.testing.assert_allclose(adjusted - original, difference, atol=1e-6, rtol=0)
 
 
 def test_diffsky_sizes_flux_share_and_stable_hash(

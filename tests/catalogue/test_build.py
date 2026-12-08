@@ -16,7 +16,8 @@ from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import check_footprint, flagship_folder
 from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
 from manifoldcloud.catalogue import build
-from manifoldcloud.catalogue.harmonise import raw_paths, read_raw
+from manifoldcloud.catalogue.harmonise import harmonise, raw_paths, read_raw
+from manifoldcloud.catalogue.noise import observe
 from manifoldcloud.core.config import load
 from manifoldcloud.core.provenance import (
     load_manifest,
@@ -332,6 +333,37 @@ def test_build_reads_the_seed_and_configured_area_of_patch_13(
     assert attrs["seeds"] == {"13": 44}
     area = config.diffsky.area_deg2 * 3600
     assert attrs["density"] == attrs["selection_steps"]["resolution"] / area
+
+
+@pytest.mark.parametrize("name", ["flagship", "diffsky"])
+def test_build_observes_each_patch_with_its_own_seed(
+    tmp_path: Path,
+    two_patch_files: SimpleNamespace,
+    name: str,
+) -> None:
+    """The stored r and i photometry matches the noise drawn with each patch's seed.
+
+    Arguments
+    ---------
+    two_patch_files : SimpleNamespace
+        Settings for two patches of fabricated raw files.
+    name : str
+        Catalogue key, flagship or diffsky.
+    """
+    config = two_patch_files
+    build.build_catalogue(name, tmp_path, config, command="test patch seeds")
+    bands = ["mag_r_obs", "mag_i_obs"]
+    path = build.catalogue_path(tmp_path, name)
+    table = build.read_catalogue(path, ["patch", *bands])
+    observations = []
+    for patch in config.diffsky.patches:
+        seed = getattr(getattr(config.seeds, f"patch_{patch}"), f"noise_{name}")
+        raw = read_raw(name, tmp_path, config, patch)
+        expected = observe(harmonise(name, raw, config), seed)[bands].to_numpy()
+        stored = table.loc[table["patch"] == patch, bands].to_numpy()
+        np.testing.assert_array_equal(stored, expected)
+        observations.append(stored)
+    assert not np.array_equal(*observations, equal_nan=True)
 
 
 @pytest.mark.parametrize(
