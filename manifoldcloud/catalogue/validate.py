@@ -1,6 +1,6 @@
 """Summarise the combined catalogues and check Diffsky's raw depth and filters.
 
-Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifests of the configured patches and the filter curves. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots with their manifests under tables/ and figures/data_validation/ in outputs/ or the folder named by --outputs. A command with a data root other than the one in the settings requires --outputs.
+Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifests of the configured patches and the filter curves. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots with their manifests under tables/ and figures/data_validation/ in outputs/ or the folder named by --outputs. A command for one catalogue or with a data root other than the one in the settings requires --outputs.
 """
 
 import argparse
@@ -1030,7 +1030,7 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
     argv : Sequence[str] | None, default None
         Command arguments without the script name. None reads the process arguments.
     outputs : Path | str | None, default None
-        Root for the figures, tables and their manifests. --outputs takes precedence. If neither names a folder, the command writes to outputs/ in the repository and requires the data root of the settings.
+        Root for the figures, tables and their manifests. --outputs takes precedence. If neither names a folder, the command writes to outputs/ in the repository and requires both catalogues and the data root of the settings.
 
     Raises
     ------
@@ -1056,12 +1056,17 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
         help="Local Diffsky transmission-curves HDF5 file",
     )
     args = parser.parse_args(argv)
+    destination = args.outputs if args.outputs is not None else outputs
+    if destination is None and args.catalogue != "both":
+        parser.error(
+            "A validation of one catalogue has no comparison and no figures, "
+            "so --outputs must name the folder for its summary."
+        )
     
     # Check that each requested combined catalogue belongs to the present settings, then measure it.
     try:
         config = load()
         root = resolve_data_root(args.data_root, config)
-        destination = args.outputs if args.outputs is not None else outputs
         if destination is None:
             configured_root = getattr(config, "data_root", None) or DEFAULT_DATA_ROOT
             configured_root = Path(configured_root).expanduser().resolve()

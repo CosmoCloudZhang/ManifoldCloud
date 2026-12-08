@@ -578,8 +578,9 @@ def test_main_uses_default_outputs_for_the_configured_data_root(
     validation_root: Path,
     validation_config: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The command writes to the default output folder for the settings' data root.
+    """Only two-catalogue validation writes to the default output folder.
 
     Arguments
     ---------
@@ -592,9 +593,20 @@ def test_main_uses_default_outputs_for_the_configured_data_root(
     monkeypatch.setattr(validate, "OUTPUTS", default_outputs)
     monkeypatch.delenv("MANIFOLDCLOUD_DATA_ROOT", raising=False)
     validation_config.data_root = str(validation_root)
-    validate.main(["--catalogue", "flagship"])
+    validate.main([])
     summary = default_outputs / "tables" / "data_validation_summary.json"
-    assert summary.is_file()
+    original = summary.read_bytes()
+    assert COMPARISON_KEYS <= json.loads(original).keys()
+    
+    with pytest.raises(SystemExit) as failure:
+        validate.main(["--catalogue", "flagship"])
+    assert failure.value.code == 2
+    expected = (
+        "A validation of one catalogue has no comparison and no figures, "
+        "so --outputs must name the folder for its summary."
+    )
+    assert expected in capsys.readouterr().err
+    assert summary.read_bytes() == original
 
 
 def test_main_writes_ten_pdfs_and_the_comparison_summary(
