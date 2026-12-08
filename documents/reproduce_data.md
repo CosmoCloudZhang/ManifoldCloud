@@ -58,7 +58,7 @@ The count query is small and tests the whole route before the large download.
 python scripts/acquisition/fetch_flagship.py --check --patch 14
 ```
 
-The command prints the query ID, waits for CosmoHub and stores `counts.parquet` beside the SQL it sent as `count_query.sql`. The folders are `outputs/data/raw/flagship2/patch_14/` and `outputs/data/raw/flagship2/patch_13/`. The command then prints the counts, the number of rows the data query will return, and the density at i < 25.3 against the reference. Record the counts in the decisions log. If the density differs by more than 10%, review the box and the selection before going on.
+The command prints the query ID, waits for CosmoHub and stores `counts.parquet` beside the SQL it sent as `count_query.sql`. The folders are `outputs/data/raw/flagship2/patch_14/` and `outputs/data/raw/flagship2/patch_13/`. The command then prints the counts, the number of rows the data query will return, and the density at i < 25.3 against the reference. Record the counts in the decisions log. If the density differs by more than 10%, review the box and the selection before going on. The count query measures the limits 26.5, 25.5, 25.3, 24.5 and 24.1, and the acquisition limit of the settings too if it is not one of them.
 
 ### 1.3 Fetch: run the data query
 
@@ -96,7 +96,7 @@ The check is offline. For each requested patch it recomputes the checksums and r
 - every row has a positive i-band flux and passes the acquisition limit, original i < 26.5;
 - the row count equals the count query;
 - the density at i < 25.3 is within 10% of 192,700 per deg²;
-- the SQL stored beside the results is the query that the settings describe now.
+- the SQL stored beside the results is the query that the settings describe now, and no result is older than its SQL, so a query that failed after a change of the settings cannot pass with the earlier result.
 
 ### Checking the column names
 
@@ -145,6 +145,7 @@ The check is offline. For each requested patch it recomputes every checksum and 
 - all 67 shells and the transmission curves are present and unchanged;
 - every shell has the needed columns and the row count in its manifest record;
 - every row carries the step of its shell and the number of the patch, and passes the acquisition limit, original i < 26.5;
+- the faintest row of a complete patch lies within 0.01 mag of the acquisition limit, so shells fetched with a brighter limit than the settings name now are refused;
 - the four reference shells (steps 487, 442, 392 and 300) have the source row counts recorded in the package;
 - a shell without rows occurs only at the highest redshifts.
 
@@ -220,16 +221,16 @@ python scripts/catalogue/build.py
 python scripts/catalogue/validate.py
 ```
 
-On 7 December 2026, the full build took 178 seconds. The build writes `flagship.hdf5`, `diffsky.hdf5` and their manifest to `outputs/data/catalogue/`. Both commands accept `--catalogue flagship` or `--catalogue diffsky` to process one catalogue and `--data-root` to locate the data. `validate.py` also takes `--outputs`, the folder for its summary and its figures. With the data root of the settings, which is `data_root` in `config/local.toml` or else `outputs/data/`, it writes to `outputs/` unless the option names another folder. With any other data root, from `--data-root` or `MANIFOLDCLOUD_DATA_ROOT`, it stops unless `--outputs` names a folder, so that a trial run cannot replace the files under `outputs/`.
+On 7 December 2026, the full build took 178 seconds. The build writes `flagship.hdf5`, `diffsky.hdf5` and their manifest to `outputs/data/catalogue/`. Both commands accept `--catalogue flagship` or `--catalogue diffsky` to process one catalogue and `--data-root` to locate the data. `validate.py` also takes `--outputs`, the folder for its summary and its figures. With the data root of the settings, which is `data_root` in `config/local.toml` or else `outputs/data/`, it writes to `outputs/` unless the option names another folder. With any other data root, from `--data-root` or `MANIFOLDCLOUD_DATA_ROOT`, it stops unless `--outputs` names a folder, so that a trial run cannot replace the files under `outputs/`. A validation of one catalogue stops in the same way unless `--outputs` names a folder, because it writes a summary without the comparison and no figures.
 
 | File | Total rows | Gold rows | Size in bytes |
 |---|---:|---:|---:|
 | `flagship.hdf5` | 28,473,394 | 4,271,262 | 2,903,866,770 |
 | `diffsky.hdf5` | 19,917,820 | 4,334,772 | 2,092,509,748 |
 
-A combined file keeps its path when the settings change. Validation and the notebooks therefore check each combined file before they read it. The file must match the checksum in its manifest, its recorded sources must be the raw files that the settings name now, and its recorded settings must equal the present ones: the acquisition limit, for Flagship 2 the table and the boxes, the constants of the conversion (`flagship.h`, `diffsky.h0` and `diffsky.omega_m`), the noise model, the patches and their seeds, the limits of the gold sample and of the later shear-noise cut, and the area. The record states the acquisition settings as they were at the build, and the `--verify` step of each fetch is the check of the raw files themselves. If one of these fails, the command names it and asks for `python scripts/catalogue/build.py`. [Catalogue build](../manifoldcloud/catalogue/build.py)
+A combined file keeps its path when the settings change. Validation and the notebooks therefore check each combined file before they read it. The file must match the checksum in its manifest, its recorded sources must be the raw files that the settings name now, with the checksums that the manifests of the raw folders hold now, and its recorded settings must equal the present ones: the acquisition limit, for Flagship 2 the table and the boxes, the constants of the conversion (`flagship.h`, `diffsky.h0` and `diffsky.omega_m`), the noise model, the patches and their seeds, the limits of the gold sample and of the later shear-noise cut, and the area. The record states the acquisition settings as they were at the build, and the `--verify` step of each fetch is the check of the raw files themselves. The check reads the raw manifests and not the raw files, so a machine needs the raw folders to use a combined file. If one of these fails, the command names it and asks for `python scripts/catalogue/build.py`. [Catalogue build](../manifoldcloud/catalogue/build.py)
 
-Validation writes its summary to `outputs/tables/data_validation_summary.json`. For both catalogues, it includes `comparison` for counts, densities, mean redshifts and distances at each stage, `composition` for the kinds of galaxy, `sensitivity` for how the limit on the squared size ratio and the synthetic galaxy population affect the gold sample, `reference` for the comparison with Rubin Year 1 that weights the gold galaxies below the shear-noise limit, and `patches` for the gold sample patch by patch. With one catalogue, validation writes the summary for that catalogue alone and reports that the comparison requires both catalogues.
+Validation writes its summary to `outputs/tables/data_validation_summary.json`. For both catalogues, it includes `comparison` for counts, densities, mean redshifts and distances at each stage, `composition` for the kinds of galaxy, `sensitivity` for how the limit on the squared size ratio and the synthetic galaxy population affect the gold sample, `reference` for the comparison with Rubin Year 1 that weights the gold galaxies below the shear-noise limit, and `patches` for the gold sample patch by patch. With one catalogue and `--outputs`, validation writes the summary for that catalogue alone into the named folder and reports that the comparison requires both catalogues.
 
 With both catalogues, validation writes ten PDFs and their manifest to `outputs/figures/data_validation/`.
 

@@ -99,7 +99,7 @@ The harmonisation, noise and selection notebooks follow this outline.
 - [`.markdownlint.jsonc`](../.markdownlint.jsonc) sets four-space list indentation and allows long prose lines.
 - `cspell.json` supplies the project's additional words for Code Spell Checker.
 
-Leave whole-file formatters disabled to preserve indented blank lines. Use Ruff's **Organize imports** action to sort imports.
+Leave whole-file formatters disabled to preserve indented blank lines. Use Ruff's **Organize imports** action to sort imports. Do not apply Ruff's fixes to a notebook: Ruff rewrites the file with another indentation than the stored form. Correct a notebook through its JSON.
 
 ## Spelling
 

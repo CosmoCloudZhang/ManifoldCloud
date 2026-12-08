@@ -41,6 +41,8 @@ Run the tests with:
 python -m pytest
 ```
 
+The tests set `MANIFOLDCLOUD_DEFAULTS_ONLY`, so they read `config/default.toml` alone, whatever `config/local.toml` holds. A connection from a test to another machine is refused unless the test is marked `network`.
+
 ## Acquire the catalogues
 
 Catalogue data are written to `outputs/data/`, which git ignores. Both catalogues are acquired in three steps. Check the route, fetch the rows, then verify the stored rows offline. The commands below run on every configured patch in order, patch 14 followed by patch 13. [Full acquisition instructions](documents/reproduce_data.md)
