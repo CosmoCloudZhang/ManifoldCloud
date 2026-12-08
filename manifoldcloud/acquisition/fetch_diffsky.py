@@ -64,6 +64,8 @@ FULL_SOURCE_BYTES = {14: 109_599_166_088, 13: 109_915_690_108}
 DENSITY_CUT = 25.3
 # The original i-band magnitude below which the depth check counts floor-halo galaxies. The reference shares of the validation were measured at this value, so it does not follow the gold-sample setting.
 DEPTH_CUT = 24.1
+# Largest distance in mag from the acquisition limit to the faintest stored row of a complete patch. On 7 December 2026 the four stored patches of both catalogues ended within 5e-7 mag of the limit.
+LIMIT_REACH = 0.01
 # Seconds to wait before the second and third attempts at a remote shell.
 RETRY_WAITS = (30, 120)
 # Remote shells read at the same time, each in a process of its own. The first complete read of the patch, on 4 December 2026, used three.
@@ -797,6 +799,7 @@ def verify(
     Notes
     -----
     The check reads one shell at a time and makes no network requests. A patch holds whole haloes, and the satellites of a halo near its edge can lie beyond the edge. Rows outside the Flagship box are therefore counted and reported, and they do not fail the check.
+    The faintest row of a complete patch must lie within LIMIT_REACH mag of the acquisition limit. A check of a subset of the shells omits this test.
     """
     full = steps is None
     steps = list(config.diffsky.steps) if full else list(steps)
@@ -897,6 +900,13 @@ def verify(
     
     # Check the files and report the density for complete acquisitions.
     check_empty_steps(steps, empty_steps)
+    distance = limit - faintest
+    if distance > LIMIT_REACH:
+        raise ValueError(
+            f"The stored shells of Diffsky patch {patch} end at i = {faintest:.4f}, "
+            f"{distance:.4f} mag brighter than the acquisition limit i < {limit}. "
+            "They were fetched with a brighter limit. Run --fetch --refresh."
+        )
     curves = folder / Path(str(curves_location(folder, config.diffsky.catalogue))).name
     if not curves.exists():
         raise ValueError(

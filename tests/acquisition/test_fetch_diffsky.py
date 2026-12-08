@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -891,7 +892,7 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
     shell = _store_shell(
         folder,
         102,
-        [24.0, 26.25],
+        [24.0, 26.495],
         positions=[(180.0, 75.6385), (195.0, 75.6)],
     )
     with pytest.raises(
@@ -907,7 +908,7 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
         "rows": 4,
         "bright_rows": 3,
         "outside_box": 2,
-        "faintest_i": 26.25,
+        "faintest_i": pytest.approx(26.495, abs=1e-5),
         "empty_steps": [97],
         "density": pytest.approx(3 / 32.2289, rel=1e-5),
     }
@@ -947,7 +948,7 @@ def test_verify_selects_one_patch_or_uses_each_patch_box(
             patches=[patch, patch],
             positions=[(ra, 78.0), (360.0 - ra, 78.0)],
         )
-        _store_shell(folder, 102, [24.0], patches=[patch], positions=[(ra, 78.0)])
+        _store_shell(folder, 102, [26.495], patches=[patch], positions=[(ra, 78.0)])
         _store_curves(folder)
     command = ["--data-root", str(tmp_path), "--verify"]
     fetch_diffsky.main([*command, "--patch", "13"])
@@ -965,6 +966,30 @@ def test_verify_selects_one_patch_or_uses_each_patch_box(
     outside = "Rows outside the Flagship 2 box: 1 of 3 (reported and not judged)"
     assert text.count(outside) == 2
     assert text.count("Diffsky acquisition verified.") == 2
+
+
+def test_verify_requires_a_complete_patch_to_reach_the_limit(tmp_path: Path) -> None:
+    """Only a complete patch must reach within 0.01 mag of the acquisition limit."""
+    folder = fetch_diffsky.diffsky_folder(tmp_path, CONFIG, 14)
+    _store_shell(folder, 97, [])
+    _store_shell(folder, 100, [24.0])
+    _store_shell(folder, 102, [26.495])
+    _store_curves(folder)
+    result = fetch_diffsky.verify(CONFIG, folder, 14)
+    assert result["faintest_i"] == pytest.approx(26.495, abs=1e-5)
+    
+    # Raise the limit without replacing the stored shells.
+    config = deepcopy(CONFIG)
+    config.cuts.preselection_i = 27.0
+    with pytest.raises(
+        ValueError,
+        match=r"end at i = 26\.4950, 0\.5050 mag brighter than the acquisition limit"
+        r" i < 27\.0",
+    ):
+        fetch_diffsky.verify(config, folder, 14)
+    subset = fetch_diffsky.verify(config, folder, 14, [100, 102])
+    assert subset["shells"] == 2
+    assert subset["faintest_i"] == result["faintest_i"]
 
 
 def test_reference_shell_counts_and_bright_count_are_selected_by_patch() -> None:
