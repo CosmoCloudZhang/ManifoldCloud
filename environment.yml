@@ -8,8 +8,8 @@
 # Check:    python scripts/check_environment.py
 # Update:   conda env update -n ManifoldConda -f environment.yml --prune
 #
-# Versions are pinned to the minor release so that a later install matches the
-# one used to acquire the data. Add a package here, never with a bare
+# Every package is pinned to the minor release so that a later install matches the one used to acquire the data. pandas is pinned to the patch release, because it writes its own version into every Parquet file.
+# Add a package here, never with a bare
 # `conda install` or `pip install`, so every copy of the environment agrees.
 name: ManifoldConda
 channels:
@@ -19,16 +19,16 @@ dependencies:
   # --- numerics, tables and plots ------------------------------------------
   - numpy=2.5
   - scipy=1.18
-  - pandas=3.1
+  - pandas=3.1.2        # the version is written into every Parquet file
   - astropy=8.0          # FITS tables, units, cosmology
-  - matplotlib
+  - matplotlib=3.11
   # --- catalogue files -------------------------------------------------------
   - h5py=3.16            # Diffsky HDF5 shells
-  - pyarrow=26           # Parquet tables
+  - pyarrow=26.0         # Parquet tables
   # --- remote access ---------------------------------------------------------
-  - fsspec               # HTTP byte ranges for the Diffsky shells
-  - aiohttp
-  - requests             # CosmoHub
+  - fsspec=2026.9        # HTTP byte ranges for the Diffsky shells
+  - aiohttp=3.14
+  - requests=2.34        # CosmoHub
   # --- photometry ------------------------------------------------------------
   - speclite=0.20        # Rubin filter curves
   # --- manifold learning -----------------------------------------------------
@@ -43,13 +43,13 @@ dependencies:
   - qp-prob=1.1          # redshift distributions as ensembles
   - tables-io=1.1        # table reading and writing used by RAIL
   # --- notebooks -------------------------------------------------------------
-  - jupyterlab
-  - ipykernel
-  - ipywidgets
-  - tqdm
+  - jupyterlab=4.6
+  - ipykernel=7.4
+  - ipywidgets=8.1
+  - tqdm=4.70
   # --- tests -----------------------------------------------------------------
-  - pytest
-  - responses            # mocked HTTP in tests
+  - pytest=9.2
+  - responses=0.26       # mocked HTTP in tests
   # --- PyPI only -------------------------------------------------------------
   - pip
   - pip:
