@@ -1093,3 +1093,44 @@ The second review of 7 December 2026 found that the size ratio treats every bulg
 - Diffsky has no Sérsic index. The header of `lc_cores-487.14.diffsky_gals.hdf5` of `lsst_dp2_10_22_2026`, read on 8 December 2026, lists 269 datasets, and none has the word in its name or its description. The file gives a bulge by its half-mass radius `r50_bulge_2d`, its projected axes `alpha_bulge` and `beta_bulge` and the axis ratios of an ellipsoid, so the profile of a Diffsky bulge is an assumption of this project in any case.
 - The factors between the half-light radius and the second-moment radius therefore stay 1.46 for every disk and 4.66 for every bulge.
 - The cost is known. With each bulge's own index the Flagship 2 gold sample would lose 137,240 galaxies, 3.2%, at the present limit η > 0.1, and 14% at a limit of 0.5. A stricter limit on η would reopen the decision.
+
+## 2026-12-08 The whole pipeline, run again in a fresh copy
+
+Before the corrections of 8 December 2026 were pushed, the pipeline was run from the network to the notebooks in a place that held nothing but the repository: a fresh clone of `main` at `848941e`, an environment made from its `environment.yml`, and a data root of its own. The stored files of the project were the reference and were not written. [Reproduction guide](reproduce_data.md) · [Environment recipe](../environment.yml)
+
+### What ran
+
+- `conda env create` made the environment from the clone. `check_environment.py` ended with `The environment is ready.` and the 239 tests passed in it. It holds 336 conda packages. Against the installed environment, 38 of them came in another version, 0 of these named in the recipe.
+- The 67 shells of each Diffsky patch were read from the server again, patch 14 in 65 minutes and patch 13 in 65 minutes.
+- The mentor ran the count query and the data query of both Flagship 2 patches again.
+- The sample, the build, the validation and the five notebooks ran with the commands of the guides.
+
+### What came out
+
+- Flagship 2, patch 14: 14,324,734 rows, the same values in the same order; only the bytes of the file differ. Patch 13: 14,148,660 rows, the same values in the same order; only the bytes of the file differ. Both count queries gave the stored counts.
+- Diffsky, patch 14: 67 of 67 shells hold the stored rows; 0 identical in bytes, 67 with another footer (pandas 3.1.2 wrote the rerun, pandas 3.1.1 the stored files). Patch 13: 67 of 67 shells hold the stored rows; 67 identical in bytes, 0 with another footer. pandas writes its version into the footer of a Parquet file, and the stored shells of patch 14 date from 5 December 2026, before the environment went from pandas 3.1.1 to 3.1.2.
+- The three sample files, both combined catalogues and the validation summary have the stored bytes. The SHA-256 of `flagship.hdf5` is `4d29352e665dd201cc529aa5ecc391742e47f4e95842ad7e26088604dec375cb` and that of `diffsky.hdf5` is `354adebe85e7ac5bcc8265b860c1f2a12d25e85f523c9c52a6fb931f38c914bd`.
+- The ten figures: 10 of 10 figures draw the same; 0 identical in bytes, 10 differ only in the font programs they embed. A PDF figure embeds the part of each font that it uses, cut out by a package of the environment that the recipe does not name, so the bytes of a figure can differ between two environments while its drawing does not.
+- The five notebooks ran without an error and printed the text of the executed copies of 7 December 2026. They drew the same figures byte for byte.
+
+### The order of the Flagship 2 rows
+
+The build draws the noise of a patch in row order with one generator, and the Flagship 2 query names no order. Until this run, no two results of the same query had been compared. They hold the same rows in the same order, which is why `flagship.hdf5` kept its bytes. The package does not sort the rows. If CosmoHub returns another order one day, the same galaxies receive other noise: the counts of the gold sample then differ from those of the guides by the scatter of the noise, and the checksum above tells the two cases apart.
+
+### The three column meanings
+
+`fetch_flagship.py --columns` ran against CosmoHub for the first time and stored the catalogue's metadata as `catalog_metadata.json`. It gives these descriptions, copied as stored.
+
+- `lsst_i_el_model3_ext`: `{"comment": "observed flux from the continuum and the emission lines including internal attenuation (using Pozzetti model 3 for the emission lines) in LSST i-band", "db_name": "cosmohub", "kind": 1, "max": 1.4709133570909005e-23, "min": 4.688999325766473e-35, "name": "lsst_i_el_model3_ext", "type": "float"}`
+- `bulge_r50`: `{"comment": "half light radius of the bulge [arcsec]", "db_name": "cosmohub", "kind": 1, "max": 22.143674850463867, "min": 9.43110790103674e-05, "name": "bulge_r50", "type": "float"}`
+- `disk_r50`: `{"comment": "half light radius of the disk for an exponential profile (or Sersic profile with index n=1); disk_r50 = disk_scalelength * 1.678 [arcsec]", "db_name": "cosmohub", "kind": 1, "max": 10.392842292785645, "min": 0.0, "name": "disk_r50", "type": "float"}`
+- `bulge_fraction`: `{"comment": "ratio of the flux in the bulge component to the total flux (often written B/T)", "db_name": "cosmohub", "kind": 1, "max": 1.0, "min": 1.090617440108188e-11, "name": "bulge_fraction", "type": "float"}`
+- `bulge_nsersic`: `{"comment": "Sersic index of the bulge component", "db_name": "cosmohub", "kind": 1, "max": 6.0, "min": 0.5, "name": "bulge_nsersic", "type": "float"}`
+
+Whether they settle step 1.1 of the reproduction guide is for the mentor to read.
+
+### Not covered
+
+- Another machine. The clone, the environment and the stored files were on the same Mac.
+- A sign-in other than the mentor's.
+- The servers on another day. Diffsky is read from its author's folder at NERSC, which is not a release.
