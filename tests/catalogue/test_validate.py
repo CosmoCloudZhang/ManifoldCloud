@@ -22,6 +22,7 @@ from manifoldcloud.catalogue.build import (
     write_catalogue,
 )
 from manifoldcloud.catalogue.harmonise import raw_paths
+from manifoldcloud.catalogue.selection import select
 from manifoldcloud.catalogue.validate import (
     compare_stages,
     composition,
@@ -189,6 +190,38 @@ def test_catalogue_summary_refuses_a_stored_gold_flag_of_other_cuts(
     config.selection.resolution_min = 3.0
     with pytest.raises(ValueError, match="present settings in 2 rows"):
         summarise_catalogue(catalogue_file, area_deg2=2, config=config)
+
+
+def test_median_error_window_follows_the_faint_limit(
+    tmp_path: Path,
+    catalogue_file: Path,
+) -> None:
+    """Under a faint limit of 23.0 the median error is that of the rows strictly between 22.9 and 23.1.
+
+    Arguments
+    ---------
+    catalogue_file : Path
+        Fabricated HDF5 catalogue used as the schema for the rows around the limit.
+    """
+    config = load()
+    config.cuts.year1_i = 23.0
+    table = read_catalogue(catalogue_file).assign(
+        mag_i=np.array([22.9, 22.95, 23.05, 23.1, 23.0, 24.1], dtype=np.float32),
+        mag_i_err=np.array([0.9, 0.1, 0.3, 0.9, 0.2, 0.9], dtype=np.float32),
+    )
+    
+    # The stored gold flag must be the one of the same faint limit.
+    path = tmp_path / "limit_23.hdf5"
+    write_catalogue(path, select(table.drop(columns="gold"), config), {})
+    result = summarise_catalogue(path, area_deg2=2, config=config)
+    assert result["median_i_error"] == pytest.approx(0.2)
+    assert result["totals"]["i_lt_23_0"] == 2
+    
+    # At the default limit the window is 24.0 to 24.2, which holds the last row alone.
+    config = load()
+    write_catalogue(path, select(table.drop(columns="gold"), config), {})
+    result = summarise_catalogue(path, area_deg2=2, config=config)
+    assert result["median_i_error"] == pytest.approx(0.9)
 
 
 def test_catalogue_summary_allows_empty_catalogue(

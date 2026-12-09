@@ -240,7 +240,7 @@ def summarise_catalogue(
     Returns
     -------
     dict[str, Any]
-        Counts, distributions, median sizes in arcsec, colours and i-band errors in mag, and statistics for the gold sample and the shear check with densities per square arcminute.
+        Counts, distributions, median sizes in arcsec, colours and i-band errors in mag, and statistics for the gold sample and the shear check with densities per square arcminute. The count i_lt_L of totals, L being the faint limit cuts.year1_i, holds every row with a finite original i magnitude below the limit, with no bright limit and no redshift range. The median i-band error is measured in a window of 0.1 mag on either side of the limit, on the rows whose original i magnitude lies strictly inside it.
 
     Raises
     ------
@@ -303,6 +303,10 @@ def summarise_catalogue(
     shear_rows = len(shear_noise)
     area_arcmin2 = area_deg2 * 3600
     i_label = str(float(i_limit)).replace(".", "_")
+    
+    # Measure the error in a window around the faint limit, 24.0 to 24.2 at the default 24.1.
+    low, high = round(i_limit - 0.1, 6), round(i_limit + 0.1, 6)
+    window = (magnitude > low) & (magnitude < high)
     return {
         "rows": len(table),
         "totals": {
@@ -316,9 +320,7 @@ def summarise_catalogue(
             {"mag_lo": float(edge), "median_a_hl": float(value)}
             for edge, value in sizes.items()
         ],
-        "median_i_error": _median(
-            table["mag_i_err"].to_numpy()[(magnitude > 24.0) & (magnitude < 24.2)]
-        ),
+        "median_i_error": _median(table["mag_i_err"].to_numpy()[window]),
         "selection_steps": selection_steps(table, config),
         "density": gold_rows / area_arcmin2,
         "shear": {
