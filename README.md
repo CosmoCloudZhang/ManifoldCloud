@@ -68,7 +68,7 @@ python scripts/acquisition/fetch_diffsky.py --verify --patch 13
 
 Flagship 2 needs a CosmoHub account. The script asks for the e-mail and password at a prompt and stores neither. Diffsky is read from a public HTTPS server and needs no account. The reader requests only the byte ranges that hold the needed columns, transferring about 27.3 GB from 220 GB of source files across both patches. The recorded fetches took about 12 minutes per Flagship 2 patch and about 78 minutes per Diffsky patch.
 
-Both fetch steps skip what is already stored and intact, so the same command can be run again after an interruption.
+Both fetch steps skip what is already stored, intact and fetched with the present settings, so the same command can be run again after an interruption.
 
 Under `outputs/data/raw/`, Flagship 2 uses `flagship2/patch_14/` and `flagship2/patch_13/`. Diffsky uses `diffsky/lsst_dp2_10_22_2026/patch_14/` and `diffsky/lsst_dp2_10_22_2026/patch_13/`, each with 67 shells and a copy of the filter curves. Every stored file is listed in a `manifest.json` beside it, with its SHA-256, its source, the command that made it and the package versions.
 
