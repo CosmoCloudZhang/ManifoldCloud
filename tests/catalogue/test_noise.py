@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+from photerr import ErrorModel
 
 from manifoldcloud.catalogue.noise import (
     add_noise,
@@ -58,7 +59,7 @@ def test_installed_rubin_year1_model() -> None:
     assert (params.majorCol, params.minorCol) == ("a_hl", "b_hl")
     assert params.sigLim == 1
     assert params.ndMode == "sigLim"
-    assert not params.absFlux
+    assert params.absFlux
     assert params.decorrelate
     assert set(params.nVisYr) == {f"mag_{band}" for band in BANDS}
     assert (params.theta["mag_r"], params.theta["mag_i"]) == (1.02, 0.99)
@@ -98,7 +99,39 @@ def test_faint_point_sources_use_the_u_band_detection_limit() -> None:
     u = add_noise(truth, random_state=42)["mag_u_obs"]
     assert np.isfinite(u).all()
     assert u.le(26.204).all()
-    assert np.isclose(u, 26.204, rtol=0, atol=0.0005).mean() > 0.8
+    
+    # The fluxes within one sigma of zero, about 68% of them, stand at the limit. The others are brighter than one sigma, whatever their sign.
+    assert 0.66 < np.isclose(u, 26.204, rtol=0, atol=0.0005).mean() < 0.70
+
+
+def test_a_magnitude_at_its_limit_has_the_error_of_the_limit() -> None:
+    """With absolute fluxes every observed magnitude at its one-sigma limit has the error 2.5 log10(2) and every other one a smaller error, in every band, and with signed fluxes the same rows break this."""
+    rows = 3000
+    major = np.tile([0.0, 0.3, 0.8], rows // 3)
+    truth = _catalogue(np.linspace(24.0, 31.0, rows), a_hl=major, b_hl=major / 2)
+    limit_error = 2.5 * np.log10(2)
+    model = make_noise_model()
+    signed = ErrorModel(model.params, absFlux=False)
+    assert model.params.absFlux and not signed.params.absFlux
+    
+    # Both models draw the same noise, so a difference comes from the sign of the fluxes alone.
+    for current in (model, signed):
+        result = add_noise(truth, random_state=42, model=current)
+        for band in BANDS:
+            column = f"mag_{band}"
+            limit = limiting_magnitude(current, 1.0, major, major / 2, column)
+            observed = result[f"{column}_obs"].to_numpy(dtype=np.float64)
+            error = result[f"{column}_err"].to_numpy(dtype=np.float64)
+            at_limit = np.abs(observed - limit) <= 1e-5
+            assert at_limit.any() and not at_limit.all(), column
+            assert (error[~at_limit] < limit_error).all(), column
+            off = np.abs(error[at_limit] - limit_error) > 1e-6
+            if current is model:
+                assert not off.any(), column
+            else:
+                # A negative flux stood at the limit with the smaller error of its absolute value.
+                assert off.sum() > 100, column
+                assert (error[at_limit][off] < limit_error).all(), column
 
 
 def test_larger_galaxies_have_larger_i_band_errors() -> None:

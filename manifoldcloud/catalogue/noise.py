@@ -22,6 +22,10 @@ def make_noise_model() -> LsstErrorModel:
     -------
     photerr.LsstErrorModel
         Model using the half-light axes for aperture size and the one-sigma magnitude limit for non-detections.
+
+    Notes
+    -----
+    The model takes the absolute value of a negative observed flux and puts a measurement below one sigma at the one-sigma limit. Magnitude and error then come from the same flux, so a magnitude at its limit always has the error of the limit, 2.5 log10(2) = 0.7526 mag.
     """
     return LsstErrorModel(
         nYrObs=1,
@@ -30,7 +34,7 @@ def make_noise_model() -> LsstErrorModel:
         minorCol="b_hl",
         sigLim=1,
         ndMode="sigLim",
-        absFlux=False,
+        absFlux=True,
         decorrelate=True,
         renameDict={band: f"mag_{band}" for band in BANDS},
     )
