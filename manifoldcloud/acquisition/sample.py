@@ -1,12 +1,13 @@
 """Make and verify deterministic samples of the two stored raw catalogues.
 
-Run python scripts/acquisition/sample.py with --make to write two sample Parquet files, their manifest and a README from the verified raw catalogues of every patch. Run the same command with --verify to check the stored sample files offline, including that they were made from the raw files that the settings name now.
+Run python scripts/acquisition/sample.py with --make to write two sample Parquet files, their manifest and a README from the verified raw catalogues of every patch. Run the same command with --verify to check the stored sample files offline, including that they were made from the raw files that the settings name now and with the present settings.
 """
 
 import argparse
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pyarrow as pa
@@ -15,10 +16,12 @@ from numpy.typing import NDArray
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
+from manifoldcloud.acquisition.status import check_raw_settings
 from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.provenance import (
     atomic_path,
     command_line,
+    load_manifest,
     portable_source,
     record_file,
     verified_entry,
@@ -167,6 +170,100 @@ def _raw_sources(
     return flagship, [diffsky_folder(root, config, patch) for patch in patches]
 
 
+def _raw_files(
+    root: str | Path,
+    config: SimpleNamespace,
+) -> tuple[list[Path], list[Path]]:
+    """List the raw files that both samples are read from.
+
+    Arguments
+    ---------
+    root : str | pathlib.Path
+        Catalogue data root.
+    config : types.SimpleNamespace
+        Project settings containing the Diffsky build, patches and simulation steps.
+
+    Returns
+    -------
+    tuple[list[pathlib.Path], list[pathlib.Path]]
+        The Flagship 2 file of each patch, and every configured shell of each patch in the step order of the settings. Patches follow the settings order.
+    """
+    flagship, folders = _raw_sources(root, config)
+    shells = [
+        folder / f"shell_{step}.parquet"
+        for folder in folders
+        for step in config.diffsky.steps
+    ]
+    return flagship, shells
+
+
+def _sample_settings(config: SimpleNamespace) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return the settings that the record of each sample holds.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Project settings containing the CosmoHub catalogue number, table and columns, the Diffsky build, columns, patches and steps and the acquisition limit in mag.
+
+    Returns
+    -------
+    tuple[dict[str, Any], dict[str, Any]]
+        Settings of the Flagship 2 sample, with catalogue, table, columns, preselection_i and patches, and of the Diffsky sample, with catalogue, columns, preselection_i, patches and steps. Sequences are lists, as a manifest stores them.
+    """
+    limit = config.cuts.preselection_i
+    patches = list(config.diffsky.patches)
+    flagship = {
+        "catalogue": config.flagship.catalogue,
+        "table": config.flagship.table,
+        "columns": list(config.flagship.columns),
+        "preselection_i": limit,
+        "patches": patches,
+    }
+    diffsky = {
+        "catalogue": config.diffsky.catalogue,
+        "columns": list(config.diffsky.columns),
+        "preselection_i": limit,
+        "patches": patches,
+        "steps": list(config.diffsky.steps),
+    }
+    return flagship, diffsky
+
+
+def _raw_checksums(
+    manifest: Path,
+    paths: Iterable[Path],
+) -> dict[str, str | None] | None:
+    """Read the recorded checksums of raw files from the manifests of their folders.
+
+    Arguments
+    ---------
+    manifest : pathlib.Path
+        Manifest of the sample, which fixes the form of the keys.
+    paths : collections.abc.Iterable[pathlib.Path]
+        Raw files, each with the manifest of its folder beside it.
+
+    Returns
+    -------
+    dict[str, str | None] | None
+        SHA-256 of the record of each raw file, keyed by its path as the manifest of the sample stores a source. A file without a record has None. The result is None when the manifest of a raw folder is absent.
+
+    Notes
+    -----
+    Only the manifests are read, so the raw files themselves are not needed.
+    """
+    records: dict[Path, dict[str, Any]] = {}
+    checksums = {}
+    for path in paths:
+        raw_manifest = path.parent / "manifest.json"
+        if raw_manifest not in records:
+            if not raw_manifest.is_file():
+                return None
+            records[raw_manifest] = load_manifest(raw_manifest)["files"]
+        record = records[raw_manifest].get(path.name, {})
+        checksums[portable_source(manifest, path)] = record.get("sha256")
+    return checksums
+
+
 def _raw_rows(path: Path) -> int:
     """Read the recorded row count of a raw file whose checksum matches.
 
@@ -225,7 +322,7 @@ def _fraction(value: float) -> float:
 def _write_sample(
     path: Path,
     table: pa.Table,
-    details: dict[str, str | int | float],
+    details: dict[str, Any],
 ) -> None:
     """Write the sample as Zstandard-compressed Parquet with sampling metadata.
 
@@ -235,8 +332,8 @@ def _write_sample(
         Destination path for the Parquet file.
     table : pyarrow.Table
         Selected galaxies with one row per galaxy.
-    details : dict[str, str | int | float]
-        Sampling rule, dimensionless fraction and number of rows before sampling.
+    details : dict[str, Any]
+        Sampling rule, dimensionless fraction and number of rows before sampling. Other keys of the record are not written to the file.
     """
     metadata = {
         "sample_rule": details["rule"],
@@ -307,7 +404,7 @@ def make(
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings containing the CosmoHub catalogue number and the Diffsky catalogue name, patches, area and simulation steps.
+        Project settings containing the CosmoHub catalogue number, table and columns, the Diffsky catalogue name, columns, patches, area and simulation steps, and the acquisition limit in mag.
     root : str | pathlib.Path
         Data root containing the raw inputs and the sample output folder.
     fraction : float
@@ -318,7 +415,12 @@ def make(
     Raises
     ------
     ValueError
-        The fraction is invalid, the destination is a symbolic link, no Diffsky patches or steps are configured, or a raw input fails verification.
+        The fraction is invalid, the destination is a symbolic link, no Diffsky patches or steps are configured, the raw files were fetched with other settings than the present ones, or a raw input fails verification.
+
+    Notes
+    -----
+    Before any raw file is read, check_raw_settings confirms from the manifests and the stored SQL that the raw files of both catalogues were fetched with the present settings, because the record of a sample names the present settings.
+    The record of each sample file holds, beside the sampling rule, the settings that it was made with and the recorded checksum of every raw file read. The schema metadata of the Parquet files hold the sampling rule alone, so the files keep their bytes when a record gains a key.
     """
     fraction = _fraction(fraction)
     destination = sample_folder(root)
@@ -330,6 +432,8 @@ def make(
         raise ValueError(
             "No Diffsky shells are configured. Run python scripts/acquisition/status.py"
         )
+    for name in ("flagship", "diffsky"):
+        check_raw_settings(name, root, config)
     flagship_rows = sum(_raw_rows(path) for path in flagship)
     diffsky_rows = sum(
         _raw_rows(folder / f"shell_{step}.parquet")
@@ -344,15 +448,22 @@ def make(
     diffsky_sample = pa.concat_tables([
         sample_diffsky(folder, steps, fraction) for folder in diffsky
     ])
+    manifest = destination / "manifest.json"
+    flagship_settings, diffsky_settings = _sample_settings(config)
+    flagship_files, diffsky_files = _raw_files(root, config)
     flagship_details = {
         "fraction": fraction,
         "rule": FLAGSHIP_RULE,
         "source_rows": flagship_rows,
+        "settings": flagship_settings,
+        "raw_sha256": _raw_checksums(manifest, flagship_files),
     }
     diffsky_details = {
         "fraction": fraction,
         "rule": DIFFSKY_RULE,
         "source_rows": diffsky_rows,
+        "settings": diffsky_settings,
+        "raw_sha256": _raw_checksums(manifest, diffsky_files),
     }
     
     # Prepare both files before publishing either one.
@@ -368,7 +479,6 @@ def make(
         _write_sample(diffsky_part, diffsky_sample, diffsky_details)
     
     # Record the published files and describe the sample.
-    manifest = destination / "manifest.json"
     for output, source, sample, details in (
         (flagship_output, flagship, flagship_sample, flagship_details),
         (diffsky_output, diffsky, diffsky_sample, diffsky_details),
@@ -394,8 +504,10 @@ def _verify_file(
     column: str,
     rule: str,
     sources: list[Path],
+    settings: dict[str, Any],
+    raw_files: list[Path],
 ) -> int:
-    """Verify the metadata and sampled rows of one Parquet file.
+    """Verify the record, the metadata and the sampled rows of one Parquet file.
 
     Arguments
     ---------
@@ -409,6 +521,10 @@ def _verify_file(
         Sampling rule expected in the manifest details.
     sources : list[pathlib.Path]
         Raw files or folders that the settings name now, in patch order. They need not exist.
+    settings : dict[str, Any]
+        Settings that the record of a sample made now would hold, from _sample_settings.
+    raw_files : list[pathlib.Path]
+        Raw files that a sample made now would be read from. They need not exist.
 
     Returns
     -------
@@ -418,7 +534,11 @@ def _verify_file(
     Raises
     ------
     ValueError
-        The checksum, source, schema, row count or sampling rule fails verification.
+        The checksum, source, settings, raw checksums, schema, row count or sampling rule fails verification.
+
+    Notes
+    -----
+    A record whose settings differ from the present ones, or that holds none, is refused. The recorded checksums of the raw files are compared with the records of the raw manifests when the manifest of every raw folder that the settings name exists. When a raw manifest is absent this comparison is left out, so a sample can be verified on a machine without the raw files.
     """
     manifest = path.parent / "manifest.json"
     entry = verified_entry(manifest, path)
@@ -433,6 +553,17 @@ def _verify_file(
             "Run python scripts/acquisition/sample.py --make"
         )
     details = entry["details"]
+    if details.get("settings") != settings:
+        raise ValueError(
+            "made with other settings than the present ones. "
+            "Run python scripts/acquisition/sample.py --make"
+        )
+    present = _raw_checksums(manifest, raw_files)
+    if present is not None and details.get("raw_sha256") != present:
+        raise ValueError(
+            "made from raw files with other checksums than the raw manifests hold now. "
+            "Run python scripts/acquisition/sample.py --make"
+        )
     fraction = _fraction(details["fraction"])
     if details["rule"] != rule:
         raise ValueError("sampling rule differs from the expected rule")
@@ -457,7 +588,7 @@ def verify(config: SimpleNamespace, root: str | Path) -> bool:
     Arguments
     ---------
     config : types.SimpleNamespace
-        Project settings containing the required raw columns for both catalogues and the Diffsky catalogue name and patches.
+        Project settings containing the CosmoHub catalogue number, table and columns, the Diffsky catalogue name, columns, patches and steps, and the acquisition limit in mag.
     root : str | pathlib.Path
         Data root containing the sample folder. The raw files need not be present.
 
@@ -470,17 +601,25 @@ def verify(config: SimpleNamespace, root: str | Path) -> bool:
     ------
     ValueError
         The sample folder is a symbolic link.
+
+    Notes
+    -----
+    A sample made with other settings than the present ones, or whose record holds none, fails. The checksums of the raw files are compared with the raw manifests only where the manifest of every raw folder exists, so a sample can be verified on a machine without the raw files.
     """
     directory = sample_folder(root)
     flagship, diffsky = _raw_sources(root, config)
+    flagship_settings, diffsky_settings = _sample_settings(config)
+    flagship_files, diffsky_files = _raw_files(root, config)
     complete = True
-    for name, columns, column, rule, sources in (
+    for name, columns, column, rule, sources, settings, raw_files in (
         (
             FLAGSHIP_NAME,
             config.flagship.columns,
             "random_index",
             FLAGSHIP_RULE,
             flagship,
+            flagship_settings,
+            flagship_files,
         ),
         (
             DIFFSKY_NAME,
@@ -488,10 +627,20 @@ def verify(config: SimpleNamespace, root: str | Path) -> bool:
             "gal_id",
             DIFFSKY_RULE,
             diffsky,
+            diffsky_settings,
+            diffsky_files,
         ),
     ):
         try:
-            rows = _verify_file(directory / name, columns, column, rule, sources)
+            rows = _verify_file(
+                directory / name,
+                columns,
+                column,
+                rule,
+                sources,
+                settings,
+                raw_files,
+            )
         except (OSError, ValueError, KeyError, TypeError) as error:
             print(f"{name}: {error}")
             complete = False

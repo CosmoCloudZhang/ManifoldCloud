@@ -1,5 +1,6 @@
 """Check repeatable raw sampling and offline verification on fabricated catalogues."""
 
+from copy import deepcopy
 from pathlib import Path
 from shutil import copytree
 from types import SimpleNamespace
@@ -12,7 +13,13 @@ import pytest
 from manifoldcloud.acquisition import sample
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
-from manifoldcloud.core.provenance import load_manifest, record_file, write_json
+from manifoldcloud.acquisition.flagship import build_data_query, flagship_box
+from manifoldcloud.core.provenance import (
+    load_manifest,
+    record_file,
+    sha256,
+    write_json,
+)
 from manifoldcloud.core.sampling import uniform_from_id
 
 FLAGSHIP_COLUMNS = (
@@ -23,7 +30,15 @@ FLAGSHIP_COLUMNS = (
 )
 DIFFSKY_COLUMNS = ("gal_id", "ra")
 CONFIG = SimpleNamespace(
-    flagship=SimpleNamespace(catalogue=7, columns=FLAGSHIP_COLUMNS),
+    flagship=SimpleNamespace(
+        catalogue=7,
+        table="t_test",
+        columns=FLAGSHIP_COLUMNS,
+        boxes=SimpleNamespace(
+            patch_3=SimpleNamespace(ra_min=10.0, ra_max=11.0, dec_min=0.0, dec_max=1.0),
+            patch_2=SimpleNamespace(ra_min=11.0, ra_max=12.0, dec_min=0.0, dec_max=1.0),
+        ),
+    ),
     diffsky=SimpleNamespace(
         catalogue="c_test",
         patches=[3],
@@ -31,20 +46,28 @@ CONFIG = SimpleNamespace(
         columns=DIFFSKY_COLUMNS,
         area_deg2=2.5,
     ),
+    cuts=SimpleNamespace(preselection_i=26.5),
 )
 
 
-def _store(folder: Path, name: str, table: pa.Table) -> Path:
+def _store(
+    folder: Path,
+    name: str,
+    table: pa.Table,
+    config: SimpleNamespace | None = None,
+) -> Path:
     """Write a raw Parquet table and record its digest and row count.
 
     Arguments
     ---------
     folder : pathlib.Path
-        Destination folder for the table and manifest.
+        Destination folder for the table and manifest, named patch_<number> when settings are given.
     name : str
         Name of the Parquet file.
     table : pyarrow.Table
         Input data with one row per fabricated galaxy.
+    config : types.SimpleNamespace | None, default None
+        Settings that the file is recorded as fetched with. A Flagship 2 file gets the data query of these settings as query.sql, recorded before the result. A Diffsky shell gets their catalogue, acquisition limit and columns and the patch of the folder in its record. None records the file alone, which the sampling refuses.
 
     Returns
     -------
@@ -54,19 +77,48 @@ def _store(folder: Path, name: str, table: pa.Table) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / name
     pq.write_table(table, path)
+    details = None
+    if config is not None:
+        patch = int(folder.name.removeprefix("patch_"))
+        if name == "flagship.parquet":
+            query = folder / "query.sql"
+            query.write_text(
+                build_data_query(
+                    config.flagship.table,
+                    config.flagship.columns,
+                    [flagship_box(config, patch)],
+                    i_limit=config.cuts.preselection_i,
+                ),
+                encoding="utf-8",
+            )
+            record_file(
+                folder / "manifest.json",
+                query,
+                source="fixture",
+                command="test",
+                row_count=None,
+            )
+        else:
+            details = {
+                "catalogue": config.diffsky.catalogue,
+                "patch": patch,
+                "preselection_i": config.cuts.preselection_i,
+                "columns": list(config.diffsky.columns),
+            }
     record_file(
         folder / "manifest.json",
         path,
         source="fixture",
         command="test",
         row_count=table.num_rows,
+        details=details,
     )
     return path
 
 
 @pytest.fixture
 def raw_files(tmp_path: Path) -> dict[str, Path]:
-    """Store a fabricated Flagship file and two Diffsky shells.
+    """Store a fabricated Flagship file and two Diffsky shells as fetched with CONFIG.
 
     Returns
     -------
@@ -87,6 +139,7 @@ def raw_files(tmp_path: Path) -> dict[str, Path]:
             flagship_folder(tmp_path, CONFIG, 3),
             "flagship.parquet",
             flagship,
+            CONFIG,
         )
     }
     diffsky = diffsky_folder(tmp_path, CONFIG, 3)
@@ -100,7 +153,12 @@ def raw_files(tmp_path: Path) -> dict[str, Path]:
             },
             metadata={b"fixture": b"raw shell"},
         )
-        files[f"shell_{step}"] = _store(diffsky, f"shell_{step}.parquet", shell)
+        files[f"shell_{step}"] = _store(
+            diffsky,
+            f"shell_{step}.parquet",
+            shell,
+            CONFIG,
+        )
     return files
 
 
@@ -239,15 +297,18 @@ def test_sample_covers_both_patches_in_settings_order(
         diffsky=SimpleNamespace(
             **{**vars(CONFIG.diffsky), "patches": [3, 2], "area_deg2": 5.0},
         ),
+        cuts=CONFIG.cuts,
     )
     flagship = pq.read_table(raw_files["flagship"])
     flagship = flagship.set_column(0, "galaxy_id", pa.array([201, 202, 203, 204]))
-    _store(flagship_folder(tmp_path, config, 2), "flagship.parquet", flagship)
+    folder = flagship_folder(tmp_path, config, 2)
+    _store(folder, "flagship.parquet", flagship, config)
+    folder = diffsky_folder(tmp_path, config, 2)
     for step, identifiers in ((97, [10, 11, 12]), (487, [13, 14, 15])):
         name = f"shell_{step}"
         shell = pq.read_table(raw_files[name])
         shell = shell.set_column(0, "gal_id", pa.array(identifiers))
-        _store(diffsky_folder(tmp_path, config, 2), f"{name}.parquet", shell)
+        _store(folder, f"{name}.parquet", shell, config)
     
     sample.make(config, tmp_path, 1.0, "test")
     directory = tmp_path / "sample"
@@ -329,6 +390,7 @@ def test_verify_rejects_a_sample_of_other_raw_files(
     other = SimpleNamespace(
         flagship=CONFIG.flagship,
         diffsky=SimpleNamespace(**{**vars(CONFIG.diffsky), "catalogue": "c_other"}),
+        cuts=CONFIG.cuts,
     )
     assert sample.verify(other, tmp_path) is False
     lines = capsys.readouterr().out.splitlines()
@@ -339,6 +401,204 @@ def test_verify_rejects_a_sample_of_other_raw_files(
     )
     assert "scripts/acquisition/sample.py --make" in lines[1]
     assert len(lines) == 2
+
+
+def test_record_holds_the_settings_and_the_raw_checksums(
+    tmp_path: Path,
+    raw_files: dict[str, Path],
+) -> None:
+    """The record of each sample holds the settings it was made with and the recorded checksum of every raw file, and the Parquet files hold the sampling rule alone.
+
+    Arguments
+    ---------
+    raw_files : dict[str, pathlib.Path]
+        Fabricated raw catalogue paths used to create the sample.
+    """
+    sample.make(CONFIG, tmp_path, 0.6, "test")
+    directory = tmp_path / "sample"
+    entries = load_manifest(directory / "manifest.json")["files"]
+    details = entries[sample.FLAGSHIP_NAME]["details"]
+    assert details["settings"] == {
+        "catalogue": 7,
+        "table": "t_test",
+        "columns": list(FLAGSHIP_COLUMNS),
+        "preselection_i": 26.5,
+        "patches": [3],
+    }
+    assert details["raw_sha256"] == {
+        "../raw/flagship2/patch_3/flagship.parquet": sha256(raw_files["flagship"]),
+    }
+    assert entries[sample.FLAGSHIP_NAME]["source"] == list(details["raw_sha256"])
+    details = entries[sample.DIFFSKY_NAME]["details"]
+    assert details["settings"] == {
+        "catalogue": "c_test",
+        "columns": list(DIFFSKY_COLUMNS),
+        "preselection_i": 26.5,
+        "patches": [3],
+        "steps": [97, 487],
+    }
+    assert details["raw_sha256"] == {
+        f"../raw/diffsky/c_test/patch_3/shell_{step}.parquet": sha256(
+            raw_files[f"shell_{step}"]
+        )
+        for step in (97, 487)
+    }
+    for name in (sample.FLAGSHIP_NAME, sample.DIFFSKY_NAME):
+        assert set(pq.read_schema(directory / name).metadata) == {
+            b"sample_rule",
+            b"sample_fraction",
+            b"source_rows",
+        }
+
+
+@pytest.mark.parametrize(
+    "section, setting, value, refused",
+    [
+        ("flagship", "catalogue", 8, [sample.FLAGSHIP_NAME]),
+        ("flagship", "table", "t_other", [sample.FLAGSHIP_NAME]),
+        ("cuts", "preselection_i", 26.0, [sample.FLAGSHIP_NAME, sample.DIFFSKY_NAME]),
+        ("diffsky", "steps", [97], [sample.DIFFSKY_NAME]),
+    ],
+)
+def test_verify_rejects_a_sample_made_with_other_settings(
+    tmp_path: Path,
+    raw_files: dict[str, Path],
+    capsys: pytest.CaptureFixture[str],
+    section: str,
+    setting: str,
+    value: int | float | str | list[int],
+    refused: list[str],
+) -> None:
+    """Sample verification fails, with and without the raw folders, when a recorded setting differs from the present one or the record holds none.
+
+    Arguments
+    ---------
+    raw_files : dict[str, pathlib.Path]
+        Fabricated raw catalogue paths used to create the sample.
+    section : str
+        Settings table that holds the changed value.
+    setting : str
+        Key that holds the changed value in the settings table.
+    value : int | float | str | list[int]
+        Value to use in place of the one recorded with the sample.
+    refused : list[str]
+        Names of the sample files that the verification refuses.
+    """
+    sample.make(CONFIG, tmp_path, 0.6, "test")
+    offline_root = tmp_path / "offline"
+    copytree(tmp_path / "sample", offline_root / "sample")
+    changed = deepcopy(CONFIG)
+    setattr(getattr(changed, section), setting, value)
+    message = (
+        "made with other settings than the present ones. "
+        "Run python scripts/acquisition/sample.py --make"
+    )
+    for root in (tmp_path, offline_root):
+        assert sample.verify(CONFIG, root) is True
+        capsys.readouterr()
+        assert sample.verify(changed, root) is False
+        lines = capsys.readouterr().out.splitlines()
+        assert [line for line in lines if line.endswith(message)] == [
+            f"{name}: {message}" for name in refused
+        ]
+        assert len(lines) == 2
+    
+    # A record made before the settings were recorded holds none and is refused.
+    path = offline_root / "sample" / "manifest.json"
+    manifest = load_manifest(path)
+    for entry in manifest["files"].values():
+        del entry["details"]["settings"]
+    write_json(path, manifest)
+    assert sample.verify(CONFIG, offline_root) is False
+    assert capsys.readouterr().out.count(message) == 2
+
+
+def test_verify_rejects_a_sample_of_raw_files_with_other_checksums(
+    tmp_path: Path,
+    raw_files: dict[str, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Sample verification fails after a raw file is stored again with other rows, and leaves the comparison out where the raw manifests are absent.
+
+    Arguments
+    ---------
+    raw_files : dict[str, pathlib.Path]
+        Fabricated raw catalogue paths used to create the sample.
+    """
+    sample.make(CONFIG, tmp_path, 0.6, "test")
+    offline_root = tmp_path / "offline"
+    copytree(tmp_path / "sample", offline_root / "sample")
+    assert sample.verify(CONFIG, tmp_path) is True
+    capsys.readouterr()
+    
+    # Store one shell again with one row fewer at the same path.
+    path = raw_files["shell_487"]
+    _store(path.parent, path.name, pq.read_table(path).slice(0, 2))
+    assert sample.verify(CONFIG, tmp_path) is False
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].endswith("rows verified")
+    assert lines[1] == (
+        f"{sample.DIFFSKY_NAME}: made from raw files with other checksums than the "
+        "raw manifests hold now. Run python scripts/acquisition/sample.py --make"
+    )
+    assert len(lines) == 2
+    assert sample.verify(CONFIG, offline_root) is True
+    
+    # A raw manifest that no longer records a file also differs, and one absent raw manifest leaves the comparison out.
+    path = raw_files["flagship"]
+    manifest = load_manifest(path.with_name("manifest.json"))
+    del manifest["files"][path.name]
+    write_json(path.with_name("manifest.json"), manifest)
+    capsys.readouterr()
+    assert sample.verify(CONFIG, tmp_path) is False
+    assert capsys.readouterr().out.count("other checksums") == 2
+    path.with_name("manifest.json").unlink()
+    assert sample.verify(CONFIG, tmp_path) is False
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].endswith("rows verified") and "other checksums" in lines[1]
+
+
+def test_make_refuses_raw_files_fetched_with_other_settings(
+    tmp_path: Path,
+    raw_files: dict[str, Path],
+) -> None:
+    """Sampling writes no file when the stored Flagship 2 data query or the record of a Diffsky shell belongs to another acquisition limit.
+
+    Arguments
+    ---------
+    raw_files : dict[str, pathlib.Path]
+        Fabricated raw catalogue paths, recorded as fetched with CONFIG.
+    """
+    changed = deepcopy(CONFIG)
+    changed.cuts.preselection_i = 26.0
+    path = raw_files["flagship"]
+    with pytest.raises(ValueError) as error:
+        sample.make(changed, tmp_path, 0.6, "test")
+    assert str(error.value) == (
+        "The stored Flagship 2 catalogue of patch 3 does not answer the data query "
+        f"of the present settings: {path}. "
+        "Run python scripts/acquisition/fetch_flagship.py --fetch."
+    )
+    assert not (tmp_path / "sample").exists()
+    
+    # The Flagship 2 file answers the present query, and the records of the shells hold the other limit.
+    for step in (97, 487):
+        shell = raw_files[f"shell_{step}"]
+        _store(shell.parent, shell.name, pq.read_table(shell), changed)
+    shell = raw_files["shell_97"]
+    with pytest.raises(ValueError) as error:
+        sample.make(CONFIG, tmp_path, 0.6, "test")
+    assert str(error.value) == (
+        "Diffsky shell 97 was fetched with other settings than the present ones, "
+        f"or its record does not hold them: {shell}. "
+        "Run python scripts/acquisition/fetch_diffsky.py --fetch."
+    )
+    assert not (tmp_path / "sample").exists()
+    
+    # Under the settings of those records the Flagship 2 query is refused first.
+    with pytest.raises(ValueError, match="does not answer the data query"):
+        sample.make(changed, tmp_path, 0.6, "test")
+    assert not (tmp_path / "sample").exists()
 
 
 @pytest.mark.parametrize("name, missing", [("flagship", True), ("shell_487", False)])

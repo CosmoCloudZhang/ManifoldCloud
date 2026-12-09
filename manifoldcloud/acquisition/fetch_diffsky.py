@@ -268,6 +268,28 @@ def fetched_with(
     )
 
 
+def other_settings_message(step: int, path: Path) -> str:
+    """Word the refusal of a shell whose record does not name the present settings.
+
+    Arguments
+    ---------
+    step : int
+        Simulation step identifying the shell.
+    path : pathlib.Path
+        Stored Parquet file of the shell.
+
+    Returns
+    -------
+    str
+        Message that names the shell and its file and the command that fetches it again.
+
+    Notes
+    -----
+    The verification, the build and the sample refuse such a shell with the same words.
+    """
+    return f"Diffsky shell {step} was fetched with other settings than the present ones, or its record does not hold them: {path}. Run python scripts/acquisition/fetch_diffsky.py --fetch."
+
+
 def extract_with_retries(
     config: SimpleNamespace,
     location: str | Path,
@@ -917,9 +939,7 @@ def verify(
                 f"recorded checksum: {path}"
             )
         if not fetched_with(entry.get("details", {}), config, patch):
-            raise ValueError(
-                f"Diffsky shell {step} was fetched with other settings than the present ones, or its record does not hold them: {path}. Run python scripts/acquisition/fetch_diffsky.py --fetch."
-            )
+            raise ValueError(other_settings_message(step, path))
         shell = pq.ParquetFile(path)
         missing = required - set(shell.schema_arrow.names)
         if missing:

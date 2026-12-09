@@ -19,6 +19,7 @@ from manifoldcloud.acquisition.flagship import (
     build_data_query,
     flagship_box,
 )
+from manifoldcloud.acquisition.status import check_raw_settings
 from manifoldcloud.catalogue import build
 from manifoldcloud.catalogue.harmonise import harmonise, raw_paths, read_raw
 from manifoldcloud.catalogue.noise import observe
@@ -816,7 +817,7 @@ def test_build_refuses_flagship_files_of_another_data_query(
         Settings and raw rows for the verified local input files.
     """
     config, _ = raw_files
-    build.check_raw_settings("flagship", tmp_path, config)
+    check_raw_settings("flagship", tmp_path, config)
     changed = deepcopy(config)
     changed.cuts.preselection_i = 26.0
     path = flagship_folder(tmp_path, config, 14) / "flagship.parquet"
@@ -831,12 +832,12 @@ def test_build_refuses_flagship_files_of_another_data_query(
     
     # The check reads the SQL and the manifest, so it does not need the result file.
     path.unlink()
-    build.check_raw_settings("flagship", tmp_path, config)
+    check_raw_settings("flagship", tmp_path, config)
     path.with_name("query.sql").unlink()
     with pytest.raises(ValueError, match="does not answer the data query"):
-        build.check_raw_settings("flagship", tmp_path, config)
+        check_raw_settings("flagship", tmp_path, config)
     with pytest.raises(ValueError, match="Unknown catalogue: cosmos"):
-        build.check_raw_settings("cosmos", tmp_path, config)
+        check_raw_settings("cosmos", tmp_path, config)
 
 
 def test_build_refuses_diffsky_shells_fetched_with_other_settings(
@@ -851,7 +852,7 @@ def test_build_refuses_diffsky_shells_fetched_with_other_settings(
         Settings and raw rows for the verified local input files.
     """
     config, (_, diffsky) = raw_files
-    build.check_raw_settings("diffsky", tmp_path, config)
+    check_raw_settings("diffsky", tmp_path, config)
     changed = deepcopy(config)
     changed.cuts.preselection_i = 26.0
     folder = diffsky_folder(tmp_path, config, 14)
@@ -888,7 +889,7 @@ def test_build_refuses_diffsky_shells_fetched_with_other_settings(
         ValueError,
         match=r"Unverified raw file: .*shell_97\.parquet\. Run python scripts/acquisition/status\.py\.",
     ):
-        build.check_raw_settings("diffsky", tmp_path, config)
+        check_raw_settings("diffsky", tmp_path, config)
 
 
 def test_missing_shell_leaves_no_output(

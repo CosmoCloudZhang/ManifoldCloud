@@ -3,6 +3,8 @@
 The check is offline. It reads every stored file once to recompute its SHA-256, so it answers "is the raw data complete and unchanged?" before any later step.
 
 Run python scripts/acquisition/status.py to compare the stored raw files with their manifests and print the verified and missing files for each patch of each catalogue.
+
+The module also holds check_raw_settings, with which the build and the sample refuse raw files that were fetched with other settings than the present ones.
 """
 
 import argparse
@@ -11,10 +13,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from manifoldcloud.acquisition.diffsky import curves_location
-from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder, fetched_with
+from manifoldcloud.acquisition.fetch_diffsky import (
+    diffsky_folder,
+    fetched_with,
+    other_settings_message,
+)
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder, query_is_current
 from manifoldcloud.core.config import load, resolve_data_root
-from manifoldcloud.core.provenance import verified_entry
+from manifoldcloud.core.provenance import load_manifest, verified_entry
 
 FLAGSHIP_FILES = {
     "count query": "count_query.sql",
@@ -101,6 +107,51 @@ def flagship_status(
         "rows": catalogue["row_count"] if catalogue else None,
         "current": query_is_current(config, folder, patch),
     }
+
+
+def check_raw_settings(name: str, root: str | Path, config: SimpleNamespace) -> None:
+    """Check that the stored raw files of a catalogue were fetched with the present settings.
+
+    Arguments
+    ---------
+    name : str
+        Catalogue key, flagship or diffsky.
+    root : str | pathlib.Path
+        Data root containing the raw acquisition files.
+    config : types.SimpleNamespace
+        Settings that name the raw files and hold the acquisition limit, the Flagship table, columns and boxes and the Diffsky catalogue and columns.
+
+    Raises
+    ------
+    ValueError
+        The catalogue name is unknown, the stored Flagship 2 data query of a patch is not the query of the present settings, a Diffsky shell has no record, or the record of a shell names other acquisition settings than the present ones or none.
+
+    Notes
+    -----
+    The check reads only manifests and SQL files, so it costs the same for raw files of any size. The build and the sample call it before they read a raw file. For Flagship 2 each configured patch must satisfy query_is_current for the data query. For Diffsky the record of every configured shell must satisfy fetched_with, with the patches in settings order and the shells of a patch in ascending step order, and the first that does not is named.
+    """
+    if name == "flagship":
+        for patch in config.diffsky.patches:
+            folder = flagship_folder(root, config, patch)
+            if not query_is_current(config, folder, patch):
+                raise ValueError(
+                    f"The stored Flagship 2 catalogue of patch {patch} does not answer the data query of the present settings: {folder / "flagship.parquet"}. Run python scripts/acquisition/fetch_flagship.py --fetch."
+                )
+        return
+    if name != "diffsky":
+        raise ValueError(f"Unknown catalogue: {name}")
+    for patch in config.diffsky.patches:
+        folder = diffsky_folder(root, config, patch)
+        records = load_manifest(folder / "manifest.json")["files"]
+        for step in sorted(config.diffsky.steps):
+            path = folder / f"shell_{step}.parquet"
+            record = records.get(path.name)
+            if record is None:
+                raise ValueError(
+                    f"Unverified raw file: {path}. Run python scripts/acquisition/status.py."
+                )
+            if not fetched_with(record.get("details", {}), config, patch):
+                raise ValueError(other_settings_message(step, path))
 
 
 def report(root: str | Path, config: SimpleNamespace) -> bool:

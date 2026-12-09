@@ -16,13 +16,9 @@ import numpy as np
 import pandas as pd
 from photerr import LsstErrorModel
 
-from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder, fetched_with
-from manifoldcloud.acquisition.fetch_flagship import (
-    check_footprint,
-    flagship_folder,
-    query_is_current,
-)
+from manifoldcloud.acquisition.fetch_flagship import check_footprint
 from manifoldcloud.acquisition.flagship import flagship_box
+from manifoldcloud.acquisition.status import check_raw_settings
 from manifoldcloud.catalogue.harmonise import (
     BANDS,
     CATALOGUES,
@@ -327,53 +323,6 @@ def raw_checksums(
             )
         checksums[portable_source(combined_manifest, path)] = checksum
     return checksums
-
-
-def check_raw_settings(name: str, root: str | Path, config: SimpleNamespace) -> None:
-    """Check that the stored raw files of a catalogue were fetched with the present settings.
-
-    Arguments
-    ---------
-    name : str
-        Catalogue key, flagship or diffsky.
-    root : str | Path
-        Data root containing the raw acquisition files.
-    config : types.SimpleNamespace
-        Settings that name the raw files and hold the acquisition limit, the Flagship table, columns and boxes and the Diffsky catalogue and columns.
-
-    Raises
-    ------
-    ValueError
-        The catalogue name is unknown, the stored Flagship 2 data query of a patch is not the query of the present settings, a Diffsky shell has no record, or the record of a shell names other acquisition settings than the present ones or none.
-
-    Notes
-    -----
-    The check reads only manifests and SQL files, so it costs the same for raw files of any size. For Flagship 2 each configured patch must satisfy query_is_current for the data query. For Diffsky the record of every configured shell must satisfy fetched_with, with the patches in settings order and the shells of a patch in ascending step order, and the first that does not is named.
-    """
-    if name not in CATALOGUES:
-        raise ValueError(f"Unknown catalogue: {name}")
-    if name == "flagship":
-        for patch in config.diffsky.patches:
-            folder = flagship_folder(root, config, patch)
-            if not query_is_current(config, folder, patch):
-                raise ValueError(
-                    f"The stored Flagship 2 catalogue of patch {patch} does not answer the data query of the present settings: {folder / "flagship.parquet"}. Run python scripts/acquisition/fetch_flagship.py --fetch."
-                )
-        return
-    for patch in config.diffsky.patches:
-        folder = diffsky_folder(root, config, patch)
-        records = load_manifest(folder / "manifest.json")["files"]
-        for step in sorted(config.diffsky.steps):
-            path = folder / f"shell_{step}.parquet"
-            record = records.get(path.name)
-            if record is None:
-                raise ValueError(
-                    f"Unverified raw file: {path}. Run python scripts/acquisition/status.py."
-                )
-            if not fetched_with(record.get("details", {}), config, patch):
-                raise ValueError(
-                    f"Diffsky shell {step} was fetched with other settings than the present ones, or its record does not hold them: {path}. Run python scripts/acquisition/fetch_diffsky.py --fetch."
-                )
 
 
 def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Path:
