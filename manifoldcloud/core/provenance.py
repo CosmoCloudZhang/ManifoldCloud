@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import shlex
+import subprocess
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -15,6 +16,8 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
+
+from manifoldcloud.core.config import REPOSITORY
 
 
 @contextmanager
@@ -151,6 +154,45 @@ def _versions() -> dict[str, str]:
         except PackageNotFoundError:
             continue
     return versions
+
+
+@cache
+def _commit() -> str | None:
+    """Return the commit of the repository that holds this package.
+
+    Returns
+    -------
+    str | None
+        Output of git rev-parse HEAD in the repository folder, with +changes appended when git --no-optional-locks status --porcelain --untracked-files=no prints anything there. None when the folder is not a git checkout or git cannot be run.
+
+    Notes
+    -----
+    The value is determined once in a process, so every record of a run names the same commit. The status command runs without optional locks, so naming the commit never writes to .git.
+    """
+    commands = (
+        ["git", "rev-parse", "HEAD"],
+        [
+            "git",
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+        ],
+    )
+    try:
+        head, changes = (
+            subprocess.run(
+                command,
+                cwd=REPOSITORY,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            for command in commands
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return f"{head}+changes" if changes else head
 
 
 def load_manifest(path: str | Path) -> dict[str, Any]:
@@ -299,7 +341,7 @@ def record_file(
     Returns
     -------
     dict[str, Any]
-        Saved manifest entry with checksum, UTC time and package versions.
+        Saved manifest entry with checksum, UTC time, package versions and the commit of the code that wrote the file. The commit is None outside a git checkout.
     """
     # Measure the file and assemble its provenance entry.
     manifest_path = Path(manifest_path)
@@ -310,6 +352,7 @@ def record_file(
         "command": command,
         "row_count": row_count,
         "package_versions": _versions(),
+        "commit": _commit(),
         "sha256": sha256(output),
         "utc_time": datetime.now(UTC).isoformat(),
     }

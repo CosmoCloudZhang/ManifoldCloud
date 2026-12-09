@@ -1,11 +1,16 @@
 """Verify atomic publication, streaming SHA-256 and resumable manifest entries."""
 
 import hashlib
+import re
+import subprocess
+from collections.abc import Iterator
 from multiprocessing import get_context
 from pathlib import Path
 
 import pytest
 
+from manifoldcloud.core import provenance
+from manifoldcloud.core.config import REPOSITORY
 from manifoldcloud.core.provenance import (
     atomic_path,
     command_line,
@@ -68,6 +73,144 @@ def test_atomic_file_and_manifest(tmp_path: Path) -> None:
     with atomic_path(output) as part:
         part.write_bytes(b"different bytes")
     assert verified_entry(manifest, output) is None
+
+
+@pytest.fixture
+def fresh_commit() -> Iterator[None]:
+    """Let a test determine the commit anew, and the tests after it as well."""
+    provenance._commit.cache_clear()
+    yield
+    provenance._commit.cache_clear()
+
+
+def test_record_names_the_commit_of_the_code(
+    tmp_path: Path,
+    fresh_commit: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A record holds the commit directly after the package versions, marked when tracked files differ from it, determined once in a process and read without optional locks.
+
+    Arguments
+    ---------
+    fresh_commit : None
+        Clears the stored commit before and after the test.
+    """
+    head = "0123456789abcdef0123456789abcdef01234567"
+    replies = {"rev-parse": f"{head}\n", "--no-optional-locks": ""}
+    calls = []
+    
+    def git(
+        command: list[str],
+        **options: object,
+    ) -> subprocess.CompletedProcess[str]:
+        """Answer the two git commands from the fabricated replies.
+
+        Arguments
+        ---------
+        command : list[str]
+            Command line that the record asks for.
+        **options : object
+            Options of subprocess.run, of which the working folder is checked.
+
+        Returns
+        -------
+        subprocess.CompletedProcess[str]
+            Successful result whose output is the reply for the word after git.
+        """
+        assert options["cwd"] == REPOSITORY
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=replies[command[1]])
+    
+    monkeypatch.setattr(provenance.subprocess, "run", git)
+    output = tmp_path / "rows.txt"
+    output.write_text("rows", encoding="utf-8")
+    manifest = tmp_path / "manifest.json"
+    options = {"source": "fixture", "command": "test", "row_count": 1}
+    entry = record_file(manifest, output, **options)
+    assert list(entry)[3:5] == ["package_versions", "commit"]
+    assert entry["commit"] == head
+    assert load_manifest(manifest)["files"][output.name]["commit"] == head
+    assert calls == [
+        ["git", "rev-parse", "HEAD"],
+        ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"],
+    ]
+    
+    # The commit is determined once in a process.
+    replies["--no-optional-locks"] = " M manifoldcloud/core/provenance.py\n"
+    assert record_file(manifest, output, **options)["commit"] == head
+    assert len(calls) == 2
+    provenance._commit.cache_clear()
+    assert record_file(manifest, output, **options)["commit"] == f"{head}+changes"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"]),
+        FileNotFoundError("git"),
+    ],
+)
+def test_record_holds_no_commit_when_git_fails(
+    tmp_path: Path,
+    fresh_commit: None,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+) -> None:
+    """A record holds None as its commit outside a git checkout or without git.
+
+    Arguments
+    ---------
+    fresh_commit : None
+        Clears the stored commit before and after the test.
+    failure : Exception
+        Error that the git command raises.
+    """
+    
+    def git(command: list[str], **options: object) -> None:
+        """Fail as git does outside a checkout or when it is not installed.
+
+        Arguments
+        ---------
+        command : list[str]
+            Command line that the record asks for.
+        **options : object
+            Options of subprocess.run, which the stub does not use.
+
+        Raises
+        ------
+        Exception
+            Always, with the parametrised failure.
+        """
+        raise failure
+    
+    monkeypatch.setattr(provenance.subprocess, "run", git)
+    output = tmp_path / "rows.txt"
+    output.write_text("rows", encoding="utf-8")
+    entry = record_file(
+        tmp_path / "manifest.json",
+        output,
+        source="fixture",
+        command="test",
+        row_count=1,
+    )
+    assert "commit" in entry and entry["commit"] is None
+
+
+def test_the_commit_of_this_checkout_has_forty_hexadecimal_digits(
+    fresh_commit: None,
+) -> None:
+    """The real git commands give 40 hexadecimal digits with or without the mark of changes, or None outside a checkout.
+
+    Arguments
+    ---------
+    fresh_commit : None
+        Clears the stored commit before and after the test.
+    """
+    commit = provenance._commit()
+    if (REPOSITORY / ".git").exists():
+        assert re.fullmatch(r"[0-9a-f]{40}(\+changes)?", commit)
+    else:
+        assert commit is None or re.fullmatch(r"[0-9a-f]{40}(\+changes)?", commit)
 
 
 def test_write_failure_preserves_previous_file(tmp_path: Path) -> None:

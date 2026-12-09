@@ -13,6 +13,7 @@ from manifoldcloud.core.config import (
     DEFAULT_DATA_ROOT,
     DEFAULTS_ONLY_ENV,
     REPOSITORY,
+    check_settings,
     load,
     resolve_data_root,
 )
@@ -77,6 +78,119 @@ def test_defaults_only_leaves_explicit_config_folders_alone(
     assert load(tmp_path).diffsky.patches == [14]
     monkeypatch.delenv(DEFAULTS_ONLY_ENV)
     assert load().diffsky.patches == [14]
+
+
+@pytest.mark.parametrize(
+    "settings, message",
+    [
+        (
+            "[flagship]\nh = 0\n",
+            "Setting flagship.h = 0 is not allowed: it must be finite and positive.",
+        ),
+        (
+            "[diffsky]\nomega_m = 1.2\n",
+            "Setting diffsky.omega_m = 1.2 is not allowed: "
+            "it must be finite, above 0 and below 1.",
+        ),
+        (
+            "[cuts]\nyear1_i = 27.0\npreselection_i = 26.5\n",
+            "Setting cuts.year1_i = 27.0 is not allowed: "
+            "it must not exceed cuts.preselection_i = 26.5.",
+        ),
+        (
+            "[selection]\nz_min = 3.0\nz_max = 3.0\n",
+            "Setting selection.z_min = 3.0 is not allowed: "
+            "it must be below selection.z_max = 3.0.",
+        ),
+    ],
+)
+def test_load_refuses_a_setting_outside_its_range(
+    tmp_path: Path,
+    settings: str,
+    message: str,
+) -> None:
+    """Loading names the setting, its value and the rule when default.toml or local.toml breaks a range.
+
+    Arguments
+    ---------
+    settings : str
+        TOML text with one setting, or one pair of settings, outside the allowed range.
+    message : str
+        Expected text of the error.
+    """
+    (tmp_path / "default.toml").write_text(settings)
+    with pytest.raises(ValueError) as error:
+        load(tmp_path)
+    assert str(error.value) == message
+    
+    # The merged settings are tested, so an override in local.toml is refused as well.
+    (tmp_path / "default.toml").write_text("[diffsky]\npatches = [14, 13]\n")
+    assert load(tmp_path).diffsky.patches == [14, 13]
+    (tmp_path / "local.toml").write_text(settings)
+    with pytest.raises(ValueError) as error:
+        load(tmp_path)
+    assert str(error.value) == message
+
+
+@pytest.mark.parametrize(
+    "name, value, rule",
+    [
+        ("flagship.h", float("inf"), "be finite and positive"),
+        ("diffsky.h0", -67.66, "be finite and positive"),
+        ("diffsky.area_deg2", 0.0, "be finite and positive"),
+        ("source.shape_noise_max", float("nan"), "be finite and positive"),
+        ("diffsky.omega_m", 0, "be finite, above 0 and below 1"),
+        ("diffsky.omega_m", 1.0, "be finite, above 0 and below 1"),
+        ("cuts.preselection_i", float("inf"), "be finite"),
+        ("cuts.year1_i", float("nan"), "be finite"),
+        ("selection.i_min", float("-inf"), "be finite"),
+        ("selection.z_min", "0.0", "be finite"),
+        ("selection.z_max", True, "be finite"),
+        ("selection.snr_min", -1.0, "be finite and not negative"),
+        ("selection.resolution_min", -0.1, "be finite and not negative"),
+        ("cuts.year1_i", 26.6, "not exceed cuts.preselection_i = 26.5"),
+        ("selection.i_min", 24.1, "be below cuts.year1_i = 24.1"),
+        ("selection.z_min", 3.5, "be below selection.z_max = 3.0"),
+    ],
+)
+def test_check_settings_names_each_broken_rule(
+    name: str,
+    value: float | int | str | bool,
+    rule: str,
+) -> None:
+    """Each rule refuses a value outside it and names the setting, the value and the rule.
+
+    Arguments
+    ---------
+    name : str
+        Table and key of the changed setting, joined by a full stop.
+    value : float | int | str | bool
+        Value outside the range of the setting.
+    rule : str
+        Rule as the message words it after "it must".
+    """
+    config = load()
+    check_settings(config)
+    table, key = name.split(".")
+    setattr(getattr(config, table), key, value)
+    with pytest.raises(ValueError) as error:
+        check_settings(config)
+    message = f"Setting {name} = {value} is not allowed: it must {rule}."
+    assert str(error.value) == message
+
+
+def test_check_settings_accepts_the_limits_and_absent_settings() -> None:
+    """Values on the allowed side of each limit pass, and a setting that is absent is not tested."""
+    config = load()
+    config.selection.snr_min = 0
+    config.selection.resolution_min = 0.0
+    config.cuts.year1_i = config.cuts.preselection_i
+    check_settings(config)
+    del config.cuts.preselection_i
+    config.cuts.year1_i = 30.0
+    check_settings(config)
+    check_settings(SimpleNamespace(diffsky=SimpleNamespace(patches=[14])))
+    check_settings(SimpleNamespace())
 
 
 def test_session_uses_defaults_and_refuses_remote_connections() -> None:
