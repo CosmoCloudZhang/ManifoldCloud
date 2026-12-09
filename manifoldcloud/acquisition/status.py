@@ -11,8 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from manifoldcloud.acquisition.diffsky import curves_location
-from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
-from manifoldcloud.acquisition.fetch_flagship import flagship_folder
+from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder, fetched_with
+from manifoldcloud.acquisition.fetch_flagship import flagship_folder, query_is_current
 from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.provenance import verified_entry
 
@@ -29,30 +29,32 @@ def diffsky_status(
     config: SimpleNamespace,
     patch: int,
 ) -> dict[str, Path | list[int] | int | bool]:
-    """Check which Diffsky files of a patch match their recorded checksums.
+    """Check which Diffsky files of a patch match their recorded checksums and the present settings.
 
     Arguments
     ---------
     root : str | pathlib.Path
         Catalogue data root.
     config : types.SimpleNamespace
-        Project settings containing the Diffsky catalogue name and simulation steps.
+        Project settings containing the Diffsky catalogue name, simulation steps and columns and the acquisition limit.
     patch : int
         Diffsky patch number.
 
     Returns
     -------
     dict[str, pathlib.Path | list[int] | int | bool]
-        Raw folder, verified and missing shell steps, verified galaxy count and whether the transmission curves verify.
+        Raw folder, verified and missing shell steps, verified galaxy count, whether the transmission curves verify and, as other_settings, the steps whose file matches its checksum and whose record names other acquisition settings than the present ones or none.
     """
     folder = diffsky_folder(root, config, patch)
     manifest = folder / "manifest.json"
-    verified, rows = [], 0
+    verified, other, rows = [], [], 0
     for step in config.diffsky.steps:
         entry = verified_entry(manifest, folder / f"shell_{step}.parquet")
         if entry:
             verified.append(step)
             rows += entry["row_count"]
+            if not fetched_with(entry.get("details", {}), config, patch):
+                other.append(step)
     curves = folder / Path(str(curves_location(folder, config.diffsky.catalogue))).name
     return {
         "folder": folder,
@@ -60,6 +62,7 @@ def diffsky_status(
         "missing": [step for step in config.diffsky.steps if step not in verified],
         "rows": rows,
         "curves": verified_entry(manifest, curves) is not None,
+        "other_settings": other,
     }
 
 
@@ -67,22 +70,22 @@ def flagship_status(
     root: str | Path,
     config: SimpleNamespace,
     patch: int,
-) -> dict[str, Path | list[str] | int | None]:
-    """Check which Flagship files of a patch match their recorded checksums.
+) -> dict[str, Path | list[str] | int | bool | None]:
+    """Check which Flagship files of a patch match their recorded checksums and the present settings.
 
     Arguments
     ---------
     root : str | pathlib.Path
         Catalogue data root.
     config : types.SimpleNamespace
-        Project settings containing the configured patches.
+        Project settings containing the configured patches and the table, columns, boxes and acquisition limit of the data query.
     patch : int
         Diffsky patch number that names the Flagship folder.
 
     Returns
     -------
-    dict[str, pathlib.Path | list[str] | int | None]
-        Raw folder, labels of verified and missing files, and the galaxy count if the catalogue verifies. None marks an unavailable count.
+    dict[str, pathlib.Path | list[str] | int | bool | None]
+        Raw folder, labels of verified and missing files, the galaxy count if the catalogue verifies and, as current, whether the stored data query is the query of the present settings and precedes its result. None marks an unavailable count.
     """
     folder = flagship_folder(root, config, patch)
     manifest = folder / "manifest.json"
@@ -96,6 +99,7 @@ def flagship_status(
         "verified": [label for label, entry in entries.items() if entry],
         "missing": [label for label, entry in entries.items() if not entry],
         "rows": catalogue["row_count"] if catalogue else None,
+        "current": query_is_current(config, folder, patch),
     }
 
 
@@ -112,7 +116,7 @@ def report(root: str | Path, config: SimpleNamespace) -> bool:
     Returns
     -------
     bool
-        True when all Flagship files, Diffsky shells and transmission curves match their checksums.
+        True when all Flagship files, Diffsky shells and transmission curves match their checksums, every shell was fetched with the present settings and every stored data query is the query of the present settings.
     """
     print(f"Data root: {root}")
     patches = config.diffsky.patches
@@ -129,6 +133,9 @@ def report(root: str | Path, config: SimpleNamespace) -> bool:
         if diffsky["missing"]:
             missing = ", ".join(map(str, diffsky["missing"]))
             print(f"  missing or changed steps: {missing}")
+        if diffsky["other_settings"]:
+            other = ", ".join(map(str, diffsky["other_settings"]))
+            print(f"  fetched with other settings: {other}")
         curves = "verified" if diffsky["curves"] else "missing or changed"
         print(f"  transmission curves: {curves}")
         
@@ -141,7 +148,16 @@ def report(root: str | Path, config: SimpleNamespace) -> bool:
         )
         if flagship["missing"]:
             print(f"  missing or changed: {", ".join(flagship["missing"])}")
-        if diffsky["missing"] or not diffsky["curves"] or flagship["missing"]:
+        stale = "catalogue" in flagship["verified"] and not flagship["current"]
+        if stale:
+            print("  the stored data query is not the query of the present settings")
+        if (
+            diffsky["missing"]
+            or diffsky["other_settings"]
+            or not diffsky["curves"]
+            or flagship["missing"]
+            or stale
+        ):
             complete = False
     
     print("Acquisition complete." if complete else "Acquisition incomplete.")

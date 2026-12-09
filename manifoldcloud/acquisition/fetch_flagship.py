@@ -33,6 +33,8 @@ from manifoldcloud.core.logs import setup_logging
 from manifoldcloud.core.provenance import (
     atomic_path,
     command_line,
+    load_manifest,
+    portable_source,
     record_file,
     verified_entry,
     write_json,
@@ -313,6 +315,47 @@ def _files(folder: Path, count: bool) -> tuple[Path, Path]:
     return folder / "query.sql", folder / "flagship.parquet"
 
 
+def query_is_current(
+    config: SimpleNamespace,
+    folder: Path,
+    patch: int,
+    count: bool = False,
+) -> bool:
+    """Tell whether the stored SQL is the query of the present settings and its result was recorded after it.
+
+    Arguments
+    ---------
+    config : SimpleNamespace
+        Settings used to reconstruct the current query.
+    folder : Path
+        Directory holding the Flagship queries, results and manifest.
+    patch : int
+        Diffsky patch number of the box to query.
+    count : bool, default False
+        Check the count query when true and the data query otherwise.
+
+    Returns
+    -------
+    bool
+        Whether the SQL file matches its recorded checksum, its text is the query of the present settings, the result file has a record in the manifest and the record of the SQL is not newer than the record of the result.
+
+    Notes
+    -----
+    The check reads the SQL file and the manifest and does not read the result file, so it costs the same for a catalogue of any size. The result needs a manifest timestamp at least as recent as the SQL, so an interrupted new query cannot reuse an earlier result.
+    """
+    manifest = folder / "manifest.json"
+    query, output = _files(folder, count)
+    sent = verified_entry(manifest, query)
+    result = load_manifest(manifest)["files"].get(portable_source(manifest, output))
+    return bool(
+        sent
+        and result
+        and query.read_text(encoding="utf-8") == _query(config, patch, count)
+        and datetime.fromisoformat(sent["utc_time"])
+        <= datetime.fromisoformat(result["utc_time"])
+    )
+
+
 def _stored(config: SimpleNamespace, folder: Path, patch: int, count: bool) -> bool:
     """Tell whether the result of the present query is stored and matches its checksum.
 
@@ -334,17 +377,11 @@ def _stored(config: SimpleNamespace, folder: Path, patch: int, count: bool) -> b
 
     Notes
     -----
-    The result needs a manifest timestamp at least as recent as the SQL, so an interrupted new query cannot reuse an earlier result.
+    The SQL is tested by query_is_current, which also requires that the result was recorded after it. This function adds the checksum of the result file.
     """
-    manifest = folder / "manifest.json"
-    query, output = _files(folder, count)
-    sent, result = verified_entry(manifest, query), verified_entry(manifest, output)
-    return bool(
-        sent
-        and result
-        and query.read_text(encoding="utf-8") == _query(config, patch, count)
-        and datetime.fromisoformat(sent["utc_time"])
-        <= datetime.fromisoformat(result["utc_time"])
+    _, output = _files(folder, count)
+    return query_is_current(config, folder, patch, count) and (
+        verified_entry(folder / "manifest.json", output) is not None
     )
 
 

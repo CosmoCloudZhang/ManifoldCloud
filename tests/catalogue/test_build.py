@@ -14,7 +14,11 @@ import tables_io
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import check_footprint, flagship_folder
-from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
+from manifoldcloud.acquisition.flagship import (
+    box_area_deg2,
+    build_data_query,
+    flagship_box,
+)
 from manifoldcloud.catalogue import build
 from manifoldcloud.catalogue.harmonise import harmonise, raw_paths, read_raw
 from manifoldcloud.catalogue.noise import observe
@@ -29,17 +33,24 @@ from manifoldcloud.core.provenance import (
 from tests.catalogue.helpers import SCHEMA_FIELDS
 
 
-def _store_raw(folder: Path, filename: str, table: pd.DataFrame) -> Path:
+def _store_raw(
+    folder: Path,
+    filename: str,
+    table: pd.DataFrame,
+    config: SimpleNamespace | None = None,
+) -> Path:
     """Write fabricated rows and record the file in the raw manifest.
 
     Arguments
     ---------
     folder : Path
-        Raw catalogue directory.
+        Raw catalogue directory, named patch_<number>.
     filename : str
         Parquet filename expected by the reader.
     table : pd.DataFrame
         Fabricated rows in the provider's raw schema.
+    config : SimpleNamespace | None, default None
+        Settings that the file is recorded as fetched with. A Flagship 2 file gets the data query of these settings as query.sql, recorded before the result. A Diffsky shell gets their catalogue, acquisition limit and columns and the patch of the folder in its record. None records the file alone, which the build refuses.
 
     Returns
     -------
@@ -49,12 +60,41 @@ def _store_raw(folder: Path, filename: str, table: pd.DataFrame) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / filename
     table.to_parquet(path, index=False)
+    details = None
+    if config is not None:
+        patch = int(folder.name.removeprefix("patch_"))
+        if filename == "flagship.parquet":
+            query = folder / "query.sql"
+            query.write_text(
+                build_data_query(
+                    config.flagship.table,
+                    config.flagship.columns,
+                    [flagship_box(config, patch)],
+                    i_limit=config.cuts.preselection_i,
+                ),
+                encoding="utf-8",
+            )
+            record_file(
+                folder / "manifest.json",
+                query,
+                source="fixture",
+                command="test",
+                row_count=None,
+            )
+        else:
+            details = {
+                "catalogue": config.diffsky.catalogue,
+                "patch": patch,
+                "preselection_i": config.cuts.preselection_i,
+                "columns": list(config.diffsky.columns),
+            }
     record_file(
         folder / "manifest.json",
         path,
         source="fixture",
         command="test",
         row_count=len(table),
+        details=details,
     )
     return path
 
@@ -81,13 +121,15 @@ def raw_files(
     config.diffsky.patches = [14]
     config.diffsky.area_deg2 = 32.2289
     flagship, diffsky = raw_catalogues
-    _store_raw(flagship_folder(tmp_path, config, 14), "flagship.parquet", flagship)
+    folder = flagship_folder(tmp_path, config, 14)
+    _store_raw(folder, "flagship.parquet", flagship, config)
     folder = diffsky_folder(tmp_path, config, 14)
     for index, step in ((1, 487), (0, 97)):
         _store_raw(
             folder,
             f"shell_{step}.parquet",
             diffsky.iloc[[index]].assign(step=step),
+            config,
         )
     return config, raw_catalogues
 
@@ -117,6 +159,7 @@ def two_patch_files(
         flagship_folder(tmp_path, config, 13),
         "flagship.parquet",
         flagship.assign(halo_id=[43, 2**60 + 1], ra_gal=[165.0, 165.2]),
+        config,
     )
     folder = diffsky_folder(tmp_path, config, 13)
     diffsky = diffsky.assign(gal_id=[-5, 2**60 + 1], ra=[165.0, 165.2], lc_patch=13)
@@ -125,6 +168,7 @@ def two_patch_files(
             folder,
             f"shell_{step}.parquet",
             diffsky.iloc[[index]].assign(step=step),
+            config,
         )
     return config
 
@@ -328,7 +372,8 @@ def test_build_reads_the_seed_and_configured_area_of_patch_13(
     config.diffsky.patches = [13]
     config.diffsky.area_deg2 = 32.2289
     flagship = raw_catalogues[0].assign(ra_gal=[165.0, 165.2])
-    _store_raw(flagship_folder(tmp_path, config, 13), "flagship.parquet", flagship)
+    folder = flagship_folder(tmp_path, config, 13)
+    _store_raw(folder, "flagship.parquet", flagship, config)
     attrs = build.build_catalogue("flagship", tmp_path, config, command="test patch 13")
     assert attrs["seeds"] == {"13": 44}
     area = config.diffsky.area_deg2 * 3600
@@ -473,7 +518,7 @@ def test_cross_patch_identifier_leaves_earlier_catalogue_in_place(
     repeated = pd.read_parquet(raw_path)
     for column in identifiers:
         repeated.loc[repeated.index[0], column] = first[column].iloc[0]
-    _store_raw(raw_path.parent, raw_path.name, repeated)
+    _store_raw(raw_path.parent, raw_path.name, repeated, config)
     monkeypatch.setattr(build, "load", lambda: config)
     with pytest.raises(SystemExit) as failure:
         build.main(["--data-root", str(tmp_path), "--catalogue", name])
@@ -548,7 +593,7 @@ def test_patch_densities_use_the_configured_area_per_patch(
         raw = read_raw("flagship", tmp_path, config, patch=patch)
         raw[fluxes] *= 100
         folder = flagship_folder(tmp_path, config, patch)
-        _store_raw(folder, "flagship.parquet", raw)
+        _store_raw(folder, "flagship.parquet", raw, config)
     assert check_footprint(config) == pytest.approx(2.0008, abs=1e-12)
     
     # Use bright rows so the area choice is observable in each patch's density.
@@ -757,6 +802,93 @@ def test_cli_stops_at_a_box_of_another_area(
     assert len(message.splitlines()) == 1
     assert "Both catalogues must cover the same sky" in message
     assert not (tmp_path / "catalogue").exists()
+
+
+def test_build_refuses_flagship_files_of_another_data_query(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+) -> None:
+    """The build writes nothing when the stored data query is not the query of the present settings.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    """
+    config, _ = raw_files
+    build.check_raw_settings("flagship", tmp_path, config)
+    changed = deepcopy(config)
+    changed.cuts.preselection_i = 26.0
+    path = flagship_folder(tmp_path, config, 14) / "flagship.parquet"
+    with pytest.raises(ValueError) as error:
+        build.build_catalogue("flagship", tmp_path, changed, command="test query")
+    assert str(error.value) == (
+        "The stored Flagship 2 catalogue of patch 14 does not answer the data query "
+        f"of the present settings: {path}. "
+        "Run python scripts/acquisition/fetch_flagship.py --fetch."
+    )
+    assert not (tmp_path / "catalogue").exists()
+    
+    # The check reads the SQL and the manifest, so it does not need the result file.
+    path.unlink()
+    build.check_raw_settings("flagship", tmp_path, config)
+    path.with_name("query.sql").unlink()
+    with pytest.raises(ValueError, match="does not answer the data query"):
+        build.check_raw_settings("flagship", tmp_path, config)
+    with pytest.raises(ValueError, match="Unknown catalogue: cosmos"):
+        build.check_raw_settings("cosmos", tmp_path, config)
+
+
+def test_build_refuses_diffsky_shells_fetched_with_other_settings(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+) -> None:
+    """The build writes nothing when the record of a shell holds another acquisition limit, and a shell without a record keeps its message.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    """
+    config, (_, diffsky) = raw_files
+    build.check_raw_settings("diffsky", tmp_path, config)
+    changed = deepcopy(config)
+    changed.cuts.preselection_i = 26.0
+    folder = diffsky_folder(tmp_path, config, 14)
+    with pytest.raises(ValueError) as error:
+        build.build_catalogue("diffsky", tmp_path, changed, command="test shells")
+    assert str(error.value) == (
+        "Diffsky shell 97 was fetched with other settings than the present ones, "
+        f"or its record does not hold them: {folder / "shell_97.parquet"}. "
+        "Run python scripts/acquisition/fetch_diffsky.py --fetch."
+    )
+    assert not (tmp_path / "catalogue").exists()
+    
+    # One shell stored under the brighter limit is named under the first settings.
+    shell = diffsky.iloc[[1]].assign(step=487)
+    _store_raw(folder, "shell_487.parquet", shell, changed)
+    with pytest.raises(
+        ValueError,
+        match="shell 487 was fetched with other settings",
+    ):
+        build.build_catalogue("diffsky", tmp_path, config, command="test shells")
+    _store_raw(folder, "shell_487.parquet", shell)
+    with pytest.raises(
+        ValueError,
+        match="shell 487 was fetched with other settings",
+    ):
+        build.build_catalogue("diffsky", tmp_path, config, command="test shells")
+    assert not (tmp_path / "catalogue").exists()
+    
+    # A shell without a record comes first in step order and keeps the present message.
+    manifest = load_manifest(folder / "manifest.json")
+    del manifest["files"]["shell_97.parquet"]
+    write_json(folder / "manifest.json", manifest)
+    with pytest.raises(
+        ValueError,
+        match=r"Unverified raw file: .*shell_97\.parquet\. Run python scripts/acquisition/status\.py\.",
+    ):
+        build.check_raw_settings("diffsky", tmp_path, config)
 
 
 def test_missing_shell_leaves_no_output(

@@ -4,6 +4,7 @@ import json
 import logging
 import traceback
 from base64 import b64encode
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -603,6 +604,50 @@ def test_a_stored_result_is_not_queried_again(
     # Simulate interruption after the query is saved.
     fetch_flagship._save_query(config, folder, 14, "test", False)
     assert not fetch_flagship._stored(config, folder, 14, False)
+
+
+@responses.activate
+def test_query_is_current_follows_the_settings_and_the_order_of_the_records(
+    tmp_path: Path,
+    flagship_parquet: tuple[Path, pd.DataFrame],
+) -> None:
+    """The stored query is current after a fetch, and not after the limit changes or the SQL is recorded after its result.
+
+    Arguments
+    ---------
+    flagship_parquet : tuple[Path, pandas.DataFrame]
+        Fabricated Flagship result and the corresponding one-row galaxy table.
+    """
+    _, row = flagship_parquet
+    row["kind"] = 0
+    data = tmp_path / "data"
+    data.mkdir()
+    config = _acquire(tmp_path, data, row, {"n_i265_kind_01": 1})
+    folder = fetch_flagship.flagship_folder(data, config, 14)
+    for count in (False, True):
+        assert fetch_flagship.query_is_current(config, folder, 14, count)
+        assert fetch_flagship._stored(config, folder, 14, count)
+    assert fetch_flagship.query_is_current(config, folder, 14)
+    
+    # Another acquisition limit gives another query of both kinds.
+    changed = deepcopy(config)
+    changed.cuts.preselection_i = 26.0
+    for count in (False, True):
+        assert not fetch_flagship.query_is_current(changed, folder, 14, count)
+        assert not fetch_flagship._stored(changed, folder, 14, count)
+    
+    # The result file is not read: without it the query stays current and the result is not stored.
+    (folder / "flagship.parquet").unlink()
+    assert fetch_flagship.query_is_current(config, folder, 14)
+    assert not fetch_flagship._stored(config, folder, 14, False)
+    
+    # The same SQL recorded again is newer than the record of its result.
+    fetch_flagship._save_query(config, folder, 14, "test", False)
+    assert not fetch_flagship.query_is_current(config, folder, 14)
+    assert fetch_flagship.query_is_current(config, folder, 14, count=True)
+    
+    # Without a manifest nothing is current.
+    assert not fetch_flagship.query_is_current(config, tmp_path / "absent", 14)
 
 
 def test_count_query_includes_the_configured_acquisition_limit() -> None:
