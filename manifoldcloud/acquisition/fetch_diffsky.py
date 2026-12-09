@@ -692,6 +692,45 @@ def report_shell(
         )
 
 
+def _all_stored(
+    config: SimpleNamespace,
+    folder: Path,
+    patch: int,
+    steps: Sequence[int],
+) -> bool:
+    """Tell whether the transmission curves and every given shell can be reused.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Project settings with the catalogue name, the requested columns and the i-band cut in mag.
+    folder : pathlib.Path
+        Local raw output folder that holds the shells, curves and manifest.
+    patch : int
+        Sky patch number of the folder.
+    steps : collections.abc.Sequence[int]
+        Simulation steps of the shells to test.
+
+    Returns
+    -------
+    bool
+        True when the curves file matches its recorded checksum and every shell matches its recorded checksum and was fetched with the present settings.
+
+    Notes
+    -----
+    The test reads the stored files for their checksums and stops at the first file that cannot be reused. It asks nothing of the source location.
+    """
+    manifest = folder / "manifest.json"
+    curves = folder / Path(str(curves_location(folder, config.diffsky.catalogue))).name
+    if not verified_entry(manifest, curves):
+        return False
+    for step in steps:
+        saved = verified_entry(manifest, folder / f"shell_{step}.parquet")
+        if not saved or not fetched_with(saved.get("details", {}), config, patch):
+            return False
+    return True
+
+
 def fetch(
     args: argparse.Namespace,
     config: SimpleNamespace,
@@ -719,15 +758,24 @@ def fetch(
     Notes
     -----
     A stored shell is reused when its file matches its recorded checksum and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. A shell whose file matches its checksum but whose record names other settings, or none, is read again as a shell named by --refresh is.
+    A run over every configured step without --refresh that finds every shell reusable and the transmission curves matching their checksum prints one sentence and returns before anything is asked of the source location.
     """
     location = args.location or config.diffsky.location
     steps, full = selected_steps(args.steps, config)
+    folder = diffsky_folder(root, config, patch)
+    manifest = folder / "manifest.json"
+    
+    # Stay offline when a complete run would reuse every file.
+    if full and not args.refresh and _all_stored(config, folder, patch, steps):
+        print(
+            f"Diffsky patch {patch}: all {len(steps)} shells and the transmission curves are already stored, match their checksums and were fetched with the present settings; nothing was fetched. Add --refresh to fetch again.",
+            flush=True,
+        )
+        return
     if full:
         check(location, steps, full, patch)
     
-    # Prepare the destination and one transfer counter for the whole run.
-    folder = diffsky_folder(root, config, patch)
-    manifest = folder / "manifest.json"
+    # Prepare one transfer counter for the whole run.
     command = command_line(PROGRAM, args.arguments)
     remote = not isinstance(shell_locations(location, steps[0], patch)[0], Path)
     budget = TransferBudget()

@@ -604,6 +604,81 @@ def test_fetch_reads_stored_shells_again_only_under_other_settings(
         assert fetch_diffsky.fetched_with(second[name]["details"], config, 14)
 
 
+def test_fetch_stays_offline_when_everything_is_stored(
+    complete_fixture: tuple[SimpleNamespace, Path, list[str]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A second complete fetch prints one sentence without asking the source, and reads again on --refresh or for a removed shell.
+
+    Arguments
+    ---------
+    complete_fixture : tuple[types.SimpleNamespace, pathlib.Path, list[str]]
+        Settings with two steps, the folder of patch 14 and the arguments of a complete fetch.
+    """
+    config, folder, arguments = complete_fixture
+    manifest = folder / "manifest.json"
+    names = [f"shell_{step}.parquet" for step in config.diffsky.steps]
+    sentence = (
+        "Diffsky patch 14: all 2 shells and the transmission curves are already "
+        "stored, match their checksums and were fetched with the present settings; "
+        "nothing was fetched. Add --refresh to fetch again."
+    )
+    fetch_diffsky.main(arguments)
+    first = load_manifest(manifest)["files"]
+    assert sentence not in capsys.readouterr().out
+    
+    # A location that does not exist is never asked, and the command ends without an error.
+    absent = list(arguments)
+    absent[absent.index("--location") + 1] = str(tmp_path / "absent")
+    fetch_diffsky.main(absent)
+    assert capsys.readouterr().out.splitlines() == ["Diffsky patch 14", sentence]
+    assert load_manifest(manifest)["files"] == first
+    
+    # A subset of the steps and a refresh run as before, and the absent location fails them.
+    with pytest.raises(SystemExit) as error:
+        fetch_diffsky.main([*absent, "--refresh"])
+    assert error.value.code == 1
+    assert sentence not in capsys.readouterr().out
+    fetch_diffsky.main([*arguments, "--steps", "487"])
+    text = capsys.readouterr().out
+    assert sentence not in text and "verified existing output" in text
+    
+    # With --refresh and the true location every shell is read again.
+    fetch_diffsky.main([*arguments, "--refresh"])
+    lines = capsys.readouterr().out.splitlines()
+    assert sentence not in lines
+    for number, step in enumerate(config.diffsky.steps, start=1):
+        start = f"Step {step} ({number} of 2): 5 before, 2 after, 2 synthetic before; "
+        assert [line for line in lines if line.startswith(start)][0].endswith(" s")
+    second = load_manifest(manifest)["files"]
+    assert all(second[name]["utc_time"] != first[name]["utc_time"] for name in names)
+    
+    # With one shell file removed the fetch reads that shell and reuses the other.
+    (folder / names[0]).unlink()
+    fetch_diffsky.main(arguments)
+    lines = capsys.readouterr().out.splitlines()
+    assert sentence not in lines
+    counts = "5 before, 2 after, 2 synthetic before"
+    assert f"Step 487 (1 of 2): {counts}; verified existing output" in lines
+    read = [line for line in lines if line.startswith(f"Step 475 (2 of 2): {counts}")]
+    assert len(read) == 1 and read[0].endswith(" s")
+    third = load_manifest(manifest)["files"]
+    assert third[names[0]]["utc_time"] != second[names[0]]["utc_time"]
+    assert third[names[1]] == second[names[1]]
+    assert verified_entry(manifest, folder / names[0])
+    
+    # Changed curves also send the fetch back to the source.
+    curves = folder / f"diffsky_{config.diffsky.catalogue}_transmission_curves.hdf5"
+    curves.chmod(0o644)
+    curves.write_bytes(b"changed after acquisition")
+    fetch_diffsky.main(arguments)
+    text = capsys.readouterr().out
+    assert sentence not in text and "Transmission curves: 13 bytes" in text
+    fetch_diffsky.main(absent)
+    assert capsys.readouterr().out.splitlines() == ["Diffsky patch 14", sentence]
+
+
 def test_fetch_stores_each_configured_patch_in_its_own_folder(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
 ) -> None:
