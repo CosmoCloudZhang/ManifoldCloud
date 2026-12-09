@@ -1145,3 +1145,52 @@ Step 1.1 of the reproduction guide asked for three meanings to be confirmed at C
 - What the open part is worth. If both radii were circularised, the square root of the product of the two axes, the squared size ratio of a gold galaxy would have a median of 2.25 in place of 1.30, and the Flagship 2 gold sample would hold 4,432,744 galaxies in place of 4,271,262, 3.8% more; at a limit of 0.5 on η, 17% more. The estimate keeps the stored photometry, and larger galaxies would also be noisier. For comparison, the bulge-profile choice recorded the same day is worth 3.2% in the other direction.
 - Two more descriptions agree with the conversion: `log_stellar_mass` is in solar masses divided by h², and `bulge_nsersic` runs from 0.5 to 6.
 - The section on shapes and sizes of the catalogue's paper, Euclid Collaboration: Castander et al. (2025), has not been read for this point.
+
+## 2026-12-09 Finalisation: raw files bound to their settings, consistent upper limits and a fixed row order
+
+On 8 December 2026 a review of the pushed commit `6733836` ranked three high, six medium and two lower issues. None of them made a stored file wrong. The mentor asked for a plan that corrects the scripts and runs the pipeline again before the class of 12 December 2026, chose to take the absolute value of negative fluxes in the noise model and to fix the order of the Flagship 2 rows, and asked why a rerun seemed to fetch Flagship 2 and not Diffsky. Ten commits changed the code. The Diffsky shells of both patches were then read again from the server, and the sample, the two combined catalogues, the summary and the ten figures were made again. [Diffsky fetch](../manifoldcloud/acquisition/fetch_diffsky.py) · [Acquisition status](../manifoldcloud/acquisition/status.py) · [Noise model](../manifoldcloud/catalogue/noise.py) · [Reproduction guide](reproduce_data.md)
+
+### Raw files and the settings they were fetched with
+
+- The record of a Diffsky shell now names the acquisition limit and the columns it was read with. `--fetch` reuses a stored shell only when these are the present settings and reads it again otherwise; `--verify`, `status.py`, the build and the sample refuse such a shell. For Flagship 2 the build, `status.py` and the sample require that the stored SQL is the data query of the present settings. Before, raw files of an earlier acquisition limit passed every checksum, and a catalogue built from them recorded the new limit.
+- Both fetch commands skip what is already stored and intact, and no setting or line of code skips the Diffsky step. In the fresh copy of 8 December 2026 both were fetched in full, Diffsky by Codex and Flagship 2 by the mentor, who holds the sign-in. With every file stored, the Diffsky `--fetch` still asked the server for the sizes of its 134 source files; it now prints one sentence and asks nothing, as the Flagship 2 fetch does. The shells stored before this entry had no such record, so the corrected `--fetch` read all 134 again.
+- The record of a sample names the settings it was made with and the SHA-256 of every raw file it read, and `--verify` compares them.
+- The reference values of the Diffsky fetch and validation apply to the build `lsst_dp2_10_22_2026` alone, and its recorded source size to the 67 shells of the settings. The Flagship 2 verification leaves out the density at i < 25.3 when the acquisition limit is brighter. The footprint check refuses two boxes that overlap, and the Diffsky verification refuses a complete patch with more than 1% of its rows outside its box; the stored patches have 0.009%.
+- The settings are checked for their ranges when they are loaded, and every manifest record names the commit of the code that wrote the file.
+- Validation compares the stored `gold` flag of every row with the cuts of the present settings, checks the transmission curves of every Diffsky patch, judges the depth check before it draws, and writes nothing until the summary and every figure are ready. A validation of one catalogue refuses a folder that holds a validation of both. The window of the median i error follows `cuts.year1_i`, and at 24.1 it holds the same rows as before.
+
+### Upper limits in the photometry
+
+With `absFlux=False`, a negative observed flux received the magnitude of its one-sigma limit and the error of its absolute value, so a limit could look like a measurement. In the gold samples 4,332 Flagship 2 and 3,613 Diffsky u magnitudes at their limit carried errors that implied a signal-to-noise ratio above 2. The noise model now takes the absolute value of a negative flux, as the mentor's `SOMZCloud` code does, and a magnitude at its limit always has the error of the limit, 2.5 log10(2) = 0.7526 mag. In both new files no magnitude at its limit has another error.
+
+- Diffsky shows the change alone, because its noise is drawn as before. No error and no gold flag changed. 1,144,510 u magnitudes changed, 39,816 of them in the gold sample, and every changed magnitude had been a negative flux put at its limit; g, r, i, z and y changed in the same way.
+- A negative flux of more than one sigma is now a faint detection. For a few large galaxies, whose limits are bright, it lies below i = 24.1: 4,759,207 Diffsky galaxies have 16 < observed i < 24.1 in place of 4,759,131, and the observed stage, which also applies the redshift range, holds 4,740,761 in place of 4,740,698. None of the added galaxies passes the cut on μ, and the Diffsky gold sample keeps its 4,334,772 galaxies.
+- In the gold samples, 17.5% of the Flagship 2 and 14.9% of the Diffsky u magnitudes are upper limits, 0.6% of the g magnitudes, 1.7% and 1.5% of the y magnitudes, and none of the r and i magnitudes. The reproduction guide says how to recognise them.
+
+### The order of the Flagship 2 rows
+
+The data query names no order, and the noise of a patch is drawn in row order, so the photometry depended on the order in which CosmoHub returned the rows. The build and the sample now sort the rows of each patch by `halo_id` and then `galaxy_id`, and the record of a combined catalogue names the order. Diffsky keeps the order of its files.
+
+- The same 28,473,394 galaxies have the same values in every column taken from the raw rows, and a new draw of their noise. The gold sample holds 4,270,875 galaxies in place of 4,271,262, and 4,043,942 galaxies are gold in both draws. The effective density of the shear check is 10.828 per square arcminute in place of 10.827.
+- The Flagship 2 sample holds the same 283,817 rows in the new order; the Diffsky sample kept its bytes.
+
+### The sizes, read again
+
+Step 1.1 of the reproduction guide leaves open whether the radii follow the major axis. On 9 December 2026 two sources were read; no code changed.
+
+- Flagship 2. Section 5.5 of Euclid Collaboration: Castander et al. (2025) never says "major axis". It renders the disk of a two-component galaxy with the inclined-disk model of GalSim and derives its axis ratio from the inclination, so the stored disk radius is that of the disk seen face on, the major axis of its image. The section gives no comparable argument for a bulge.
+- Diffsky. In `lc_mock.py` of version 0.3.11, `r50_disk_2d` and `r50_bulge_2d` are 0.765 times `alpha_disk` and `alpha_bulge`, the larger axis of the projected ellipse, with the comment that this is the half-light radius of a Gaussian profile. In shell 300 of patch 14 the ratio is 0.765000 for all 191,133 rows. The metadata of the same version call both radii half-mass radii.
+- Both catalogues therefore give, or are best read as giving, a radius along the major axis, which is what the conversion assumes.
+
+### The rerun
+
+- All 134 Diffsky shells read again hold the stored rows. The Flagship 2 files were not fetched again.
+- The SHA-256 of `flagship.hdf5` is `1e25d83948e4821ff4126ec7f13ef2865f26a65899f1ed09c44bd47cb1d564b1`, and that of `diffsky.hdf5` is `58177dbdecfa14eefe7413f97b0c3bcc08399e425cb8a17984d5993cdf165bec`. Both equal the files of the rehearsal of the plan, made from clones of the raw files.
+- The five notebooks ran without an error and printed what the rehearsal printed.
+
+### Left open
+
+- The validation computes the same full-catalogue distances for the summary and for a figure.
+- Three raw columns have no reader: `inclination_angle` and `log_sfr` of Flagship 2 and `logssfr_obs` of Diffsky. Removing them would change both queries and need a new acquisition.
+- `--resume` of the Flagship 2 fetch accepts a query id without checking that it belongs to the stored SQL.
+- Diffsky is read from its author's working folder at NERSC, which is not a release.
