@@ -107,7 +107,11 @@ def check_footprint(config: SimpleNamespace) -> float:
     Raises
     ------
     ValueError
-        The patches or their boxes are missing, or a box area or their total differs from its expected area by more than AREA_TOLERANCE.
+        The patches or their boxes are missing, a box area or their total differs from its expected area by more than AREA_TOLERANCE, or the boxes of two patches overlap in an area.
+
+    Notes
+    -----
+    Two boxes overlap when their intervals of right ascension overlap in more than a point and their intervals of declination do too. Boxes that share an edge do not overlap.
     """
     patches = config.diffsky.patches
     if not patches or len(patches) != len(set(patches)):
@@ -136,6 +140,18 @@ def check_footprint(config: SimpleNamespace) -> float:
             f"{expected_total}. Both catalogues must cover the same sky: "
             "correct config/default.toml."
         )
+    
+    # Refuse two boxes that cover a part of the sky twice.
+    boxes = [(patch, flagship_box(config, patch)) for patch in patches]
+    for number, (first, one) in enumerate(boxes):
+        for second, other in boxes[number + 1:]:
+            if (
+                max(one.ra_min, other.ra_min) < min(one.ra_max, other.ra_max)
+                and max(one.dec_min, other.dec_min) < min(one.dec_max, other.dec_max)
+            ):
+                raise ValueError(
+                    f"The Flagship boxes of patches {first} and {second} overlap. Both catalogues must cover each part of the sky once: correct config/default.toml."
+                )
     return total
 
 
@@ -481,6 +497,10 @@ def report_counts(config: SimpleNamespace, path: Path, patch: int) -> None:
         Parquet file containing the single aggregate row from the count query.
     patch : int
         Diffsky patch number of the box that was queried.
+
+    Notes
+    -----
+    The count at i < REFERENCE_CUT comes from the count query, which measures that limit whatever the acquisition limit. The density is therefore compared with the reference at every acquisition limit.
     """
     (row,) = pq.read_table(path).to_pylist()
     for name, value in row.items():
@@ -625,7 +645,7 @@ def verify(
     config: SimpleNamespace,
     folder: Path,
     patch: int,
-) -> dict[str, int | float | dict[str, Any]]:
+) -> dict[str, int | float | dict[str, Any] | None]:
     """Check the stored catalogue against its checksum, the selection and the count query.
 
     Arguments
@@ -639,8 +659,8 @@ def verify(
 
     Returns
     -------
-    dict[str, int | float | dict[str, Any]]
-        Total and bright row counts, faintest i-band magnitude in mag, bright density per square degree, ratio to the reference density and the aggregate row.
+    dict[str, int | float | dict[str, Any] | None]
+        Total and bright row counts, faintest i-band magnitude in mag, bright density per square degree, ratio to the reference density and the aggregate row. The ratio is None when the acquisition limit is brighter than REFERENCE_CUT.
 
     Raises
     ------
@@ -650,6 +670,7 @@ def verify(
     Notes
     -----
     The catalogue is read in batches to limit memory use.
+    The reference density was measured at i < REFERENCE_CUT. When the acquisition limit is brighter, the stored rows do not reach that limit, so the density is not compared and one line says so. The count check compares it at every limit, because its count comes from the count query.
     """
     manifest = folder / "manifest.json"
     counts, data = folder / "counts.parquet", folder / "flagship.parquet"
@@ -726,24 +747,30 @@ def verify(
     
     # Compare the bright counts per square degree with the reference density.
     density = bright / box_area_deg2(box)
+    compared = not limit < REFERENCE_CUT
     result = {
         "rows": rows,
         "faintest_i": faintest,
         "bright_rows": bright,
         "density": density,
-        "density_ratio": density / REFERENCE_DENSITY,
+        "density_ratio": density / REFERENCE_DENSITY if compared else None,
         "counts": count_row,
     }
     print(f"Count query: {count_row}")
     print(
         f"Catalogue: {rows:,} rows, all inside the box, all galaxies, faintest i = {faintest:.4f}"
     )
-    print(
-        f"Density at i < {REFERENCE_CUT}: {density:,.0f} per deg^2 ({result['density_ratio'] - 1:+.1%} against the reference {REFERENCE_DENSITY:,})"
-    )
-    if abs(result["density_ratio"] - 1) > DENSITY_TOLERANCE:
-        raise ValueError(
-            f"The density differs from the reference by more than {DENSITY_TOLERANCE:.0%}."
+    if compared:
+        print(
+            f"Density at i < {REFERENCE_CUT}: {density:,.0f} per deg^2 ({result['density_ratio'] - 1:+.1%} against the reference {REFERENCE_DENSITY:,})"
+        )
+        if abs(result["density_ratio"] - 1) > DENSITY_TOLERANCE:
+            raise ValueError(
+                f"The density differs from the reference by more than {DENSITY_TOLERANCE:.0%}."
+            )
+    else:
+        print(
+            f"Density at i < {REFERENCE_CUT}: not compared, because the acquisition limit i < {limit} is brighter."
         )
     print("Flagship acquisition verified.")
     return result

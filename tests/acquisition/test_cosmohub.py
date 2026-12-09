@@ -442,6 +442,30 @@ def test_the_footprint_checks_the_combined_area_of_the_boxes() -> None:
         fetch_flagship.check_footprint(config)
 
 
+def test_the_footprint_refuses_boxes_that_overlap_in_an_area() -> None:
+    """Two boxes that share an edge are accepted, and two of the right areas that overlap in right ascension and declination are refused."""
+    config = load()
+    box = config.flagship.boxes.patch_13
+    
+    # The default boxes share the edge at 180 degrees and the same declinations.
+    assert box.ra_max == config.flagship.boxes.patch_14.ra_min == 180.0
+    area = fetch_flagship.check_footprint(config)
+    
+    # Move the second box by ten degrees into the first without changing its area.
+    box.ra_min += 10.0
+    box.ra_max += 10.0
+    with pytest.raises(ValueError) as error:
+        fetch_flagship.check_footprint(config)
+    assert str(error.value) == (
+        "The Flagship boxes of patches 14 and 13 overlap. Both catalogues must cover "
+        "each part of the sky once: correct config/default.toml."
+    )
+    
+    # The same right ascensions at the opposite declinations cover other sky.
+    box.dec_min, box.dec_max = -box.dec_max, -box.dec_min
+    assert fetch_flagship.check_footprint(config) == pytest.approx(area)
+
+
 def test_verify_defaults_to_all_patches_in_settings_order(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -761,6 +785,74 @@ def test_counts_and_verify_use_the_selected_patch_area(
     ):
         fetch_flagship.verify(config, folder, 13)
     assert not responses.calls
+
+
+@responses.activate
+def test_a_limit_brighter_than_the_reference_cut_leaves_the_density_out_of_verify(
+    tmp_path: Path,
+    flagship_parquet: tuple[Path, pd.DataFrame],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """At an acquisition limit of 25.0 the count check still compares the density of the count query with the reference, and the verification of the stored rows compares none, says so and passes.
+
+    Arguments
+    ---------
+    flagship_parquet : tuple[Path, pandas.DataFrame]
+        Fabricated Flagship result with the galaxy row used to build the catalogue.
+    """
+    config = load()
+    config.cuts.preselection_i = 25.0
+    monkeypatch.setattr(fetch_flagship, "load", lambda: config)
+    _, row = flagship_parquet
+    row["kind"] = 0
+    data = tmp_path / "data"
+    data.mkdir()
+    
+    # The count query measures i < 25.3 on the whole box, here just above the reference density.
+    area = box_area_deg2(flagship_box(config, 14))
+    bright = int(fetch_flagship.REFERENCE_DENSITY * area) + 1
+    counts = {"n_i250": 1, "n_i250_kind_01": 1, "n_i253_kind_01": bright}
+    _acquire(tmp_path, data, row, counts)
+    compared = (
+        "Density at i < 25.3: 192,700 per deg^2 (+0.0% against the reference 192,700)"
+    )
+    left_out = (
+        "Density at i < 25.3: not compared, because the acquisition limit i < 25.0 "
+        "is brighter."
+    )
+    text = capsys.readouterr().out
+    assert text.count(compared) == 1 and "The data query will return 1 rows." in text
+    assert left_out not in text and "This differs by more than" not in text
+    
+    # The stored count check says the same without a reply.
+    responses.reset()
+    args = ["--data-root", str(data), "--patch", "14"]
+    main([*args, "--check"], environ={})
+    text = capsys.readouterr().out
+    assert text.count(compared) == 1 and left_out not in text
+    
+    # The verification counts the stored rows, which end at 25.0, and compares no density.
+    main([*args, "--verify"])
+    text = capsys.readouterr().out
+    assert text.count(left_out) == 1 and "against the reference" not in text
+    assert text.endswith("Flagship acquisition verified.\n")
+    folder = fetch_flagship.flagship_folder(data, config, 14)
+    result = fetch_flagship.verify(config, folder, 14)
+    assert result["density_ratio"] is None
+    assert result["rows"] == result["bright_rows"] == 1
+    assert result["density"] == pytest.approx(1 / area)
+    assert 1 / area < 0.1 * fetch_flagship.REFERENCE_DENSITY
+    assert not responses.calls
+    
+    # A count far from the reference is still reported by the count check at this limit.
+    capsys.readouterr()
+    far = tmp_path / "far_counts.parquet"
+    pd.read_parquet(folder / "counts.parquet").assign(n_i253_kind_01=1).to_parquet(far)
+    fetch_flagship.report_counts(config, far, 14)
+    text = capsys.readouterr().out
+    assert left_out not in text and "(-100.0% against the reference 192,700)" in text
+    assert "This differs by more than 10%" in text
 
 
 @pytest.mark.parametrize(

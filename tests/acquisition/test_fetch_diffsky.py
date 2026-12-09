@@ -79,6 +79,13 @@ def test_reference_values_belong_to_the_default_settings() -> None:
         fetch_diffsky.FULL_SOURCE_BYTES,
     ):
         assert reference.keys() == set(patches)
+    steps = default["steps"]
+    assert (len(steps), min(steps), max(steps)) == fetch_diffsky.MEASURED_STEPS, (
+        "Measure FULL_SOURCE_BYTES of the Diffsky fetch on the new step list."
+    )
+    config = load()
+    assert fetch_diffsky.references_apply(config)
+    assert fetch_diffsky.source_size_applies(config)
 
 
 def _write_source(path: Path, label: str, columns: Mapping[str, np.ndarray]) -> None:
@@ -178,13 +185,8 @@ def complete_fixture(
         b"filter curves"
     )
     
-    # A complete fetch compares the size of the source files with the recorded size.
-    size = sum(
-        path.stat().st_size
-        for step in config.diffsky.steps
-        for path in diffsky.shell_locations(source, step, 14)
-    )
-    monkeypatch.setitem(fetch_diffsky.FULL_SOURCE_BYTES, 14, size)
+    # The recorded size of the source files does not apply to two steps.
+    assert not fetch_diffsky.source_size_applies(config)
     monkeypatch.setattr(fetch_diffsky, "load", lambda: config)
     arguments = [
         "--data-root",
@@ -1125,13 +1127,13 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
     with pytest.raises(ValueError, match="shell 97 has not been acquired yet"):
         fetch_diffsky.verify(CONFIG, folder, 14)
     _store_shell(folder, 97, [])  # No selected rows at the highest redshift.
-    # One row lies beyond the upper edge in right ascension and one below the box.
-    _store_shell(folder, 100, [20.0, 25.0], positions=[(195.0, 78.0), (210.0, 78.0)])
+    # One row lies on the lower edges of the box, which belong to it.
+    _store_shell(folder, 100, [20.0, 25.0], positions=[(195.0, 78.0), (209.9, 78.0)])
     shell = _store_shell(
         folder,
         102,
         [24.0, 26.495],
-        positions=[(180.0, 75.6385), (195.0, 75.6)],
+        positions=[(180.0, 75.6385), (195.0, 75.7)],
     )
     with pytest.raises(
         ValueError,
@@ -1145,7 +1147,7 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
         "shells": 3,
         "rows": 4,
         "bright_rows": 3,
-        "outside_box": 2,
+        "outside_box": 0,
         "faintest_i": pytest.approx(26.495, abs=1e-5),
         "empty_steps": [97],
         "density": pytest.approx(3 / 32.2289, rel=1e-5),
@@ -1156,7 +1158,8 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
         and "Empty highest-redshift steps: [97]" in text
     )
     assert (
-        "Rows outside the Flagship 2 box: 2 of 4 (reported and not judged)" in text
+        "Rows outside the Flagship 2 box: 0 of 4 "
+        "(judged for a complete patch: at most 1%)" in text
     )
     assert text.endswith("Diffsky acquisition verified.\n")
     
@@ -1178,13 +1181,13 @@ def test_verify_selects_one_patch_or_uses_each_patch_box(
     for patch, ra in ((14, 195.0), (13, 165.0)):
         folder = fetch_diffsky.diffsky_folder(tmp_path, CONFIG, patch)
         _store_shell(folder, 97, [])
-        # A row in the other patch remains outside this patch's box.
+        # A row in the other patch remains outside this patch's box, among 100 rows inside it.
         _store_shell(
             folder,
             100,
-            [23.0, 24.0],
-            patches=[patch, patch],
-            positions=[(ra, 78.0), (360.0 - ra, 78.0)],
+            [*[23.0] * 99, 24.0],
+            patches=[patch] * 100,
+            positions=[*[(ra, 78.0)] * 99, (360.0 - ra, 78.0)],
         )
         _store_shell(folder, 102, [26.495], patches=[patch], positions=[(ra, 78.0)])
         _store_curves(folder)
@@ -1201,7 +1204,10 @@ def test_verify_selects_one_patch_or_uses_each_patch_box(
         for line in text.splitlines()
         if line.startswith("Diffsky patch")
     ] == ["Diffsky patch 14", "Diffsky patch 13"]
-    outside = "Rows outside the Flagship 2 box: 1 of 3 (reported and not judged)"
+    outside = (
+        "Rows outside the Flagship 2 box: 1 of 101 "
+        "(judged for a complete patch: at most 1%)"
+    )
     assert text.count(outside) == 2
     assert text.count("Diffsky acquisition verified.") == 2
 
@@ -1274,6 +1280,148 @@ def test_verify_refuses_shells_fetched_with_other_settings(
         match="shell 102 was fetched with other settings",
     ):
         fetch_diffsky.verify(CONFIG, folder, 14, [102])
+
+
+def test_verify_judges_the_rows_outside_the_box_of_a_complete_patch(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A complete patch passes with 1 of 100 rows outside its box and is refused with 2 of 100, and a subset of its shells is not judged."""
+    folder = fetch_diffsky.diffsky_folder(tmp_path, CONFIG, 14)
+    inside = [(195.0, 78.0)] * 49
+    _store_shell(folder, 97, [])
+    _store_shell(folder, 100, [24.0] * 50)
+    # One row lies on the upper edge in right ascension, which the box excludes.
+    _store_shell(folder, 102, [26.495] * 50, positions=[*inside, (210.0, 78.0)])
+    _store_curves(folder)
+    result = fetch_diffsky.verify(CONFIG, folder, 14)
+    assert (result["rows"], result["outside_box"]) == (100, 1)
+    line = (
+        "Rows outside the Flagship 2 box: {} of 100 "
+        "(judged for a complete patch: at most 1%)"
+    )
+    assert line.format(1) in capsys.readouterr().out.splitlines()
+    
+    # A second row, below the box, exceeds the share.
+    _store_shell(folder, 100, [24.0] * 50, positions=[*inside, (195.0, 75.6)])
+    with pytest.raises(ValueError) as error:
+        fetch_diffsky.verify(CONFIG, folder, 14)
+    assert str(error.value) == (
+        "2 of 100 rows of Diffsky patch 14 lie outside its Flagship 2 box, more than "
+        "1%. The box of the settings is not the footprint of this patch: "
+        "correct config/default.toml."
+    )
+    assert line.format(2) in capsys.readouterr().out.splitlines()
+    subset = fetch_diffsky.verify(CONFIG, folder, 14, [100, 102])
+    assert (subset["rows"], subset["outside_box"]) == (100, 2)
+    assert fetch_diffsky.OUTSIDE_SHARE == 0.01
+
+
+def test_references_apply_to_the_build_and_steps_they_were_measured_on() -> None:
+    """The references apply under the measured build alone, and the source size also needs the number, the lowest and the highest of the measured steps."""
+    config = load()
+    steps = list(config.diffsky.steps)
+    assert fetch_diffsky.MEASURED_STEPS == (67, 97, 487)
+    for changed in (steps[:-1], steps[1:], [96, *steps[1:]], [*steps[:-1], 499], []):
+        config.diffsky.steps = changed
+        assert fetch_diffsky.references_apply(config)
+        assert not fetch_diffsky.source_size_applies(config)
+    config.diffsky.steps = steps
+    assert fetch_diffsky.source_size_applies(config)
+    config.diffsky.catalogue = "another_build"
+    assert not fetch_diffsky.references_apply(config)
+    assert not fetch_diffsky.source_size_applies(config)
+
+
+def test_check_and_fetch_compare_the_source_size_under_the_measured_settings_alone(
+    fetch_fixture: tuple[Path, Path, Path, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A complete check and fetch compare the source size under the measured build and steps, and pass with another size under a shorter step list or another build.
+
+    Arguments
+    ---------
+    fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
+        Source folder with the two files of step 487, empty data root, expected output and base command.
+    """
+    source, data_root, _, _ = fetch_fixture
+    config = load()
+    steps = list(config.diffsky.steps)
+    assert steps[-1] == 487
+    
+    # Give every configured step the two files of step 487, labelled as another build.
+    for name in SOURCES:
+        with h5py.File(source / name, "r+") as file:
+            file["metadata"].attrs["mock_version_name"] = "another_build"
+    for step in steps[:-1]:
+        _copy_sources(source, step)
+    diffsky.curves_location(source, "another_build").write_bytes(b"filter curves")
+    monkeypatch.setattr(fetch_diffsky, "load", lambda: config)
+    arguments = ["--data-root", str(data_root), "--location", str(source)]
+    arguments += ["--patch", "14"]
+    
+    # Under the measured build and steps the fabricated size is refused before anything is stored.
+    for action in ("--check", "--fetch"):
+        with pytest.raises(SystemExit) as error:
+            fetch_diffsky.main([*arguments, action])
+        assert error.value.code == 1
+        assert "Full Diffsky source size differs" in capsys.readouterr().err
+    assert not list(data_root.iterdir())
+    
+    # Without the last step the recorded size belongs to another step list.
+    config.diffsky.steps = steps[:-1]
+    fetch_diffsky.main([*arguments, "--check"])
+    text = capsys.readouterr().out
+    assert "bytes across 132 files of 66 shells" in text
+    assert "The total matches" not in text
+    
+    # Under another build the check and the complete fetch compare no size.
+    config.diffsky.steps = steps
+    config.diffsky.catalogue = "another_build"
+    fetch_diffsky.main([*arguments, "--check"])
+    text = capsys.readouterr().out
+    assert "bytes across 134 files of 67 shells" in text
+    assert "The total matches" not in text
+    fetch_diffsky.main([*arguments, "--fetch"])
+    text = capsys.readouterr().out
+    folder = fetch_diffsky.diffsky_folder(data_root, config, 14)
+    assert f"Stored 67 of 67 shells in {folder}" in text
+    assert len(list(folder.glob("shell_*.parquet"))) == 67
+
+
+def test_verify_compares_the_reference_counts_under_the_measured_build_alone(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Shells of the reference steps pass with other counts under another build and are refused under the measured build."""
+    config = deepcopy(CONFIG)
+    config.diffsky.steps = [300, 442, 487]
+    shells = {300: [22.0], 442: [24.0], 487: [26.495]}
+    folder = fetch_diffsky.diffsky_folder(tmp_path, config, 14)
+    for step, magnitudes in shells.items():
+        _store_shell(folder, step, magnitudes)
+    _store_curves(folder)
+    assert fetch_diffsky.verify(config, folder, 14)["rows"] == 3
+    text = capsys.readouterr().out
+    assert "Reference shells" not in text
+    assert text.endswith("Diffsky acquisition verified.\n")
+    
+    # The same rows recorded under the measured build meet its reference counts.
+    config.diffsky.catalogue = fetch_diffsky.MEASURED_ON[0]
+    folder = fetch_diffsky.diffsky_folder(tmp_path, config, 14)
+    for step, magnitudes in shells.items():
+        _store_shell(
+            folder,
+            step,
+            magnitudes,
+            record={"catalogue": config.diffsky.catalogue},
+        )
+    with pytest.raises(
+        ValueError,
+        match=r"Patch 14, step 300 has rows/synthetic \(1, 0\), expected \(321741, ",
+    ):
+        fetch_diffsky.verify(config, folder, 14)
 
 
 def test_depth_statistics_counts_floor_halo_rows_and_the_bright_subset() -> None:

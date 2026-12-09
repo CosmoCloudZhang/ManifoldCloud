@@ -41,6 +41,8 @@ from manifoldcloud.core.provenance import (
 PROGRAM = "scripts/acquisition/fetch_diffsky.py"
 # Build and patches on which the reference values below and DEPTH_REFERENCE of the validation were measured. A test compares them with the default settings, so a change of build or patches asks for new measurements.
 MEASURED_ON = ("lsst_dp2_10_22_2026", (14, 13))
+# Number of configured steps, the lowest and the highest, when FULL_SOURCE_BYTES was measured. The same test compares them with the default settings, and the recorded size applies to no other step list.
+MEASURED_STEPS = (67, 97, 487)
 # Rows and synthetic rows of four source shells before selection, read on 4 December 2026 for patch 14 and on 6 December 2026 for patch 13.
 REFERENCE_COUNTS = {
     14: {
@@ -66,6 +68,8 @@ DENSITY_CUT = 25.3
 DEPTH_CUT = 24.1
 # Largest distance in mag from the acquisition limit to the faintest stored row of a complete patch. On 7 December 2026 the four stored patches of both catalogues ended within 5e-7 mag of the limit.
 LIMIT_REACH = 0.01
+# Largest share of the rows of a complete patch that may lie outside its Flagship 2 box. On 7 December 2026 the stored patches 14 and 13 had 897 of 9,906,507 and 915 of 10,011,313 rows outside their boxes.
+OUTSIDE_SHARE = 0.01
 # Seconds to wait before the second and third attempts at a remote shell.
 RETRY_WAITS = (30, 120)
 # Remote shells read at the same time, each in a process of its own. The first complete read of the patch, on 4 December 2026, used three.
@@ -90,6 +94,43 @@ def diffsky_folder(root: str | Path, config: SimpleNamespace, patch: int) -> Pat
         Folder for the raw Diffsky Parquet files and their manifest.
     """
     return Path(root) / "raw" / "diffsky" / config.diffsky.catalogue / f"patch_{patch}"
+
+
+def references_apply(config: SimpleNamespace) -> bool:
+    """Tell whether the settings name the build on which the reference values were measured.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Project settings containing the Diffsky catalogue name.
+
+    Returns
+    -------
+    bool
+        True when diffsky.catalogue is the build of MEASURED_ON. Under another build no reference count, source size or depth reference is applied.
+    """
+    return config.diffsky.catalogue == MEASURED_ON[0]
+
+
+def source_size_applies(config: SimpleNamespace) -> bool:
+    """Tell whether the recorded size of the source files belongs to the configured steps.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Project settings containing the Diffsky catalogue name and steps.
+
+    Returns
+    -------
+    bool
+        True when the settings name the build of MEASURED_ON and their steps have the number, the lowest and the highest step of MEASURED_STEPS.
+    """
+    steps = config.diffsky.steps
+    return (
+        references_apply(config)
+        and bool(steps)
+        and (len(steps), min(steps), max(steps)) == MEASURED_STEPS
+    )
 
 
 def selected_steps(
@@ -466,6 +507,8 @@ def check(
     steps: Sequence[int],
     full: bool,
     patch: int,
+    *,
+    compare: bool = True,
 ) -> None:
     """List the source size of each shell without transferring catalogue data.
 
@@ -479,6 +522,8 @@ def check(
         Whether the steps cover the whole patch, so that the total is compared with the recorded size where available.
     patch : int
         Sky patch number in the file names.
+    compare : bool, default True
+        Whether the recorded size belongs to the build and the steps of the settings, as source_size_applies tells. False lists the sizes and compares nothing.
 
     Raises
     ------
@@ -494,7 +539,7 @@ def check(
         f"Total source size: {total:,} bytes across {len(paths)} files of {len(steps)} shells"
     )
     reference = FULL_SOURCE_BYTES.get(patch)
-    if full and reference is not None:
+    if full and compare and reference is not None:
         if total != reference:
             raise ValueError(
                 f"Full Diffsky source size differs from {reference:,} bytes "
@@ -795,7 +840,7 @@ def fetch(
         )
         return
     if full:
-        check(location, steps, full, patch)
+        check(location, steps, full, patch, compare=source_size_applies(config))
     
     # Prepare one transfer counter for the whole run.
     command = command_line(PROGRAM, args.arguments)
@@ -912,7 +957,8 @@ def verify(
 
     Notes
     -----
-    The check reads one shell at a time and makes no network requests. A verified shell matches its recorded checksum, and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. This holds for a subset of the shells too. A patch holds whole haloes, and the satellites of a halo near its edge can lie beyond the edge. Rows outside the Flagship box are therefore counted and reported, and they do not fail the check.
+    The check reads one shell at a time and makes no network requests. A verified shell matches its recorded checksum, and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. This holds for a subset of the shells too. The reference counts were measured on the build of MEASURED_ON and are compared under that build alone.
+    A patch holds whole haloes, and the satellites of a halo near its edge can lie beyond the edge. Rows outside the Flagship box are therefore counted and reported. In a complete patch they may be at most the share OUTSIDE_SHARE of its rows, which tells a box in another place from the footprint of the patch. A check of a subset of the shells omits this test.
     The faintest row of a complete patch must lie within LIMIT_REACH mag of the acquisition limit. A check of a subset of the shells omits this test.
     """
     full = steps is None
@@ -920,7 +966,7 @@ def verify(
     manifest = folder / "manifest.json"
     limit = config.cuts.preselection_i
     box = flagship_box(config, patch)
-    reference = REFERENCE_COUNTS.get(patch, {})
+    reference = REFERENCE_COUNTS.get(patch, {}) if references_apply(config) else {}
     checked = ["lsst_i_unlensed", "step", "lc_patch", "ra", "dec"]
     required = {*config.diffsky.columns, "is_synthetic", *checked}
     rows = bright = outside = 0
@@ -994,7 +1040,7 @@ def verify(
     )
     print(
         f"Rows outside the Flagship 2 box: {outside:,} of {rows:,} "
-        "(reported and not judged)"
+        f"(judged for a complete patch: at most {OUTSIDE_SHARE:.0%})"
     )
     if reference_steps:
         print(
@@ -1016,6 +1062,10 @@ def verify(
     
     # Check the files and report the density for complete acquisitions.
     check_empty_steps(steps, empty_steps)
+    if outside > OUTSIDE_SHARE * rows:
+        raise ValueError(
+            f"{outside:,} of {rows:,} rows of Diffsky patch {patch} lie outside its Flagship 2 box, more than {OUTSIDE_SHARE:.0%}. The box of the settings is not the footprint of this patch: correct config/default.toml."
+        )
     distance = limit - faintest
     if distance > LIMIT_REACH:
         raise ValueError(
@@ -1126,6 +1176,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     args.location or config.diffsky.location,
                     *selected_steps(args.steps, config),
                     patch,
+                    compare=source_size_applies(config),
                 )
             else:
                 print(f"Diffsky patch {patch}", flush=True)

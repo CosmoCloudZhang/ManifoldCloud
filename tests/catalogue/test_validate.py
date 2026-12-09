@@ -783,6 +783,45 @@ def test_main_reports_a_failed_depth_shell_and_accepts_explicit_curves(
     assert (summary.parent / entry["source"][-1]).resolve() == override
 
 
+def test_main_leaves_the_depth_check_out_for_another_build(
+    tmp_path: Path,
+    validation_config: SimpleNamespace,
+    request: pytest.FixtureRequest,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Under a build without measured references the validation makes no depth comparison, says so and passes.
+
+    Arguments
+    ---------
+    validation_config : SimpleNamespace
+        Settings for the local validation CLI, given another build before the root is made.
+    """
+    config = validation_config
+    config.diffsky.catalogue = "another_build"
+    validation_root = request.getfixturevalue("validation_root")
+    
+    # Depth evidence that fails the reference of the measured build is not compared.
+    manifest = diffsky_folder(validation_root, config, 14) / "manifest.json"
+    assert manifest.parent.parent.name == "another_build"
+    records = json.loads(manifest.read_text(encoding="utf-8"))
+    records["files"]["shell_392.parquet"].update(_depth_entry(24.0, 1000, 29))
+    manifest.write_text(json.dumps(records), encoding="utf-8")
+    assert not diffsky_depth(records, 14)["passed"]
+    outputs = tmp_path / "outputs"
+    argv = ["--data-root", str(validation_root), "--catalogue", "diffsky"]
+    validate.main(argv, outputs=outputs)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines.count(
+        "No reference values were measured for the Diffsky build another_build; "
+        "the depth check is left out."
+    ) == 1
+    assert not [line for line in lines if line.startswith("Diffsky depth:")]
+    summary = outputs / "tables" / "data_validation_summary.json"
+    result = json.loads(summary.read_text(encoding="utf-8"))
+    assert result["diffsky_depth"] == {"passed": True, "rows": []}
+    assert all(band["match"] for band in result["diffsky_filter_curves"].values())
+
+
 def test_main_stops_at_a_catalogue_built_with_other_settings(
     tmp_path: Path,
     validation_root: Path,

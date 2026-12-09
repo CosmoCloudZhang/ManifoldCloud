@@ -21,7 +21,7 @@ from scipy.optimize import brentq
 from speclite.filters import load_filter
 
 from manifoldcloud.acquisition.diffsky import curves_location
-from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
+from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder, references_apply
 from manifoldcloud.acquisition.fetch_flagship import check_footprint
 from manifoldcloud.catalogue.build import check_catalogue, read_catalogue
 from manifoldcloud.catalogue.harmonise import BANDS, CATALOGUES, MAG_COLUMNS
@@ -1100,14 +1100,20 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
                 diffsky_folder(root, config, patch) / "manifest.json"
                 for patch in patches
             ]
-            depth = [
-                diffsky_depth(load_manifest(manifest), patch)
-                for patch, manifest in zip(patches, manifests, strict=True)
-            ]
-            summary["diffsky_depth"] = {
-                "passed": all(result["passed"] for result in depth),
-                "rows": [row for result in depth for row in result["rows"]],
-            }
+            if references_apply(config):
+                depth = [
+                    diffsky_depth(load_manifest(manifest), patch)
+                    for patch, manifest in zip(patches, manifests, strict=True)
+                ]
+                summary["diffsky_depth"] = {
+                    "passed": all(result["passed"] for result in depth),
+                    "rows": [row for result in depth for row in result["rows"]],
+                }
+            else:
+                summary["diffsky_depth"] = {"passed": True, "rows": []}
+                print(
+                    f"No reference values were measured for the Diffsky build {config.diffsky.catalogue}; the depth check is left out."
+                )
             curve_file = args.curve_file or curves_location(
                 manifests[0].parent, config.diffsky.catalogue,
             )

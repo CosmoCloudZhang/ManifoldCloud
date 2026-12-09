@@ -770,8 +770,8 @@ def test_check_notices_a_moved_box_for_flagship_only(
     # Move the second box without changing its area.
     changed = deepcopy(config)
     box = flagship_box(changed, 13)
-    box.ra_min += 1.0
-    box.ra_max += 1.0
+    box.ra_min -= 1.0
+    box.ra_max -= 1.0
     assert check_footprint(changed) == pytest.approx(check_footprint(config))
     with pytest.raises(ValueError, match=r"other settings \(acquisition\)"):
         build.check_catalogue("flagship", tmp_path, changed)
