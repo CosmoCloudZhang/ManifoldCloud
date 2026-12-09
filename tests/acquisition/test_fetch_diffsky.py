@@ -9,6 +9,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import h5py
 import numpy as np
@@ -152,6 +153,51 @@ def fetch_fixture(tmp_path: Path) -> tuple[Path, Path, Path, list[str]]:
     return source, data_root, output, command
 
 
+@pytest.fixture
+def complete_fixture(
+    fetch_fixture: tuple[Path, Path, Path, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[SimpleNamespace, Path, list[str]]:
+    """Reduce the settings to two steps and give the source folder every file of patch 14.
+
+    Arguments
+    ---------
+    fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
+        Source folder with the two files of step 487, empty data root, expected output and base command.
+
+    Returns
+    -------
+    tuple[types.SimpleNamespace, pathlib.Path, list[str]]
+        Settings with steps 475 and 487 that the command loads in this process, the folder of patch 14 in the data root, and the arguments of a complete fetch of patch 14 from the source folder.
+    """
+    source, data_root, output, _ = fetch_fixture
+    config = load()
+    config.diffsky.steps = [475, 487]
+    _copy_sources(source, 475)
+    diffsky.curves_location(source, config.diffsky.catalogue).write_bytes(
+        b"filter curves"
+    )
+    
+    # A complete fetch compares the size of the source files with the recorded size.
+    size = sum(
+        path.stat().st_size
+        for step in config.diffsky.steps
+        for path in diffsky.shell_locations(source, step, 14)
+    )
+    monkeypatch.setitem(fetch_diffsky.FULL_SOURCE_BYTES, 14, size)
+    monkeypatch.setattr(fetch_diffsky, "load", lambda: config)
+    arguments = [
+        "--data-root",
+        str(data_root),
+        "--location",
+        str(source),
+        "--patch",
+        "14",
+        "--fetch",
+    ]
+    return config, output.parent, arguments
+
+
 def _run(command: Sequence[str], *options: str) -> str:
     """Run the local fetch command and check that it succeeds.
 
@@ -202,13 +248,14 @@ def _store_shell(
     positions: list[tuple[float, float]] | None = None,
     rows: int | None = None,
     columns: list[str] | None = None,
+    record: dict[str, Any] | None = None,
 ) -> Path:
     """Write a fabricated Parquet shell and its manifest entry.
 
     Arguments
     ---------
     folder : pathlib.Path
-        Destination folder for the shell and manifest.
+        Destination folder for the shell and manifest, named patch_<number>. The record names that patch.
     step : int
         Simulation step used in the filename and as the default row label.
     magnitudes : collections.abc.Sequence[float]
@@ -223,6 +270,8 @@ def _store_shell(
         Row count to record in the manifest. None uses the table's row count.
     columns : list[str] | None, default None
         Columns to write, in file order. None or an empty list writes every column.
+    record : dict[str, Any] | None, default None
+        Acquisition settings that replace those of CONFIG in the record, keyed by catalogue, patch, preselection_i or columns. A value of None leaves the key out of the record. None records the settings of CONFIG.
 
     Returns
     -------
@@ -253,13 +302,23 @@ def _store_shell(
     path = folder / f"shell_{step}.parquet"
     table[columns or list(table)].to_parquet(path, index=False)
     count = len(table) if rows is None else rows
+    details = {
+        "catalogue": CONFIG.diffsky.catalogue,
+        "patch": int(folder.name.removeprefix("patch_")),
+        "preselection_i": CONFIG.cuts.preselection_i,
+        "columns": list(CONFIG.diffsky.columns),
+        "rows_before": count,
+        "rows_after": count,
+        "synthetic_before": 0,
+        **(record or {}),
+    }
     record_file(
         folder / "manifest.json",
         path,
         source="fixture",
         command="test",
         row_count=count,
-        details={"rows_before": count, "rows_after": count, "synthetic_before": 0},
+        details={key: value for key, value in details.items() if value is not None},
     )
     return path
 
@@ -441,6 +500,108 @@ def test_fetch_filters_rows_and_repairs_a_corrupt_resume(
     pd.testing.assert_frame_equal(pd.read_parquet(output), table)
     assert set(load_manifest(manifest)["files"]) == {output.name}
     assert not output.stat().st_mode & 0o222
+
+
+def test_a_fetched_shell_records_the_settings_it_was_fetched_with(
+    fetch_fixture: tuple[Path, Path, Path, list[str]],
+) -> None:
+    """The record of a fetched shell holds the acquisition limit and the column list of the settings, directly after the patch.
+
+    Arguments
+    ---------
+    fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
+        Source folder, data root, expected output and base command.
+    """
+    source, _, output, command = fetch_fixture
+    config = load()
+    details = fetch_diffsky.extract_shell(config, source, 14, 487, None)[1]
+    assert list(details)[:4] == ["catalogue", "patch", "preselection_i", "columns"]
+    _run(command, "--fetch")
+    stored = verified_entry(output.with_name("manifest.json"), output)["details"]
+    assert stored == details
+    assert stored["preselection_i"] == config.cuts.preselection_i == 26.5
+    assert stored["columns"] == list(config.diffsky.columns)
+    assert fetch_diffsky.fetched_with(stored, config, 14)
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("catalogue", "another_build"),
+        ("patch", 13),
+        ("preselection_i", 26.0),
+        ("columns", ["gal_id", "lc_patch", "ra", "dec"]),
+    ],
+)
+def test_fetched_with_compares_the_four_settings_of_a_record(
+    key: str,
+    value: str | int | float | list[str],
+) -> None:
+    """A record matches the settings only when it holds the catalogue, the patch, the limit and the columns, each with the value of the settings.
+
+    Arguments
+    ---------
+    key : str
+        Key of the record that is changed or left out.
+    value : str | int | float | list[str]
+        Value that differs from the settings.
+    """
+    details = {
+        "catalogue": CONFIG.diffsky.catalogue,
+        "patch": 14,
+        "preselection_i": CONFIG.cuts.preselection_i,
+        "columns": list(CONFIG.diffsky.columns),
+        "rows_after": 0,
+    }
+    assert fetch_diffsky.fetched_with(details, CONFIG, 14)
+    assert not fetch_diffsky.fetched_with(details, CONFIG, 13)
+    assert not fetch_diffsky.fetched_with({**details, key: value}, CONFIG, 14)
+    del details[key]
+    assert not fetch_diffsky.fetched_with(details, CONFIG, 14)
+    assert not fetch_diffsky.fetched_with({}, CONFIG, 14)
+
+
+def test_fetch_reads_stored_shells_again_only_under_other_settings(
+    complete_fixture: tuple[SimpleNamespace, Path, list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A second fetch reads nothing again under the same settings and reads every shell again under another acquisition limit.
+
+    Arguments
+    ---------
+    complete_fixture : tuple[types.SimpleNamespace, pathlib.Path, list[str]]
+        Settings with two steps, the folder of patch 14 and the arguments of a complete fetch.
+    """
+    config, folder, arguments = complete_fixture
+    manifest = folder / "manifest.json"
+    names = [f"shell_{step}.parquet" for step in config.diffsky.steps]
+    fetch_diffsky.main(arguments)
+    first = load_manifest(manifest)["files"]
+    assert [first[name]["details"]["preselection_i"] for name in names] == [26.5, 26.5]
+    assert [first[name]["row_count"] for name in names] == [2, 2]
+    capsys.readouterr()
+    
+    # Under the same settings every record stays as the first fetch wrote it.
+    fetch_diffsky.main(arguments)
+    assert "reading it again" not in capsys.readouterr().out
+    assert load_manifest(manifest)["files"] == first
+    
+    # Under a brighter limit every shell is announced, read again and recorded with the new limit.
+    config.cuts.preselection_i = 25.0
+    fetch_diffsky.main(arguments)
+    lines = capsys.readouterr().out.splitlines()
+    for step in config.diffsky.steps:
+        assert (
+            f"Step {step}: stored with other acquisition settings, or without a record of them; reading it again"
+            in lines
+        )
+    second = load_manifest(manifest)["files"]
+    for name in names:
+        assert second[name]["details"]["preselection_i"] == 25.0
+        assert second[name]["row_count"] == 1
+        assert second[name]["utc_time"] != first[name]["utc_time"]
+        assert pd.read_parquet(folder / name)["lsst_i_unlensed"].tolist() == [20.0]
+        assert fetch_diffsky.fetched_with(second[name]["details"], config, 14)
 
 
 def test_fetch_stores_each_configured_patch_in_its_own_folder(
@@ -973,16 +1134,18 @@ def test_verify_selects_one_patch_or_uses_each_patch_box(
 def test_verify_requires_a_complete_patch_to_reach_the_limit(tmp_path: Path) -> None:
     """Only a complete patch must reach within 0.01 mag of the acquisition limit."""
     folder = fetch_diffsky.diffsky_folder(tmp_path, CONFIG, 14)
-    _store_shell(folder, 97, [])
-    _store_shell(folder, 100, [24.0])
-    _store_shell(folder, 102, [26.495])
+    shells = {97: [], 100: [24.0], 102: [26.495]}
+    for step, magnitudes in shells.items():
+        _store_shell(folder, step, magnitudes)
     _store_curves(folder)
     result = fetch_diffsky.verify(CONFIG, folder, 14)
     assert result["faintest_i"] == pytest.approx(26.495, abs=1e-5)
     
-    # Raise the limit without replacing the stored shells.
+    # Raise the limit in the settings and in the records without replacing the stored rows.
     config = deepcopy(CONFIG)
     config.cuts.preselection_i = 27.0
+    for step, magnitudes in shells.items():
+        _store_shell(folder, step, magnitudes, record={"preselection_i": 27.0})
     with pytest.raises(
         ValueError,
         match=r"end at i = 26\.4950, 0\.5050 mag brighter than the acquisition limit"
@@ -992,6 +1155,50 @@ def test_verify_requires_a_complete_patch_to_reach_the_limit(tmp_path: Path) -> 
     subset = fetch_diffsky.verify(config, folder, 14, [100, 102])
     assert subset["shells"] == 2
     assert subset["faintest_i"] == result["faintest_i"]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"preselection_i": 26.0},
+        {"columns": ["gal_id", "lc_patch", "ra", "dec"]},
+        {"preselection_i": None, "columns": None},
+    ],
+)
+def test_verify_refuses_shells_fetched_with_other_settings(
+    tmp_path: Path,
+    record: dict[str, float | list[str] | None],
+) -> None:
+    """Verification refuses a patch, and a subset of it, whose records hold another limit or column list or lack both.
+
+    Arguments
+    ---------
+    record : dict[str, float | list[str] | None]
+        Acquisition settings of the records that differ from those of CONFIG. None leaves the key out.
+    """
+    folder = fetch_diffsky.diffsky_folder(tmp_path, CONFIG, 14)
+    shells = {97: [], 100: [24.0], 102: [26.495]}
+    for step, magnitudes in shells.items():
+        _store_shell(folder, step, magnitudes)
+    _store_curves(folder)
+    fetch_diffsky.verify(CONFIG, folder, 14)
+    
+    # The same rows pass their checksums, and only the records differ.
+    for step, magnitudes in shells.items():
+        _store_shell(folder, step, magnitudes, record=record)
+    path = folder / "shell_97.parquet"
+    with pytest.raises(ValueError) as error:
+        fetch_diffsky.verify(CONFIG, folder, 14)
+    assert str(error.value) == (
+        "Diffsky shell 97 was fetched with other settings than the present ones, "
+        f"or its record does not hold them: {path}. "
+        "Run python scripts/acquisition/fetch_diffsky.py --fetch."
+    )
+    with pytest.raises(
+        ValueError,
+        match="shell 102 was fetched with other settings",
+    ):
+        fetch_diffsky.verify(CONFIG, folder, 14, [102])
 
 
 def test_depth_statistics_counts_floor_halo_rows_and_the_bright_subset() -> None:

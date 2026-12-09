@@ -1,6 +1,6 @@
 """Acquire the Diffsky shells from the public server and verify the stored rows.
 
-The mock stores each shell of a sky patch as two files, one for the resolved haloes and one for the synthetic haloes. The script reads the needed columns of both and keeps the rows below the acquisition limit in the i band. Each shell becomes one Parquet file under raw/diffsky/<catalogue>/patch_<number>/ in the data root, with its checksum and source in manifest.json. A shell whose file already matches its recorded checksum is skipped, so an interrupted run can be restarted with the same command. Shells on the server are read three at a time, each in a process of its own. The server needs no account.
+The mock stores each shell of a sky patch as two files, one for the resolved haloes and one for the synthetic haloes. The script reads the needed columns of both and keeps the rows below the acquisition limit in the i band. Each shell becomes one Parquet file under raw/diffsky/<catalogue>/patch_<number>/ in the data root, with its checksum and source in manifest.json. A shell whose file already matches its recorded checksum, and whose record holds the present acquisition limit and columns, is skipped, so an interrupted run can be restarted with the same command. Shells on the server are read three at a time, each in a process of its own. The server needs no account.
 
 Run python scripts/acquisition/fetch_diffsky.py with --check, --fetch or --verify. Use --patch to select one patch, or omit it to process every configured patch in order. The fetch reads HDF5 shells and saves the filter transmission curves alongside the Parquet files. Verification uses the local copies.
 """
@@ -185,7 +185,7 @@ def extract_shell(
     Returns
     -------
     tuple[pandas.DataFrame, dict[str, Any]]
-        Selected galaxy rows with the is_synthetic flag and the step, resolved haloes first, and the shell's counts and depth statistics before the cut.
+        Selected galaxy rows with the is_synthetic flag and the step, resolved haloes first, and the details for the record of the shell: the catalogue, the patch, the acquisition limit and the columns it was read with, and its counts and depth statistics before the cut.
 
     Raises
     ------
@@ -218,6 +218,8 @@ def extract_shell(
     return selected, {
         "catalogue": config.diffsky.catalogue,
         "patch": patch,
+        "preselection_i": config.cuts.preselection_i,
+        "columns": list(config.diffsky.columns),
         "source_bytes": size,
         # The files carry no shell edges, so this is the range of the true redshifts of the rows.
         "z_range": [float(redshift.min()), float(redshift.max())] if len(table) else None,
@@ -232,6 +234,38 @@ def extract_shell(
         "bright_and_unmerged": int((table["lsst_i_unlensed"].lt(25.3) & ~merged).sum()),
         "depth": depth_statistics(table, DEPTH_CUT),
     }
+
+
+def fetched_with(
+    details: dict[str, Any],
+    config: SimpleNamespace,
+    patch: int,
+) -> bool:
+    """Tell whether the record of a shell names the present acquisition settings.
+
+    Arguments
+    ---------
+    details : dict[str, Any]
+        Details of the manifest record of a shell, as extract_shell returns them.
+    config : types.SimpleNamespace
+        Project settings with the catalogue name, the requested columns and the i-band cut in mag.
+    patch : int
+        Sky patch number of the folder that holds the shell.
+
+    Returns
+    -------
+    bool
+        True when the details hold the catalogue, the patch, the acquisition limit and the column list of the settings. Details that lack one of the four keys give False.
+    """
+    present = {
+        "catalogue": config.diffsky.catalogue,
+        "patch": patch,
+        "preselection_i": config.cuts.preselection_i,
+        "columns": list(config.diffsky.columns),
+    }
+    return all(
+        key in details and details[key] == value for key, value in present.items()
+    )
 
 
 def extract_with_retries(
@@ -664,7 +698,7 @@ def fetch(
     root: str | Path,
     patch: int,
 ) -> None:
-    """Extract the selected shells and curves, reusing verified outputs by default.
+    """Extract the selected shells and curves, reusing stored outputs by default.
 
     Arguments
     ---------
@@ -681,6 +715,10 @@ def fetch(
     ------
     ValueError
         One or more shells could not be stored, a stored shell fails its checksum, or an empty shell lies outside the highest redshifts. The stored shells are kept, so the same command continues the run.
+
+    Notes
+    -----
+    A stored shell is reused when its file matches its recorded checksum and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. A shell whose file matches its checksum but whose record names other settings, or none, is read again as a shell named by --refresh is.
     """
     location = args.location or config.diffsky.location
     steps, full = selected_steps(args.steps, config)
@@ -710,10 +748,16 @@ def fetch(
         )
         print(f"Transmission curves: {curves}", flush=True)
         
-        # Reuse the shells whose files match their recorded checksums.
+        # Reuse the shells whose files match their recorded checksums and were fetched with the present settings.
         for step in steps:
             output = folder / f"shell_{step}.parquet"
             saved = None if args.refresh else verified_entry(manifest, output)
+            if saved and not fetched_with(saved.get("details", {}), config, patch):
+                print(
+                    f"Step {step}: stored with other acquisition settings, or without a record of them; reading it again",
+                    flush=True,
+                )
+                saved = None
             if not saved:
                 pending.append(step)
                 continue
@@ -773,7 +817,7 @@ def verify(
     patch: int,
     steps: Iterable[int] | None = None,
 ) -> dict[str, int | float | list[int]]:
-    """Verify local Diffsky shells against their checksums, cuts and reference counts.
+    """Verify local Diffsky shells against their checksums, settings, cuts and reference counts.
 
     Arguments
     ---------
@@ -794,11 +838,11 @@ def verify(
     Raises
     ------
     ValueError
-        A shell or curves file is missing or fails a verification check.
+        A shell or curves file is missing or fails a verification check, or the record of a shell names other acquisition settings than the present ones or none.
 
     Notes
     -----
-    The check reads one shell at a time and makes no network requests. A patch holds whole haloes, and the satellites of a halo near its edge can lie beyond the edge. Rows outside the Flagship box are therefore counted and reported, and they do not fail the check.
+    The check reads one shell at a time and makes no network requests. A verified shell matches its recorded checksum, and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. This holds for a subset of the shells too. A patch holds whole haloes, and the satellites of a halo near its edge can lie beyond the edge. Rows outside the Flagship box are therefore counted and reported, and they do not fail the check.
     The faintest row of a complete patch must lie within LIMIT_REACH mag of the acquisition limit. A check of a subset of the shells omits this test.
     """
     full = steps is None
@@ -823,6 +867,10 @@ def verify(
             raise ValueError(
                 f"Diffsky shell {step} has no manifest record or differs from its "
                 f"recorded checksum: {path}"
+            )
+        if not fetched_with(entry.get("details", {}), config, patch):
+            raise ValueError(
+                f"Diffsky shell {step} was fetched with other settings than the present ones, or its record does not hold them: {path}. Run python scripts/acquisition/fetch_diffsky.py --fetch."
             )
         shell = pq.ParquetFile(path)
         missing = required - set(shell.schema_arrow.names)
@@ -965,7 +1013,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--refresh",
         action="store_true",
-        help="With --fetch: read the shells again even if their checksums match",
+        help="With --fetch: read the shells again even if their checksums match "
+        "and their records hold the present acquisition limit and columns",
     )
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument(
