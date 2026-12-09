@@ -24,6 +24,7 @@ from manifoldcloud.core.sampling import uniform_from_id
 
 FLAGSHIP_COLUMNS = (
     "galaxy_id",
+    "halo_id",
     "random_index",
     "true_redshift_gal",
     "observed_redshift_gal",
@@ -128,6 +129,7 @@ def raw_files(tmp_path: Path) -> dict[str, Path]:
     flagship = pa.table(
         {
             "galaxy_id": [101, 102, 103, 104],
+            "halo_id": [1, 2, 3, 4],
             "random_index": pa.array([0.0, 0.0099, 0.01, 0.5], type=pa.float32()),
             "true_redshift_gal": pa.nulls(4, type=pa.float32()),
             "observed_redshift_gal": pa.nulls(4, type=pa.float32()),
@@ -175,11 +177,11 @@ def test_uniform_from_id_matches_known_hashes() -> None:
     )
 
 
-def test_flagship_sample_preserves_order_and_drops_comments(
+def test_flagship_sample_sorts_rows_and_drops_comments(
     tmp_path: Path,
     raw_files: dict[str, Path],
 ) -> None:
-    """Flagship sampling preserves row order and drops source comments.
+    """Flagship sampling returns rows stored in identifier order as they are and drops source comments.
 
     Arguments
     ---------
@@ -198,6 +200,35 @@ def test_flagship_sample_preserves_order_and_drops_comments(
     output = tmp_path / "sample" / sample.FLAGSHIP_NAME
     assert b"comments" not in pq.read_schema(output).metadata
     assert b"someone@example.org" not in output.read_bytes()
+
+
+def test_flagship_sample_does_not_depend_on_the_order_of_the_raw_rows(
+    tmp_path: Path,
+    raw_files: dict[str, Path],
+) -> None:
+    """A raw Flagship 2 file and a copy with its rows reversed give the same sample, in ascending order of halo_id and then galaxy_id.
+
+    Arguments
+    ---------
+    raw_files : dict[str, pathlib.Path]
+        Fabricated raw catalogue paths, of which the Flagship file supplies the columns.
+    """
+    raw = pq.read_table(raw_files["flagship"])
+    raw = raw.set_column(0, "galaxy_id", pa.array([0, 1, 0, 0]))
+    raw = raw.set_column(1, "halo_id", pa.array([5, 3, 3, 1]))
+    forward = _store(tmp_path / "forward", "flagship.parquet", raw)
+    backward = _store(tmp_path / "backward", "flagship.parquet", raw.take([3, 2, 1, 0]))
+    assert forward.read_bytes() != backward.read_bytes()
+    first = sample.sample_flagship(forward, 1.0)
+    second = sample.sample_flagship(backward, 1.0)
+    assert first.equals(second)
+    assert first.schema.equals(raw.schema.remove_metadata(), check_metadata=True)
+    assert first["halo_id"].to_pylist() == [1, 3, 3, 5]
+    assert first["galaxy_id"].to_pylist() == [0, 0, 1, 0]
+    
+    # Whole rows move with their identifiers.
+    assert first["random_index"].to_pylist() == pytest.approx([0.5, 0.01, 0.0099, 0.0])
+    assert sample.sample_flagship(backward, 0.01)["halo_id"].to_pylist() == [3, 5]
 
 
 def test_diffsky_sample_preserves_order_and_columns(
@@ -424,6 +455,7 @@ def test_record_holds_the_settings_and_the_raw_checksums(
         "columns": list(FLAGSHIP_COLUMNS),
         "preselection_i": 26.5,
         "patches": [3],
+        "row_order": "halo_id, galaxy_id",
     }
     assert details["raw_sha256"] == {
         "../raw/flagship2/patch_3/flagship.parquet": sha256(raw_files["flagship"]),
@@ -449,6 +481,36 @@ def test_record_holds_the_settings_and_the_raw_checksums(
             b"sample_fraction",
             b"source_rows",
         }
+
+
+def test_verify_rejects_a_flagship_sample_without_a_recorded_row_order(
+    tmp_path: Path,
+    raw_files: dict[str, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A Flagship 2 sample whose record holds no row order, as one made in file order, fails the verification, and the Diffsky sample still passes.
+
+    Arguments
+    ---------
+    raw_files : dict[str, pathlib.Path]
+        Fabricated raw catalogue paths used to create the sample.
+    """
+    sample.make(CONFIG, tmp_path, 0.6, "test")
+    path = tmp_path / "sample" / "manifest.json"
+    manifest = load_manifest(path)
+    files = manifest["files"]
+    del files[sample.FLAGSHIP_NAME]["details"]["settings"]["row_order"]
+    assert "row_order" not in files[sample.DIFFSKY_NAME]["details"]["settings"]
+    write_json(path, manifest)
+    capsys.readouterr()
+    assert sample.verify(CONFIG, tmp_path) is False
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == (
+        f"{sample.FLAGSHIP_NAME}: made with other settings than the present ones. "
+        "Run python scripts/acquisition/sample.py --make"
+    )
+    assert lines[1].startswith(f"{sample.DIFFSKY_NAME}: ")
+    assert lines[1].endswith("rows verified")
 
 
 @pytest.mark.parametrize(

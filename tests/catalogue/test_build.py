@@ -187,7 +187,7 @@ def test_raw_paths_and_rows_follow_patch_then_shell_order(tmp_path: Path) -> Non
             _store_raw(
                 flagship / patch_name,
                 "flagship.parquet",
-                pd.DataFrame({"row": [patch]}),
+                pd.DataFrame({"row": [patch], "halo_id": [patch], "galaxy_id": [0]}),
             )
         )
         for step in (97, 487):
@@ -217,6 +217,77 @@ def test_raw_paths_and_rows_follow_patch_then_shell_order(tmp_path: Path) -> Non
     assert read_raw("flagship", tmp_path, config, patch=13)["row"].tolist() == [13]
     assert read_raw("diffsky", tmp_path, config, patch=13)["row"].tolist() == [
         13097, 13487,
+    ]
+
+
+def test_flagship_rows_are_read_and_built_in_identifier_order(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+) -> None:
+    """A raw Flagship 2 file and a copy with its rows reversed give the same raw table and combined files with the same SHA-256, and Diffsky rows keep their file order.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    """
+    config, (flagship, diffsky) = raw_files
+    folder = flagship_folder(tmp_path, config, 14)
+    rows = pd.concat([flagship] * 3, ignore_index=True).assign(
+        halo_id=[5, 3, 3, 9, 1, 7],
+        galaxy_id=[0, 1, 0, 0, 0, 0],
+        true_redshift_gal=[0.31, 0.32, 0.33, 0.34, 0.35, 0.36],
+    )
+    path = _store_raw(folder, "flagship.parquet", rows, config)
+    stored = sha256(path)
+    first = read_raw("flagship", tmp_path, config)
+    assert first.index.tolist() == list(range(6))
+    assert first["halo_id"].tolist() == [1, 3, 3, 5, 7, 9]
+    assert first["galaxy_id"].tolist() == [0, 0, 1, 0, 0, 0]
+    assert first["true_redshift_gal"].tolist() == [0.35, 0.33, 0.32, 0.31, 0.36, 0.34]
+    build.build_catalogue("flagship", tmp_path, config, command="test order")
+    combined = build.catalogue_path(tmp_path, "flagship")
+    digest = sha256(combined)
+    built = build.read_catalogue(combined, ["id", "halo_id", "galaxy_id"])
+    assert built["id"].tolist() == list(range(6))
+    assert built["halo_id"].tolist() == [1, 3, 3, 5, 7, 9]
+    
+    # The same rows in the reverse order are another raw file and the same catalogue.
+    _store_raw(folder, "flagship.parquet", rows.iloc[::-1], config)
+    assert sha256(path) != stored
+    pd.testing.assert_frame_equal(read_raw("flagship", tmp_path, config), first)
+    build.build_catalogue("flagship", tmp_path, config, command="test order")
+    assert sha256(combined) == digest
+    
+    # Diffsky rows stay as their files hold them, shell after shell.
+    shell = diffsky.assign(gal_id=[9, 2], step=97)
+    _store_raw(diffsky_folder(tmp_path, config, 14), "shell_97.parquet", shell, config)
+    assert read_raw("diffsky", tmp_path, config)["gal_id"].tolist() == [9, 2, 2**60]
+
+
+def test_flagship_patches_stay_in_settings_order_and_are_sorted_within(
+    tmp_path: Path,
+    two_patch_files: SimpleNamespace,
+) -> None:
+    """With two patches the Flagship 2 rows keep the patch order of the settings, and each patch is sorted within itself.
+
+    Arguments
+    ---------
+    two_patch_files : SimpleNamespace
+        Settings for two patches of fabricated raw files.
+    """
+    config = two_patch_files
+    expected = [41, 2**60, 43, 2**60 + 1]
+    assert read_raw("flagship", tmp_path, config)["halo_id"].tolist() == expected
+    for patch in config.diffsky.patches:
+        path = raw_paths("flagship", tmp_path, config, patch=patch)[0]
+        _store_raw(path.parent, path.name, pd.read_parquet(path).iloc[::-1], config)
+    table = read_raw("flagship", tmp_path, config)
+    assert table["halo_id"].tolist() == expected
+    assert table.index.tolist() == [0, 1, 2, 3]
+    assert read_raw("flagship", tmp_path, config, patch=13)["halo_id"].tolist() == [
+        43,
+        2**60 + 1,
     ]
 
 
@@ -322,6 +393,10 @@ def test_cli_builds_both_catalogues_with_reproducible_digests(
         assert attrs["rows"] == len(original)
         assert attrs["size_rule"] == "flux_weighted_quadrature"
         assert json.loads(attrs["patch_order"]) == [14]
+        orders = {"flagship": "halo_id, galaxy_id", "diffsky": "file"}
+        assert attrs["row_order"] == orders[name]
+        keys = list(build.preparation_attributes(name, config))
+        assert keys[keys.index("patch_order") + 1] == "row_order"
         assert json.loads(attrs["seeds"]) == {
             "14": getattr(config.seeds.patch_14, f"noise_{name}"),
         }
@@ -705,6 +780,51 @@ def test_check_refuses_changed_or_unrecorded_raw_checksums(
     write_json(manifest_path, manifest)
     with pytest.raises(ValueError, match="other checksums"):
         build.check_catalogue("diffsky", tmp_path, config)
+
+
+@pytest.mark.parametrize(
+    "name, order",
+    [("flagship", "halo_id, galaxy_id"), ("diffsky", "file")],
+)
+def test_check_refuses_a_catalogue_without_its_recorded_row_order(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+    name: str,
+    order: str,
+) -> None:
+    """A combined catalogue whose record holds no row order, or another one, is refused with row_order named.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    name : str
+        Catalogue key, flagship or diffsky.
+    order : str
+        Row order that the build records for the catalogue.
+    """
+    config, _ = raw_files
+    build.build_catalogue(name, tmp_path, config, command="test row order")
+    path = build.catalogue_path(tmp_path, name)
+    assert build.check_catalogue(name, tmp_path, config) == path
+    manifest_path = path.with_name("manifest.json")
+    manifest = load_manifest(manifest_path)
+    details = manifest["files"][path.name]["details"]
+    assert details["row_order"] == order
+    
+    # A catalogue built before the order was recorded holds none.
+    for value in ("file" if name == "flagship" else "gal_id", None):
+        if value is None:
+            del details["row_order"]
+        else:
+            details["row_order"] = value
+        write_json(manifest_path, manifest)
+        with pytest.raises(ValueError) as error:
+            build.check_catalogue(name, tmp_path, config)
+        assert str(error.value) == (
+            "The combined catalogue was built with other settings (row_order): "
+            f"{path}. Run python scripts/catalogue/build.py."
+        )
 
 
 @pytest.mark.parametrize(

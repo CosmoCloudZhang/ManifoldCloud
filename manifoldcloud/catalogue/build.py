@@ -17,7 +17,7 @@ import pandas as pd
 from photerr import LsstErrorModel
 
 from manifoldcloud.acquisition.fetch_flagship import check_footprint
-from manifoldcloud.acquisition.flagship import flagship_box
+from manifoldcloud.acquisition.flagship import IDENTIFIERS, flagship_box
 from manifoldcloud.acquisition.status import check_raw_settings
 from manifoldcloud.catalogue.harmonise import (
     BANDS,
@@ -215,11 +215,12 @@ def preparation_attributes(
     Returns
     -------
     dict[str, Any]
-        Catalogue key, acquisition settings, size rule, conversion settings, noise model, patch order, seeds, batch size, seeing in arcseconds, gold selection limits, source limits, coefficients and area in square degrees, in the order in which they are stored.
+        Catalogue key, acquisition settings, size rule, conversion settings, noise model, patch order, row order, seeds, batch size, seeing in arcseconds, gold selection limits, source limits, coefficients and area in square degrees, in the order in which they are stored.
 
     Notes
     -----
     The build stores these values with the catalogue. A later command compares them with the present settings to tell whether a stored catalogue still belongs to them.
+    The row order is the string halo_id, galaxy_id for Flagship 2, whose rows are sorted by those identifiers within each patch, and the string file for Diffsky, whose rows keep the order of their files. A catalogue built in another order, or before the order was recorded, is therefore refused.
     """
     model = make_noise_model() if model is None else model
     patches = list(config.diffsky.patches)
@@ -262,6 +263,7 @@ def preparation_attributes(
             "renameDict": {band: f"mag_{band}" for band in BANDS},
         },
         "patch_order": patches,
+        "row_order": ", ".join(IDENTIFIERS) if name == "flagship" else "file",
         "seeds": {
             str(patch): getattr(getattr(config.seeds, f"patch_{patch}"), seed_name)
             for patch in patches

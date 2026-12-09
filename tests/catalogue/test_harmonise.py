@@ -7,7 +7,9 @@ import pandas as pd
 import pytest
 from astropy.cosmology import FlatLambdaCDM
 
+from manifoldcloud.acquisition.flagship import IDENTIFIERS
 from manifoldcloud.catalogue.harmonise import (
+    PROVIDER_IDS,
     harmonise,
     harmonise_diffsky,
     harmonise_flagship,
@@ -19,6 +21,13 @@ from tests.catalogue.helpers import SCHEMA_FIELDS
 
 CONFIG = load()
 COSMOLOGY = FlatLambdaCDM(H0=CONFIG.diffsky.h0, Om0=CONFIG.diffsky.omega_m)
+
+
+def test_flagship_identifiers_come_from_the_acquisition_package() -> None:
+    """The Flagship 2 identifiers of the catalogue package are the pair that the acquisition package defines, halo_id first."""
+    assert PROVIDER_IDS["flagship"] is IDENTIFIERS
+    assert IDENTIFIERS == ("halo_id", "galaxy_id")
+    assert PROVIDER_IDS["diffsky"] == ("gal_id",)
 
 
 @pytest.mark.parametrize(

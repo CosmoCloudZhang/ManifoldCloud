@@ -10,6 +10,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
+from manifoldcloud.acquisition.flagship import IDENTIFIERS
 from manifoldcloud.catalogue.sizes import (
     bulge_flux_fraction,
     combine_axes,
@@ -21,7 +22,7 @@ from manifoldcloud.core.sampling import uniform_from_id
 CATALOGUES = ("flagship", "diffsky")
 BANDS = tuple("ugrizy")
 MAG_COLUMNS = [f"mag_{band}" for band in BANDS]
-PROVIDER_IDS = {"flagship": ("halo_id", "galaxy_id"), "diffsky": ("gal_id",)}
+PROVIDER_IDS = {"flagship": IDENTIFIERS, "diffsky": ("gal_id",)}
 _COMMON_COLUMNS = {
     "ra": np.float64,
     "dec": np.float64,
@@ -138,12 +139,16 @@ def read_raw(
     Returns
     -------
     pandas.DataFrame
-        Raw columns in source row order, with patches in settings order and Diffsky shells in ascending step order within each patch.
+        Raw columns with a new index from zero and patches in settings order. The Flagship 2 rows of each patch are in ascending order of halo_id and then galaxy_id, the columns of PROVIDER_IDS. The Diffsky rows keep the order of their files, with the shells in ascending step order within each patch.
 
     Raises
     ------
     ValueError
         The catalogue name is unknown, the patch is absent from the settings or a raw file fails checksum verification.
+
+    Notes
+    -----
+    The Flagship 2 data query names no order, and the noise of a patch is drawn in row order with one generator, so the photometry would depend on the order in which CosmoHub returned the rows. Each patch is therefore sorted within itself by its identifiers, with a stable sort, before anything is drawn. Diffsky is read in the order of its files, which no service decides.
     """
     paths = raw_paths(name, root, config, patch)
     for path in paths:
@@ -151,9 +156,18 @@ def read_raw(
             raise ValueError(
                 f"Unverified raw file: {path}. Run python scripts/acquisition/status.py."
             )
-    if name == "flagship" and len(paths) == 1:
-        return pd.read_parquet(paths[0])
-    return pd.concat([pd.read_parquet(path) for path in paths], ignore_index=True)
+    if name != "flagship":
+        return pd.concat([pd.read_parquet(path) for path in paths], ignore_index=True)
+    
+    # Sort each patch within itself. The last key of a lexical sort is the first identifier.
+    tables = []
+    for path in paths:
+        table = pd.read_parquet(path)
+        keys = [table[column].to_numpy() for column in reversed(PROVIDER_IDS[name])]
+        tables.append(table.iloc[np.lexsort(keys)])
+    if len(tables) == 1:
+        return tables[0].reset_index(drop=True)
+    return pd.concat(tables, ignore_index=True)
 
 
 def _frame(

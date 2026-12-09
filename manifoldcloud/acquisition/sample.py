@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
+from manifoldcloud.acquisition.flagship import IDENTIFIERS
 from manifoldcloud.acquisition.status import check_raw_settings
 from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.provenance import (
@@ -102,7 +103,11 @@ def sample_flagship(path: str | Path, fraction: float) -> pa.Table:
     Returns
     -------
     pyarrow.Table
-        Selected galaxies in input row and column order, with the original column types and no schema metadata.
+        Selected galaxies in ascending order of halo_id and then galaxy_id and in input column order, with the original column types and no schema metadata.
+
+    Notes
+    -----
+    The data query names no order, so the rows are put in the order in which the build reads them, by the columns of IDENTIFIERS with a stable sort. The sample then does not depend on the order in which CosmoHub returned the rows.
     """
     with pq.ParquetFile(path) as source:
         schema = source.schema_arrow.remove_metadata()
@@ -110,7 +115,11 @@ def sample_flagship(path: str | Path, fraction: float) -> pa.Table:
             batch.filter(_selected(batch, "random_index", fraction))
             for batch in source.iter_batches(batch_size=500_000, columns=schema.names)
         ]
-    return pa.Table.from_batches(batches, schema=schema)
+    table = pa.Table.from_batches(batches, schema=schema)
+    
+    # The last key of a lexical sort is the first identifier.
+    keys = [table[column].to_numpy() for column in reversed(IDENTIFIERS)]
+    return table.take(np.lexsort(keys))
 
 
 def sample_diffsky(
@@ -208,7 +217,7 @@ def _sample_settings(config: SimpleNamespace) -> tuple[dict[str, Any], dict[str,
     Returns
     -------
     tuple[dict[str, Any], dict[str, Any]]
-        Settings of the Flagship 2 sample, with catalogue, table, columns, preselection_i and patches, and of the Diffsky sample, with catalogue, columns, preselection_i, patches and steps. Sequences are lists, as a manifest stores them.
+        Settings of the Flagship 2 sample, with catalogue, table, columns, preselection_i, patches and row_order, and of the Diffsky sample, with catalogue, columns, preselection_i, patches and steps. Sequences are lists, as a manifest stores them. The row order is the string halo_id, galaxy_id, as the record of the combined Flagship 2 catalogue holds it.
     """
     limit = config.cuts.preselection_i
     patches = list(config.diffsky.patches)
@@ -218,6 +227,7 @@ def _sample_settings(config: SimpleNamespace) -> tuple[dict[str, Any], dict[str,
         "columns": list(config.flagship.columns),
         "preselection_i": limit,
         "patches": patches,
+        "row_order": ", ".join(IDENTIFIERS),
     }
     diffsky = {
         "catalogue": config.diffsky.catalogue,
