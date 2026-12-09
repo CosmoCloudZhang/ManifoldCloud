@@ -9,6 +9,7 @@ import h5py
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.figure import Figure
 from speclite.filters import load_filters
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
@@ -156,6 +157,38 @@ def test_catalogue_summary_reports_gold_and_shear_check(catalogue_file: Path) ->
     histogram = gold["histograms"]["shape_noise"]
     assert histogram["edges"][-1] > 0.26
     assert sum(histogram["counts"]) == 2
+
+
+def test_catalogue_summary_refuses_a_stored_gold_flag_of_other_cuts(
+    tmp_path: Path,
+    catalogue_file: Path,
+) -> None:
+    """The summary refuses a file whose stored gold flag differs from the cuts of the present settings in any row.
+
+    Arguments
+    ---------
+    catalogue_file : Path
+        Fabricated HDF5 catalogue whose gold flags follow the default cuts.
+    """
+    config = load()
+    summarise_catalogue(catalogue_file, area_deg2=2, config=config)
+    table = read_catalogue(catalogue_file)
+    
+    # Flip the stored flag of the third row, which fails the signal-to-noise cut.
+    table.loc[2, "gold"] = True
+    flipped = tmp_path / "flipped.hdf5"
+    write_catalogue(flipped, table, {})
+    with pytest.raises(ValueError) as error:
+        summarise_catalogue(flipped, area_deg2=2, config=config)
+    assert str(error.value) == (
+        "The stored gold flag differs from the cuts of the present settings in 1 rows: "
+        f"{flipped}. Run python scripts/catalogue/build.py."
+    )
+    
+    # The untouched file is refused once the settings ask for a larger size ratio.
+    config.selection.resolution_min = 3.0
+    with pytest.raises(ValueError, match="present settings in 2 rows"):
+        summarise_catalogue(catalogue_file, area_deg2=2, config=config)
 
 
 def test_catalogue_summary_allows_empty_catalogue(
@@ -401,9 +434,10 @@ def test_reference_redshift_distribution_integrates_to_ten() -> None:
 
 @pytest.fixture
 def validation_config(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Use the reverse patch order to exercise the CLI's settings order."""
+    """Use the reverse patch order to exercise the CLI's settings order, and the limit behind the stored gold flags."""
     config = load()
     config.diffsky.patches = [13, 14]
+    config.selection.resolution_min = 0.5
     monkeypatch.setattr(validate, "load", lambda: config)
     return config
 
@@ -413,7 +447,7 @@ def validation_root(
     comparison_files: dict[str, Path],
     validation_config: SimpleNamespace,
 ) -> Path:
-    """Add raw manifests with depth evidence and the first patch's filter curves.
+    """Add raw manifests with depth evidence and the filter curves of every patch.
 
     Arguments
     ---------
@@ -463,15 +497,15 @@ def validation_root(
             },
         )
     
-    # Only the first patch supplies curves for the default comparison.
-    source = diffsky_folder(root, config, config.diffsky.patches[0])
-    curve_file = source / f"diffsky_{config.diffsky.catalogue}_transmission_curves.hdf5"
-    with h5py.File(curve_file, "w") as handle:
-        for reference in load_filters("lsst2023-*"):
-            band = reference.meta["band_name"]
-            group = handle.create_group(f"lsst_{band}")
-            group["wave"] = reference.wavelength
-            group["transmission"] = reference.response
+    # Every patch supplies its own curves for the default comparison.
+    name = f"diffsky_{config.diffsky.catalogue}_transmission_curves.hdf5"
+    for patch in config.diffsky.patches:
+        with h5py.File(diffsky_folder(root, config, patch) / name, "w") as handle:
+            for reference in load_filters("lsst2023-*"):
+                band = reference.meta["band_name"]
+                group = handle.create_group(f"lsst_{band}")
+                group["wave"] = reference.wavelength
+                group["transmission"] = reference.response
     return root
 
 
@@ -664,7 +698,7 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
             assert data["density"] == pytest.approx(data["rows"] / area_arcmin2)
             assert set(data) == {"rows", "density", "mean_redshift", "median_redshift"}
     non_synthetic = result["sensitivity"]["diffsky_without_synthetic"]
-    assert non_synthetic["density"] == pytest.approx(2 / area_arcmin2)
+    assert non_synthetic["density"] == pytest.approx(1 / area_arcmin2)
     for name, data in result["reference"]["catalogues"].items():
         assert data["effective_density"] == pytest.approx(
             0.8 * shear_rows[name] / area_arcmin2
@@ -690,7 +724,7 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
                 "gold_rows_below_0_3": below,
             })
     
-    # The report records both depth manifests and the first patch's curves.
+    # The report records both depth manifests and the curves of both patches.
     entry = verified_entry(summary.with_name("manifest.json"), summary)
     assert entry is not None
     sources = [(summary.parent / path).resolve() for path in entry["source"]]
@@ -698,10 +732,11 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
     second = diffsky_folder(validation_root, validation_config, 14)
     release = validation_config.diffsky.catalogue
     curve_name = f"diffsky_{release}_transmission_curves.hdf5"
-    assert sources[-3:] == [
+    assert sources[-4:] == [
         first / "manifest.json",
         second / "manifest.json",
         first / curve_name,
+        second / curve_name,
     ]
     
     # The CLI publishes ten verified figures, including the gold stage.
@@ -733,7 +768,7 @@ def test_main_reports_a_failed_depth_shell_and_accepts_explicit_curves(
     validation_config: SimpleNamespace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A failed shell still leaves the depth evidence and curve comparison.
+    """A failed shell prints the depth evidence and leaves no summary, and explicit curves are compared and recorded once the depth check passes.
 
     Arguments
     ---------
@@ -749,11 +784,12 @@ def test_main_reports_a_failed_depth_shell_and_accepts_explicit_curves(
         override
     )
     manifest = diffsky_folder(validation_root, config, 14) / "manifest.json"
-    records = json.loads(manifest.read_text(encoding="utf-8"))
+    passing = manifest.read_text(encoding="utf-8")
+    records = json.loads(passing)
     records["files"]["shell_392.parquet"].update(_depth_entry(24.0, 1000, 29))
     manifest.write_text(json.dumps(records), encoding="utf-8")
     
-    # Keep the evidence for both patches even when the command reports a failure.
+    # Print the evidence for both patches when the command reports a failure.
     outputs = tmp_path / "outputs"
     argv = [
         "--data-root",
@@ -775,8 +811,14 @@ def test_main_reports_a_failed_depth_shell_and_accepts_explicit_curves(
     assert all("'status': 'passed'" in line for line in lines[:3])
     assert "'patch': 14, 'step': 392, 'status': 'failed'" in lines[4]
     summary = outputs / "tables" / "data_validation_summary.json"
+    assert not summary.exists()
+    assert not [path for path in outputs.rglob("*") if path.is_file()]
+    
+    # With the passing evidence the same command writes the summary and records the supplied curves.
+    manifest.write_text(passing, encoding="utf-8")
+    validate.main(argv, outputs=outputs)
     result = json.loads(summary.read_text(encoding="utf-8"))
-    assert not result["diffsky_depth"]["passed"]
+    assert result["diffsky_depth"]["passed"]
     assert all(band["match"] for band in result["diffsky_filter_curves"].values())
     entry = verified_entry(summary.with_name("manifest.json"), summary)
     assert entry is not None
@@ -820,6 +862,276 @@ def test_main_leaves_the_depth_check_out_for_another_build(
     result = json.loads(summary.read_text(encoding="utf-8"))
     assert result["diffsky_depth"] == {"passed": True, "rows": []}
     assert all(band["match"] for band in result["diffsky_filter_curves"].values())
+
+
+def test_main_compares_the_curves_of_every_patch(
+    tmp_path: Path,
+    validation_root: Path,
+    validation_config: SimpleNamespace,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Curves of the second patch that differ from the reference fail the validation, and a good file named by --curve-file is compared alone.
+
+    Arguments
+    ---------
+    validation_root : Path
+        Root containing the fabricated catalogues and Diffsky fixtures.
+    validation_config : SimpleNamespace
+        Settings for the local validation CLI, with patch 13 before patch 14.
+    """
+    config = validation_config
+    name = f"diffsky_{config.diffsky.catalogue}_transmission_curves.hdf5"
+    first, second = (
+        diffsky_folder(validation_root, config, patch) / name
+        for patch in config.diffsky.patches
+    )
+    with h5py.File(second, "r+") as handle:
+        handle["lsst_r/transmission"][100] += 0.01
+    outputs = tmp_path / "outputs"
+    argv = ["--data-root", str(validation_root), "--catalogue", "diffsky"]
+    with pytest.raises(SystemExit) as failure:
+        validate.main(argv, outputs=outputs)
+    assert failure.value.code == 1
+    assert "Diffsky r filter differs from lsst2023" in capsys.readouterr().err
+    assert not [path for path in outputs.rglob("*") if path.is_file()]
+    
+    # The good curves of the first patch, named explicitly, are the only ones compared.
+    validate.main([*argv, "--curve-file", str(first)], outputs=outputs)
+    summary = outputs / "tables" / "data_validation_summary.json"
+    result = json.loads(summary.read_text(encoding="utf-8"))
+    assert all(band["match"] for band in result["diffsky_filter_curves"].values())
+    entry = verified_entry(summary.with_name("manifest.json"), summary)
+    sources = [(summary.parent / path).resolve() for path in entry["source"]]
+    assert sources[-3:] == [
+        first.with_name("manifest.json"),
+        second.with_name("manifest.json"),
+        first,
+    ]
+    
+    # Without the curves of the second patch the default comparison fails as well.
+    second.unlink()
+    with pytest.raises(SystemExit) as failure:
+        validate.main(argv, outputs=tmp_path / "other_outputs")
+    assert failure.value.code == 1
+    assert not (tmp_path / "other_outputs" / "tables").exists()
+
+
+def test_main_writes_nothing_until_the_depth_check_has_passed(
+    tmp_path: Path,
+    validation_root: Path,
+    validation_config: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failed depth check draws nothing and creates no folder, a figure that cannot be rendered leaves no summary, no figure and no temporary file, and both keep earlier outputs as they were.
+
+    Arguments
+    ---------
+    validation_root : Path
+        Root containing the fabricated catalogues and Diffsky fixtures.
+    validation_config : SimpleNamespace
+        Settings for the local validation CLI.
+    """
+    monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path / "matplotlib"))
+    drawn = []
+    
+    def draw_comparison(stages: object, config: SimpleNamespace) -> dict[str, Figure]:
+        """Record the call and stand in for the comparison figures with two empty ones.
+
+        Arguments
+        ---------
+        stages : object
+            Comparison tables, which the stub does not use.
+        config : SimpleNamespace
+            Settings of the command.
+
+        Returns
+        -------
+        dict[str, Figure]
+            Two empty figures keyed by the names of real ones.
+        """
+        drawn.append("comparison")
+        return {"mismatch": Figure(), "gold_numbers": Figure()}
+    
+    def draw_reference(paths: object, config: SimpleNamespace) -> Figure:
+        """Record the call and stand in for the reference figure with an empty one.
+
+        Arguments
+        ---------
+        paths : object
+            Combined catalogue paths, which the stub does not use.
+        config : SimpleNamespace
+            Settings of the command.
+
+        Returns
+        -------
+        Figure
+            An empty figure.
+        """
+        drawn.append("reference")
+        return Figure()
+    
+    monkeypatch.setattr(validate, "plot_comparison", draw_comparison)
+    monkeypatch.setattr(validate, "plot_redshift_reference", draw_reference)
+    manifest = diffsky_folder(validation_root, validation_config, 14) / "manifest.json"
+    passing = manifest.read_text(encoding="utf-8")
+    records = json.loads(passing)
+    records["files"]["shell_392.parquet"].update(_depth_entry(24.0, 1000, 29))
+    failing = json.dumps(records)
+    outputs = tmp_path / "outputs"
+    argv = ["--data-root", str(validation_root)]
+    
+    def files() -> dict[Path, bytes]:
+        """Read every file under the output folder.
+
+        Returns
+        -------
+        dict[Path, bytes]
+            Contents keyed by path.
+        """
+        return {
+            path: path.read_bytes() for path in outputs.rglob("*") if path.is_file()
+        }
+    
+    # The depth check is judged once its rows are printed: nothing is drawn and no folder is made.
+    manifest.write_text(failing, encoding="utf-8")
+    with pytest.raises(SystemExit) as failure:
+        validate.main(argv, outputs=outputs)
+    assert failure.value.code == 1
+    messages = capsys.readouterr()
+    assert "Diffsky depth evidence did not meet the reference checks" in messages.err
+    assert "'patch': 14, 'step': 392, 'status': 'failed'" in messages.out
+    assert "vs speclite lsst2023" not in messages.out
+    assert drawn == []
+    assert not outputs.exists()
+    
+    # A passing run publishes the three figures, the summary and their records.
+    manifest.write_text(passing, encoding="utf-8")
+    validate.main(argv, outputs=outputs)
+    assert drawn == ["comparison", "reference"]
+    lines = capsys.readouterr().out.splitlines()
+    depth = [number for number, line in enumerate(lines) if "Diffsky depth:" in line]
+    curves = [number for number, line in enumerate(lines) if "vs speclite" in line]
+    assert len(depth) == 6 and len(curves) == 6 and max(depth) < min(curves)
+    earlier = files()
+    assert {path.relative_to(outputs).as_posix() for path in earlier} == {
+        "tables/data_validation_summary.json",
+        "tables/manifest.json",
+        "figures/data_validation/mismatch.pdf",
+        "figures/data_validation/gold_numbers.pdf",
+        "figures/data_validation/gold_shear_reference.pdf",
+        "figures/data_validation/manifest.json",
+    }
+    
+    # A later failed depth check keeps the earlier files and leaves no temporary file.
+    manifest.write_text(failing, encoding="utf-8")
+    with pytest.raises(SystemExit) as failure:
+        validate.main(argv, outputs=outputs)
+    assert failure.value.code == 1
+    assert files() == earlier
+    assert drawn == ["comparison", "reference"]
+    
+    # A figure that cannot be rendered also publishes nothing.
+    manifest.write_text(passing, encoding="utf-8")
+    calls = []
+    
+    def refuse_the_second(figure: Figure, destination: Path) -> None:
+        """Write the first figure and fail at the second.
+
+        Arguments
+        ---------
+        figure : matplotlib.figure.Figure
+            Figure that the command renders.
+        destination : Path
+            Temporary PDF file.
+
+        Raises
+        ------
+        OSError
+            The call is the second one.
+        """
+        calls.append(destination)
+        if len(calls) == 2:
+            raise OSError("No space left on device")
+        destination.write_bytes(b"%PDF other bytes")
+    
+    monkeypatch.setattr(validate, "save_pdf", refuse_the_second)
+    with pytest.raises(SystemExit) as failure:
+        validate.main(argv, outputs=outputs)
+    assert failure.value.code == 1
+    assert "No space left on device" in capsys.readouterr().err
+    assert len(calls) == 2
+    assert files() == earlier
+
+
+def test_main_refuses_one_catalogue_in_a_folder_that_holds_a_comparison(
+    tmp_path: Path,
+    validation_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A validation of one catalogue stops, before it reads a catalogue, at a folder with the summary or a figure of a comparison, and writes its summary into an empty folder.
+
+    Arguments
+    ---------
+    validation_root : Path
+        Root containing the fabricated catalogues and Diffsky fixtures.
+    """
+    read = validate.check_catalogue
+    reads = []
+    
+    def record_read(name: str, root: Path, config: SimpleNamespace) -> Path:
+        """Record that the command reached the combined catalogues.
+
+        Arguments
+        ---------
+        name : str
+            Catalogue key, flagship or diffsky.
+        root : Path
+            Data root containing the combined catalogue.
+        config : SimpleNamespace
+            Settings of the command.
+
+        Returns
+        -------
+        Path
+            Path of the checked combined catalogue.
+        """
+        reads.append(name)
+        return read(name, root, config)
+    
+    monkeypatch.setattr(validate, "check_catalogue", record_read)
+    with_summary, with_figure, empty = (
+        tmp_path / name for name in ("with_summary", "with_figure", "empty")
+    )
+    report = with_summary / "tables" / "data_validation_summary.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(json.dumps({"catalogues": {}, "comparison": {}}))
+    figure = with_figure / "figures" / "data_validation" / "mismatch.pdf"
+    figure.parent.mkdir(parents=True)
+    figure.write_bytes(b"%PDF")
+    argv = ["--data-root", str(validation_root), "--catalogue", "flagship"]
+    for folder in (with_summary, with_figure):
+        before = {path: path.read_bytes() for path in folder.rglob("*.*")}
+        with pytest.raises(SystemExit) as failure:
+            validate.main([*argv, "--outputs", str(folder)])
+        assert failure.value.code == 2
+        assert (
+            f"error: The folder {folder} holds a validation of both catalogues. "
+            "A validation of one catalogue would replace its summary and leave its "
+            "figures: name another folder with --outputs."
+        ) in capsys.readouterr().err
+        assert {path: path.read_bytes() for path in folder.rglob("*.*")} == before
+    assert reads == []
+    
+    # An empty folder receives the summary, and a summary of one catalogue may be replaced.
+    for _ in range(2):
+        validate.main([*argv, "--outputs", str(empty)])
+        summary = empty / "tables" / "data_validation_summary.json"
+        result = json.loads(summary.read_text(encoding="utf-8"))
+        assert list(result["catalogues"]) == ["flagship"]
+        assert "comparison" not in result
+    assert reads == ["flagship", "flagship"]
 
 
 def test_main_stops_at_a_catalogue_built_with_other_settings(

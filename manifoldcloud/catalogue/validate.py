@@ -1,10 +1,12 @@
 """Summarise the combined catalogues and check Diffsky's raw depth and filters.
 
-Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifests of the configured patches and the filter curves. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots with their manifests under tables/ and figures/data_validation/ in outputs/ or the folder named by --outputs. A command for one catalogue or with a data root other than the one in the settings requires --outputs.
+Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifests and the filter curves of the configured patches. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots with their manifests under tables/ and figures/data_validation/ in outputs/ or the folder named by --outputs, and only after every result is computed, every figure is rendered and the depth check has passed. A command for one catalogue or with a data root other than the one in the settings requires --outputs, and a command for one catalogue refuses a folder that holds a validation of both.
 """
 
 import argparse
+import json
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from copy import deepcopy
 from math import isfinite
 from pathlib import Path
@@ -243,7 +245,11 @@ def summarise_catalogue(
     Raises
     ------
     ValueError
-        The area is nonpositive or the area or magnitude limit is not finite.
+        The area is nonpositive, the area or magnitude limit is not finite, or the stored gold flag of a row differs from the cuts of the present settings.
+
+    Notes
+    -----
+    The gold counts come from the stored flag and the cut flow from the settings. The stored flag is therefore compared, row by row, with the flag that select gives for the same rows under the present settings, so that the two cannot contradict each other.
     """
     i_limit = config.cuts.year1_i
     if not isfinite(area_deg2) or area_deg2 <= 0 or not isfinite(i_limit):
@@ -278,8 +284,16 @@ def summarise_catalogue(
     finite_size = finite_mag & np.isfinite(size)
     sizes = pd.Series(size[finite_size]).groupby(mag_bins[finite_size]).median()
     
-    # Measure lensing quantities and redshifts for the gold galaxies.
+    # Require the stored gold flag to be the one that the present cuts give.
     gold = table["gold"].to_numpy(dtype=bool)
+    present = select(table, config)["gold"].to_numpy(dtype=bool)
+    differing = int(np.count_nonzero(gold != present))
+    if differing:
+        raise ValueError(
+            f"The stored gold flag differs from the cuts of the present settings in {differing:,} rows: {path}. Run python scripts/catalogue/build.py."
+        )
+    
+    # Measure lensing quantities and redshifts for the gold galaxies.
     selected = {
         column: table[column].to_numpy()[gold]
         for column in ("z_true", *LENSING_COLUMNS)
@@ -1001,25 +1015,50 @@ def plot_comparison(
     return figures
 
 
-def _publish_pdf(figure: Figure, path: Path) -> None:
-    """Render a PDF before replacing its final destination.
+def _render_pdf(figure: Figure, part: Path) -> None:
+    """Render a PDF into a temporary file that the caller publishes later.
 
     Arguments
     ---------
     figure : matplotlib.figure.Figure
         Figure drawn inside plot_style.
-    path : pathlib.Path
-        Final PDF destination.
+    part : pathlib.Path
+        Temporary file beside the final PDF destination, from atomic_path.
+
+    Notes
+    -----
+    The destination is replaced when the caller leaves atomic_path without an error, so a figure can be rendered long before it is published.
     """
-    with atomic_path(path) as part:
-        # Keep the temporary file on the same filesystem and give it a PDF suffix for save_pdf.
-        temporary = part.with_suffix(".pdf")
-        part.rename(temporary)
-        try:
-            save_pdf(figure, temporary)
-            temporary.replace(part)
-        finally:
-            temporary.unlink(missing_ok=True)
+    # Keep the temporary file on the same filesystem and give it a PDF suffix for save_pdf.
+    temporary = part.with_suffix(".pdf")
+    part.rename(temporary)
+    try:
+        save_pdf(figure, temporary)
+        temporary.replace(part)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _holds_comparison(folder: Path) -> bool:
+    """Tell whether an output folder holds a validation of both catalogues.
+
+    Arguments
+    ---------
+    folder : pathlib.Path
+        Root for the figures, tables and their manifests.
+
+    Returns
+    -------
+    bool
+        True when the folder holds a figure of the comparison, or a summary with a comparison key. A summary that cannot be read as JSON counts as none.
+    """
+    if any((folder / "figures" / "data_validation").glob("*.pdf")):
+        return True
+    report = folder / "tables" / "data_validation_summary.json"
+    try:
+        return "comparison" in json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -> None:
@@ -1036,6 +1075,11 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
     ------
     SystemExit
         The arguments are invalid, validation fails or argparse displays help.
+
+    Notes
+    -----
+    The depth check is judged as soon as its rows are known and printed, before the transmission curves are compared and before any figure is drawn. A failed check therefore costs no drawing and writes nothing. The command writes no file until every result is computed and every figure is rendered to a temporary file beside its destination, and an error before that point removes the temporary files. Then the figures and then the summary replace the earlier files, and the records are written.
+    Without --curve-file the transmission curves of every configured patch are compared with the reference, each from the folder of its own patch. The summary keeps the result of the first patch.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1061,6 +1105,10 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
         parser.error(
             "A validation of one catalogue has no comparison and no figures, "
             "so --outputs must name the folder for its summary."
+        )
+    if args.catalogue != "both" and _holds_comparison(Path(destination)):
+        parser.error(
+            f"The folder {destination} holds a validation of both catalogues. A validation of one catalogue would replace its summary and leave its figures: name another folder with --outputs."
         )
     
     # Check that each requested combined catalogue belongs to the present settings, then measure it.
@@ -1109,18 +1157,26 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
                     "passed": all(result["passed"] for result in depth),
                     "rows": [row for result in depth for row in result["rows"]],
                 }
+                
+                # Judge the depth check at once, so that a failure costs no further reading and no drawing.
+                for row in summary["diffsky_depth"]["rows"]:
+                    print(f"Diffsky depth: {row}")
+                if not summary["diffsky_depth"]["passed"]:
+                    raise ValueError(
+                        "Diffsky depth evidence did not meet the reference checks"
+                    )
             else:
                 summary["diffsky_depth"] = {"passed": True, "rows": []}
                 print(
                     f"No reference values were measured for the Diffsky build {config.diffsky.catalogue}; the depth check is left out."
                 )
-            curve_file = args.curve_file or curves_location(
-                manifests[0].parent, config.diffsky.catalogue,
-            )
-            inputs.extend((*manifests, curve_file))
-            summary["diffsky_filter_curves"] = compare_filter_curves(curve_file)
-            for row in summary["diffsky_depth"]["rows"]:
-                print(f"Diffsky depth: {row}")
+            curve_files = [args.curve_file] if args.curve_file else [
+                curves_location(manifest.parent, config.diffsky.catalogue)
+                for manifest in manifests
+            ]
+            inputs.extend((*manifests, *curve_files))
+            curves = [compare_filter_curves(curve_file) for curve_file in curve_files]
+            summary["diffsky_filter_curves"] = curves[0]
             for band, metrics in summary["diffsky_filter_curves"].items():
                 print(
                     f"Diffsky {band} vs speclite lsst2023: maximum difference {metrics['max_absolute_difference']:.3g} ({metrics['samples']:,} samples)"
@@ -1137,23 +1193,26 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
         else:
             print("A comparison needs both catalogues.")
         
-        # Draw and export using the same parameters for both operations.
+        # Prepare the summary and every figure in temporary files beside their destinations. An error removes every temporary file, and a normal end replaces the figures and then the summary.
         outputs = Path(destination)
         report = outputs / "tables" / "data_validation_summary.json"
-        write_json(report, summary)
+        folder = outputs / "figures" / "data_validation"
         paths = [report]
-        if stages is not None:
-            with plot_style():
-                figures = plot_comparison(stages, config)
-                figures["gold_shear_reference"] = plot_redshift_reference(
-                    combined, config,
-                )
-                for name, figure in figures.items():
-                    path = outputs / "figures" / "data_validation" / f"{name}.pdf"
-                    _publish_pdf(figure, path)
-                    paths.append(path)
+        with ExitStack() as pending:
+            write_json(pending.enter_context(atomic_path(report)), summary)
+            if stages is not None:
+                with plot_style():
+                    figures = plot_comparison(stages, config)
+                    figures["gold_shear_reference"] = plot_redshift_reference(
+                        combined, config,
+                    )
+                    for name, figure in figures.items():
+                        path = folder / f"{name}.pdf"
+                        part = pending.enter_context(atomic_path(path))
+                        _render_pdf(figure, part)
+                        paths.append(path)
         
-        # Record each published file and report whether the depth check passed.
+        # Record each published file.
         row_count = sum(
             catalogue["rows"] for catalogue in summary["catalogues"].values()
         )
@@ -1166,7 +1225,5 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
                 row_count=row_count,
             )
             print(output)
-        if "diffsky" in names and not summary["diffsky_depth"]["passed"]:
-            raise ValueError("Diffsky depth evidence did not meet the reference checks")
     except (OSError, ValueError) as error:
         parser.exit(1, f"{' '.join(str(error).splitlines())}\n")
