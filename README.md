@@ -66,7 +66,9 @@ python scripts/acquisition/fetch_flagship.py --check --patch 13
 python scripts/acquisition/fetch_diffsky.py --verify --patch 13
 ```
 
-Flagship 2 needs a CosmoHub account. The script asks for the e-mail and password at a prompt and stores neither. Diffsky is read from a public HTTPS server and needs no account. The reader requests only the byte ranges that hold the needed columns, transferring about 27.3 GB from 220 GB of source files across both patches. The recorded fetches took about 12 minutes per Flagship 2 patch and about 78 minutes per Diffsky patch.
+Flagship 2 needs a CosmoHub account. The script keeps the password in memory during sign-in. **Keep the raw Parquet files private.** CosmoHub included the account holder's e-mail address in the metadata of both the count and data files for each patch.
+
+Diffsky is read from a public HTTPS server and needs no account. The checks require build `lsst_dp2_10_22_2026` and all 67 shells of each selected patch. The reader requests only the byte ranges that hold the needed columns, transferring about 27.3 GB from 220 GB of source files across both patches. The recorded fetches took about 12 minutes per Flagship 2 patch and about 78 minutes per Diffsky patch.
 
 Both fetch steps skip what is already stored, intact and fetched with the present settings, so the same command can be run again after an interruption.
 

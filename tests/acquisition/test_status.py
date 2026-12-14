@@ -10,7 +10,11 @@ import pytest
 from manifoldcloud.acquisition import status
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder
-from manifoldcloud.acquisition.flagship import build_data_query, flagship_box
+from manifoldcloud.acquisition.flagship import (
+    build_count_query,
+    build_data_query,
+    flagship_box,
+)
 from manifoldcloud.core.provenance import record_file
 
 CONFIG = SimpleNamespace(
@@ -30,6 +34,16 @@ CONFIG = SimpleNamespace(
     ),
     cuts=SimpleNamespace(preselection_i=26.5),
 )
+
+
+@pytest.fixture(autouse=True)
+def status_reference(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the two patches and two shells of the fabricated catalogue as reference."""
+    data = CONFIG.diffsky
+    monkeypatch.setattr(
+        "manifoldcloud.core.config.DIFFSKY_REFERENCE",
+        (data.catalogue, tuple(data.patches), tuple(data.steps)),
+    )
 
 
 def _store(
@@ -135,19 +149,24 @@ def _store_patch(root: Path, patch: int) -> Path:
     _store(diffsky, "shell_487.parquet", 5, details=details)
     _store(diffsky, "diffsky_c_test_transmission_curves.hdf5", None)
     
-    # The data query of the settings is recorded before its result.
+    # Each query is recorded before its result.
+    box = flagship_box(CONFIG, patch)
     query = build_data_query(
         CONFIG.flagship.table,
         CONFIG.flagship.columns,
-        [flagship_box(CONFIG, patch)],
+        [box],
         i_limit=CONFIG.cuts.preselection_i,
     )
+    queries = {
+        "query.sql": query,
+        "count_query.sql": build_count_query(CONFIG.flagship.table, [box]),
+    }
     for name in status.FLAGSHIP_FILES.values():
         _store(
             flagship,
             name,
             11 if name == "flagship.parquet" else None,
-            text=query if name == "query.sql" else None,
+            text=queries.get(name),
         )
     return shell
 
@@ -193,6 +212,41 @@ def test_complete_root_and_a_changed_file(
     assert error.value.code == 1
 
 
+@pytest.mark.parametrize("steps", [[], [300], [300, 300]])
+def test_report_rejects_an_incomplete_shell_list(tmp_path: Path, steps: list[int]) -> None:
+    """Cached shells cannot make an incomplete or repeated shell list pass the report.
+
+    Arguments
+    ---------
+    steps : list[int]
+        Invalid shell list supplied in the settings.
+    """
+    for patch in CONFIG.diffsky.patches:
+        _store_patch(tmp_path, patch)
+    changed = deepcopy(CONFIG)
+    changed.diffsky.steps = steps
+    with pytest.raises(ValueError, match="diffsky.steps"):
+        status.report(tmp_path, changed)
+    with pytest.raises(ValueError, match="diffsky.steps"):
+        status.check_raw_settings("diffsky", tmp_path, changed)
+
+
+def test_report_rejects_an_interrupted_count_query(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An intact result older than its count query fails status without invalidating the data query."""
+    for patch in CONFIG.diffsky.patches:
+        _store_patch(tmp_path, patch)
+    folder = flagship_folder(tmp_path, CONFIG, 7)
+    query = (folder / "count_query.sql").read_text()
+    _store(folder, "count_query.sql", None, text=query)
+    assert status.report(tmp_path, CONFIG) is False
+    assert "stored count query" in capsys.readouterr().out
+    assert status.flagship_status(tmp_path, CONFIG, 7)["current"] is True
+    status.check_raw_settings("flagship", tmp_path, CONFIG)
+
+
 def test_report_names_files_fetched_with_other_settings(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -210,7 +264,7 @@ def test_report_names_files_fetched_with_other_settings(
     
     # One shell recorded with a brighter limit is named, and the queries stay current.
     changed = deepcopy(CONFIG)
-    changed.cuts.preselection_i = 26.0
+    changed.cuts.preselection_i = 25.5
     _store(
         diffsky_folder(tmp_path, CONFIG, 6),
         "shell_300.parquet",
@@ -236,7 +290,7 @@ def test_report_names_files_fetched_with_other_settings(
     assert status.diffsky_status(tmp_path, changed, 7)["other_settings"] == [300, 487]
     assert status.flagship_status(tmp_path, changed, 7)["current"] is False
     
-    # Another table changes the data query alone.
+    # Another table changes both queries.
     changed = deepcopy(CONFIG)
     changed.flagship.table = "t_other"
     _store_patch(tmp_path, 6)
@@ -245,5 +299,6 @@ def test_report_names_files_fetched_with_other_settings(
     assert status.report(tmp_path, changed) is False
     lines = capsys.readouterr().out.splitlines()
     assert lines.count(stale) == 2
+    assert sum("stored count query" in line for line in lines) == 2
     assert not [line for line in lines if line.startswith(other)]
     assert lines[-1] == "Acquisition incomplete."

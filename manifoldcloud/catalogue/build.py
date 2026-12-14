@@ -42,13 +42,14 @@ from manifoldcloud.catalogue.selection import (
     shear_check,
 )
 from manifoldcloud.catalogue.sizes import SIZE_RULE
-from manifoldcloud.core.config import load, resolve_data_root
+from manifoldcloud.core.config import check_diffsky, load, resolve_data_root
 from manifoldcloud.core.provenance import (
     atomic_path,
     command_line,
     load_manifest,
     portable_source,
-    record_file,
+    publish_files,
+    staged_path,
     verified_entry,
 )
 
@@ -327,6 +328,57 @@ def raw_checksums(
     return checksums
 
 
+def _check_attributes(path: Path, entry: dict[str, Any]) -> None:
+    """Compare the HDF5 metadata with the manifest, including the measured results.
+
+    Arguments
+    ---------
+    path : Path
+        Combined catalogue with a verified checksum.
+    entry : dict[str, Any]
+        Manifest record with the recorded row count and catalogue details.
+
+    Raises
+    ------
+    ValueError
+        An attribute is absent, malformed or different from its record.
+    """
+    recorded = entry["details"]
+    attributes = read_attributes(path)
+    remedy = "Run python scripts/catalogue/build.py."
+    differences = attributes.keys() ^ (recorded.keys() - {"raw_sha256"})
+    rows = recorded.get("rows")
+    if (
+        type(rows) is not int
+        or rows < 0
+        or type(entry.get("row_count")) is not int
+        or rows != entry["row_count"]
+    ):
+        differences.add("rows")
+
+    # Decode structured attributes and compare JSON types too, so a Boolean cannot stand in for a count.
+    for key, value in attributes.items():
+        expected = recorded.get(key)
+        try:
+            if isinstance(expected, (dict, list)):
+                value = json.loads(value)
+            elif isinstance(value, np.generic):
+                value = value.item()
+            if json.dumps(value, sort_keys=True, allow_nan=False) != json.dumps(
+                expected, sort_keys=True, allow_nan=False
+            ):
+                differences.add(key)
+        except (TypeError, ValueError, RecursionError) as error:
+            raise ValueError(
+                f"Invalid catalogue attribute {key} or manifest value for {path}. {remedy}"
+            ) from error
+    if differences:
+        raise ValueError(
+            "The HDF5 attributes differ from the manifest "
+            f"({', '.join(sorted(differences))}) for {path}. {remedy}"
+        )
+
+
 def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Path:
     """Return a combined catalogue after checking that it belongs to the present settings.
 
@@ -351,7 +403,7 @@ def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Pat
 
     Notes
     -----
-    A combined catalogue keeps its path when the settings change, so a file built from an earlier build of Diffsky or an earlier box would otherwise be read as the present one. The check reads the combined file once for its checksum and uses only the raw manifests to check its sources.
+    A combined catalogue keeps its path when the settings change. Check its checksum and embedded attributes against the manifest, and use the raw manifests and Flagship SQL to verify the acquisition settings, including the source columns, without reading the raw catalogues.
     """
     path = catalogue_path(root, name)
     remedy = "Run python scripts/catalogue/build.py."
@@ -364,12 +416,14 @@ def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Pat
             "The combined catalogue has no manifest record or differs from its "
             f"recorded checksum: {path}. {remedy}"
         )
-    if entry["source"] != portable_source(manifest, raw_paths(name, root, config)):
+    if entry.get("source") != portable_source(manifest, raw_paths(name, root, config)):
         raise ValueError(
             "The combined catalogue was built from other raw files than the settings "
             f"name now: {path}. {remedy}"
         )
-    stored = entry.get("details", {})
+    stored = entry.get("details")
+    if not isinstance(stored, dict):
+        raise ValueError(f"Invalid catalogue manifest details for {path}. {remedy}")
     if stored.get("raw_sha256") != raw_checksums(name, root, config):
         raise ValueError(
             "The combined catalogue records no checksums of its raw files, or other "
@@ -384,6 +438,8 @@ def check_catalogue(name: str, root: str | Path, config: SimpleNamespace) -> Pat
             "The combined catalogue was built with other settings "
             f"({', '.join(changed)}): {path}. {remedy}"
         )
+    _check_attributes(path, entry)
+    check_raw_settings(name, root, config)
     return path
 
 
@@ -476,64 +532,62 @@ def build_catalogue(
     rows = 0
     
     # Append each prepared patch to the temporary file in settings order.
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with (
-        atomic_path(path) as part,
-        h5py.File(part, "w", track_order=True, track_times=False) as file,
-    ):
-        for patch in patches:
-            table = harmonise(name, read_raw(name, root, config, patch), config)
-            validate_harmonised(table, name)
-            if rows:
-                _check_patch_identifiers(file, table, PROVIDER_IDS[name], rows)
-            table = observe(table, settings["seeds"][str(patch)], model)
-            table = select(lensing_quantities(table, model), config)
-            
-            # Measure this patch with its own area before writing it.
-            patch_cuts = selection_steps(table, config)
-            shear_noise = table.loc[shear_check(table, config), "shape_noise"]
-            patch_attributes[str(patch)] = {
-                "rows": len(table),
-                "selection_steps": patch_cuts,
-                "density": patch_cuts["resolution"] / patch_area_arcmin2,
-                "shear_rows": len(shear_noise),
-                "shear_effective_density": effective_density(
-                    shear_noise, patch_area_arcmin2
-                ),
+    with staged_path(path) as part:
+        with h5py.File(part, "w", track_order=True, track_times=False) as file:
+            for patch in patches:
+                table = harmonise(name, read_raw(name, root, config, patch), config)
+                validate_harmonised(table, name)
+                if rows:
+                    _check_patch_identifiers(file, table, PROVIDER_IDS[name], rows)
+                table = observe(table, settings["seeds"][str(patch)], model)
+                table = select(lensing_quantities(table, model), config)
+
+                # Measure this patch with its own area before writing it.
+                patch_cuts = selection_steps(table, config)
+                shear_noise = table.loc[shear_check(table, config), "shape_noise"]
+                patch_attributes[str(patch)] = {
+                    "rows": len(table),
+                    "selection_steps": patch_cuts,
+                    "density": patch_cuts["resolution"] / patch_area_arcmin2,
+                    "shear_rows": len(shear_noise),
+                    "shear_effective_density": effective_density(
+                        shear_noise, patch_area_arcmin2
+                    ),
+                }
+                table["id"] += rows
+                table.insert(1, "patch", np.int16(patch))
+                _append_rows(file, table, rows)
+                rows += len(table)
+                cuts.update(patch_cuts)
+                del table, shear_noise
+
+            # Equal patch areas make the mean effective density the footprint density.
+            shear_rows = sum(
+                metrics["shear_rows"] for metrics in patch_attributes.values()
+            )
+            shear_effective = sum(
+                metrics["shear_effective_density"]
+                for metrics in patch_attributes.values()
+            ) / len(patches)
+            attributes = {
+                "catalogue": name,
+                "rows": rows,
+                **settings,
+                "selection_steps": dict(cuts),
+                "density": cuts["resolution"] / area_arcmin2,
+                "shear_rows": shear_rows,
+                "shear_effective_density": shear_effective,
+                "patches": patch_attributes,
             }
-            table["id"] += rows
-            table.insert(1, "patch", np.int16(patch))
-            _append_rows(file, table, rows)
-            rows += len(table)
-            cuts.update(patch_cuts)
-            del table, shear_noise
-        
-        # Equal patch areas make the mean effective density the footprint density.
-        shear_rows = sum(metrics["shear_rows"] for metrics in patch_attributes.values())
-        shear_effective = sum(
-            metrics["shear_effective_density"] for metrics in patch_attributes.values()
-        ) / len(patches)
-        attributes = {
-            "catalogue": name,
-            "rows": rows,
-            **settings,
-            "selection_steps": dict(cuts),
-            "density": cuts["resolution"] / area_arcmin2,
-            "shear_rows": shear_rows,
-            "shear_effective_density": shear_effective,
-            "patches": patch_attributes,
-        }
-        _write_attributes(file, attributes)
-    
-    # Record the file after the complete catalogue has been published.
-    record_file(
-        path.with_name("manifest.json"),
-        path,
-        source=raw_paths(name, root, config),
-        command=command,
-        row_count=rows,
-        details={**attributes, "raw_sha256": checksums},
-    )
+            _write_attributes(file, attributes)
+
+        publish_files(
+            {path: part},
+            source=raw_paths(name, root, config),
+            command=command,
+            row_count=rows,
+            details={**attributes, "raw_sha256": checksums},
+        )
     return attributes
 
 
@@ -556,6 +610,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         config = load()
         check_footprint(config)
+        if args.catalogue != "flagship":
+            check_diffsky(config)
         root = resolve_data_root(args.data_root, config)
         command = command_line(PROGRAM, argv)
         for name in CATALOGUES if args.catalogue == "both" else (args.catalogue,):

@@ -1,6 +1,6 @@
 """Summarise the combined catalogues and check Diffsky's raw depth and filters.
 
-Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifests and the filter curves of the configured patches. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots with their manifests under tables/ and figures/data_validation/ in outputs/ or the folder named by --outputs, and only after every result is computed, every figure is rendered and the depth check has passed. A command with a data root other than the one in the settings requires --outputs.
+Run python scripts/catalogue/validate.py with the built HDF5 catalogues, raw manifests, Flagship data queries and Diffsky filter curves of the configured patches. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots with their manifests under tables/ and figures/data_validation/ in outputs/ or the folder named by --outputs, and only after every result is computed, every figure is rendered and the depth check has passed. A command with a data root other than the one in the settings requires --outputs.
 """
 
 import argparse
@@ -52,6 +52,7 @@ from manifoldcloud.core.comparison import (
 from manifoldcloud.core.config import (
     DEFAULT_DATA_ROOT,
     OUTPUTS,
+    check_diffsky,
     load,
     resolve_data_root,
 )
@@ -63,15 +64,16 @@ from manifoldcloud.core.plotting import (
     save_pdf,
 )
 from manifoldcloud.core.provenance import (
-    atomic_path,
     command_line,
     load_manifest,
-    record_file,
+    locked_directory,
+    publish_files,
+    staged_path,
     write_json,
 )
 
 PROGRAM = "scripts/catalogue/validate.py"
-# Three shells per patch of the build named by MEASURED_ON of the Diffsky fetch: redshift range, magnitude bin with the most galaxies, and the share in per cent of the galaxies in haloes at the mass floor that are brighter than the depth cut.
+# Three shells per patch of the build named by DIFFSKY_REFERENCE: redshift range, magnitude bin with the most galaxies, and the share in per cent of the galaxies in haloes at the mass floor that are brighter than the depth cut.
 DEPTH_REFERENCE = {
     14: {
         442: ((0.10, 0.13), (22.5, 23.0), 71.2),
@@ -347,6 +349,7 @@ def summarise_catalogue(
 def diffsky_depth(
     manifest: dict[str, Any],
     patch: int,
+    included_steps: Sequence[int],
 ) -> dict[str, bool | list[dict[str, Any]]]:
     """Compare pre-cut Diffsky measurements with the patch's three reference shells.
 
@@ -356,6 +359,8 @@ def diffsky_depth(
         Raw Diffsky manifest with per-shell magnitude peak bins in mag and counts of floor-halo rows before the cut.
     patch : int
         Diffsky patch with measured depth references.
+    included_steps : Sequence[int]
+        Shells verified against the combined catalogue's recorded inputs. Other entries in the raw manifest cannot support the depth check.
 
     Returns
     -------
@@ -378,7 +383,7 @@ def diffsky_depth(
         reference_percent,
     ) in reference.items():
         details = files.get(f"shell_{step}.parquet", {}).get("details", {})
-        depth = details.get("depth")
+        depth = details.get("depth") if step in included_steps else None
         row = {
             "patch": patch,
             "step": step,
@@ -808,7 +813,14 @@ def _reference_integral(z_min: float, z_max: float) -> float:
     -------
     float
         Integral of the unnormalised profile.
+
+    Raises
+    ------
+    ValueError
+        The interval includes negative redshifts, outside the real domain of the reference profile.
     """
+    if z_min < 0:
+        raise ValueError("The Rubin Year 1 reference requires a nonnegative z_min.")
     return quad(_reference_profile, z_min, z_max)[0]
 
 
@@ -1034,7 +1046,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     Notes
     -----
-    The depth check is judged as soon as its rows are known and printed, before the transmission curves are compared and before any figure is drawn. A failed check therefore costs no drawing and writes nothing. The command writes no file until every result is computed and every figure is rendered to a temporary file beside its destination, and an error before that point removes the temporary files. Then the figures and then the summary replace the earlier files, and the records are written.
+    The depth check is judged as soon as its rows are known and printed, before the transmission curves are compared and before any figure is drawn. A failed check therefore costs no drawing and writes nothing. The command writes no file until every result is computed and every figure is rendered to a temporary file beside its destination, and an error before that point removes the temporary files. The figures, summary and manifest updates are published under directory locks, with restoration of the earlier files on error.
     The transmission curves of every configured patch are compared with the reference, each from the folder of its own patch. The summary keeps the result of the first patch.
     Without --outputs the command writes to outputs/ in the repository and requires the data root of the settings.
     """
@@ -1068,71 +1080,80 @@ def main(argv: Sequence[str] | None = None) -> None:
             destination = OUTPUTS
         
         check_footprint(config)
+        check_diffsky(config)
         command = command_line(PROGRAM, argv)
         summary = {"catalogues": {}, "patches": {}, "year1_i": config.cuts.year1_i}
-        combined = {name: check_catalogue(name, root, config) for name in CATALOGUES}
-        inputs = list(combined.values())
-        for name, path in combined.items():
-            result = summarise_catalogue(path, config.diffsky.area_deg2, config)
-            summary["catalogues"][name] = result
-            summary["patches"][name] = summarise_patches(path, config)
-            print(
-                f"{CATALOGUE_LABELS[name]}: {result['rows']:,} rows; "
-                f"{result['totals']}; {result['gold']['rows']:,} gold",
-                flush=True,
-            )
-        
-        # Compare Diffsky's raw depth and transmission curves with the references.
-        patches = config.diffsky.patches
-        manifests = [
-            diffsky_folder(root, config, patch) / "manifest.json"
-            for patch in patches
-        ]
-        depth = [
-            diffsky_depth(load_manifest(manifest), patch)
-            for patch, manifest in zip(patches, manifests, strict=True)
-        ]
-        summary["diffsky_depth"] = {
-            "passed": all(result["passed"] for result in depth),
-            "rows": [row for result in depth for row in result["rows"]],
-        }
-        
-        # Judge the depth check at once, so that a failure costs no further reading and no drawing.
-        for row in summary["diffsky_depth"]["rows"]:
-            print(f"Diffsky depth: {row}")
-        if not summary["diffsky_depth"]["passed"]:
-            raise ValueError(
-                "Diffsky depth evidence did not meet the reference checks"
-            )
-        curve_files = [
-            curves_location(manifest.parent, config.diffsky.catalogue)
-            for manifest in manifests
-        ]
-        inputs.extend((*manifests, *curve_files))
-        curves = [compare_filter_curves(curve_file) for curve_file in curve_files]
-        summary["diffsky_filter_curves"] = curves[0]
-        for band, metrics in summary["diffsky_filter_curves"].items():
-            print(
-                f"Diffsky {band} vs speclite lsst2023: maximum difference {metrics['max_absolute_difference']:.3g} ({metrics['samples']:,} samples)"
-            )
-        
-        # Compare the two catalogues at each stage and with the Rubin Year 1 reference.
-        stages = stage_tables(combined, config)
-        summary["comparison"] = compare_stages(stages, config)
-        summary["composition"] = composition(combined, config)
-        summary["sensitivity"] = sensitivity(combined, config)
-        samples = {
-            name: weighted_sample(path, config) for name, path in combined.items()
-        }
-        summary["reference"] = reference_summary(samples, config)
-        
-        # Prepare the summary and every figure in temporary files beside their destinations. An error removes every temporary file, and a normal end replaces the figures and then the summary.
+
+        # A concurrent build may stage a new catalogue but must wait to replace it.
+        with locked_directory(root / "catalogue", shared=True):
+            combined = {name: check_catalogue(name, root, config) for name in CATALOGUES}
+            records = load_manifest(root / "catalogue" / "manifest.json")["files"]
+            catalogue_hashes = {
+                name: records[path.name]["sha256"] for name, path in combined.items()
+            }
+            inputs = list(combined.values())
+            for name, path in combined.items():
+                result = summarise_catalogue(path, config.diffsky.area_deg2, config)
+                summary["catalogues"][name] = result
+                summary["patches"][name] = summarise_patches(path, config)
+                print(
+                    f"{CATALOGUE_LABELS[name]}: {result['rows']:,} rows; "
+                    f"{result['totals']}; {result['gold']['rows']:,} gold",
+                    flush=True,
+                )
+
+            # Compare Diffsky's raw depth and transmission curves with the references.
+            patches = config.diffsky.patches
+            manifests = [
+                diffsky_folder(root, config, patch) / "manifest.json"
+                for patch in patches
+            ]
+            depth = [
+                diffsky_depth(load_manifest(manifest), patch, config.diffsky.steps)
+                for patch, manifest in zip(patches, manifests, strict=True)
+            ]
+            summary["diffsky_depth"] = {
+                "passed": all(result["passed"] for result in depth),
+                "rows": [row for result in depth for row in result["rows"]],
+            }
+
+            # Judge the depth check at once, so that a failure costs no further reading and no drawing.
+            for row in summary["diffsky_depth"]["rows"]:
+                print(f"Diffsky depth: {row}")
+            if not summary["diffsky_depth"]["passed"]:
+                raise ValueError(
+                    "Diffsky depth evidence did not meet the reference checks"
+                )
+            curve_files = [
+                curves_location(manifest.parent, config.diffsky.catalogue)
+                for manifest in manifests
+            ]
+            inputs.extend((*manifests, *curve_files))
+            curves = [compare_filter_curves(curve_file) for curve_file in curve_files]
+            summary["diffsky_filter_curves"] = curves[0]
+            for band, metrics in summary["diffsky_filter_curves"].items():
+                print(
+                    f"Diffsky {band} vs speclite lsst2023: maximum difference {metrics['max_absolute_difference']:.3g} ({metrics['samples']:,} samples)"
+                )
+
+            # Compare the two catalogues at each stage and with the Rubin Year 1 reference.
+            stages = stage_tables(combined, config)
+            summary["comparison"] = compare_stages(stages, config)
+            summary["composition"] = composition(combined, config)
+            summary["sensitivity"] = sensitivity(combined, config)
+            samples = {
+                name: weighted_sample(path, config) for name, path in combined.items()
+            }
+            summary["reference"] = reference_summary(samples, config)
+
+        # Finish rendering before replacing any member of the previous result.
         outputs = Path(destination)
         report = outputs / "tables" / "data_validation_summary.json"
         folder = outputs / "figures" / "data_validation"
-        paths = [report]
         with ExitStack() as pending:
-            write_json(pending.enter_context(atomic_path(report)), summary)
+            summary_part = pending.enter_context(staged_path(report))
+            write_json(summary_part, summary)
+            staged = {}
             with plot_style():
                 figures = plot_comparison(stages, config, summary["comparison"])
                 figures["gold_shear_reference"] = plot_redshift_reference(
@@ -1140,21 +1161,19 @@ def main(argv: Sequence[str] | None = None) -> None:
                 )
                 for name, figure in figures.items():
                     path = folder / f"{name}.pdf"
-                    save_pdf(figure, pending.enter_context(atomic_path(path)))
-                    paths.append(path)
-        
-        # Record each published file.
-        row_count = sum(
-            catalogue["rows"] for catalogue in summary["catalogues"].values()
-        )
-        for output in paths:
-            record_file(
-                output.parent / "manifest.json",
-                output,
+                    staged[path] = pending.enter_context(staged_path(path))
+                    save_pdf(figure, staged[path])
+            staged[report] = summary_part
+            publish_files(
+                staged,
                 source=inputs,
                 command=command,
-                row_count=row_count,
+                row_count=sum(item["rows"] for item in summary["catalogues"].values()),
+                details={"catalogue_sha256": catalogue_hashes},
             )
-            print(output)
+        print(report)
+        for path in staged:
+            if path != report:
+                print(path)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{' '.join(str(error).splitlines())}\n")

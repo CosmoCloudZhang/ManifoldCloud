@@ -30,7 +30,7 @@ from manifoldcloud.acquisition.diffsky import (
     shell_locations,
 )
 from manifoldcloud.acquisition.flagship import box_area_deg2, flagship_box
-from manifoldcloud.core.config import load, resolve_data_root
+from manifoldcloud.core.config import check_diffsky, load, resolve_data_root
 from manifoldcloud.core.provenance import (
     atomic_path,
     command_line,
@@ -39,10 +39,6 @@ from manifoldcloud.core.provenance import (
 )
 
 PROGRAM = "scripts/acquisition/fetch_diffsky.py"
-# Build and patches on which the reference values below and DEPTH_REFERENCE of the validation were measured. A test compares them with the default settings, so a change of build or patches asks for new measurements.
-MEASURED_ON = ("lsst_dp2_10_22_2026", (14, 13))
-# Number of configured steps, the lowest and the highest, when FULL_SOURCE_BYTES was measured. The same test compares them with the default settings, and the recorded size applies to no other step list.
-MEASURED_STEPS = (67, 97, 487)
 # Rows and synthetic rows of four source shells before selection, read on 4 December 2026 for patch 14 and on 6 December 2026 for patch 13.
 REFERENCE_COUNTS = {
     14: {
@@ -768,6 +764,7 @@ def fetch(
     A stored shell is reused when its file matches its recorded checksum and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. A shell whose file matches its checksum but whose record names other settings, or none, is read again as a shell named by --refresh is.
     A run without --refresh that finds every shell reusable and the transmission curves matching their checksum prints one sentence and returns before anything is asked of the source location.
     """
+    check_diffsky(config, patch)
     location = args.location or config.diffsky.location
     steps = list(config.diffsky.steps)
     folder = diffsky_folder(root, config, patch)
@@ -890,9 +887,10 @@ def verify(
 
     Notes
     -----
-    The check reads one shell at a time and makes no network requests. A verified shell matches its recorded checksum, and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. The reference counts were measured on the build and the patches of MEASURED_ON.
+    The check reads one shell at a time and makes no network requests. A verified shell matches its recorded checksum, and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. The build, patches and shell list must agree with the reference measurements.
     A patch holds whole haloes, and the satellites of a halo near its edge can lie beyond the edge. Rows outside the Flagship box are therefore counted and reported. They may be at most the share OUTSIDE_SHARE of the rows of the patch, which tells a box in another place from the footprint of the patch.
     """
+    check_diffsky(config, patch)
     steps = list(config.diffsky.steps)
     manifest = folder / "manifest.json"
     limit = config.cuts.preselection_i
@@ -1075,6 +1073,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args.arguments = argv
     try:
         config = load()
+        check_diffsky(config)
         root = resolve_data_root(args.data_root, config)
         patches = config.diffsky.patches
         if args.patch is not None:
@@ -1082,12 +1081,6 @@ def main(argv: Sequence[str] | None = None) -> None:
                 parser.error(f"--patch must be one of {', '.join(map(str, patches))}")
             patches = [args.patch]
         
-        # The source sizes and the source counts are recorded for the patches of MEASURED_ON alone.
-        unmeasured = [patch for patch in patches if patch not in MEASURED_ON[1]]
-        if unmeasured:
-            parser.error(
-                f"No reference values are recorded for patch {', '.join(map(str, unmeasured))}."
-            )
         for patch in patches:
             if args.verify:
                 verify(config, diffsky_folder(root, config, patch), patch)

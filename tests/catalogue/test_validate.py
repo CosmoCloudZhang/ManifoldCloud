@@ -13,6 +13,7 @@ from matplotlib.figure import Figure
 from speclite.filters import load_filters
 
 from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
+from manifoldcloud.acquisition.flagship import build_data_query, flagship_box
 from manifoldcloud.catalogue import validate
 from manifoldcloud.catalogue.build import (
     catalogue_path,
@@ -527,6 +528,12 @@ def test_reference_redshift_distribution_integrates_to_ten() -> None:
     assert np.trapezoid(density, redshift) == pytest.approx(10.0, rel=1e-6)
 
 
+def test_reference_rejects_negative_redshift_before_integration() -> None:
+    """Direct use of the reference curve cannot bypass its physical domain."""
+    with pytest.raises(ValueError, match="nonnegative z_min"):
+        reference_redshift_distribution([0.1, 0.3], z_min=-0.1)
+
+
 def test_one_weighted_sample_serves_the_reference_summary_and_figure(
     comparison_files: dict[str, Path],
     comparison_config: SimpleNamespace,
@@ -616,13 +623,38 @@ def validation_root(
         entries["shell_442.parquet"].update(_depth_entry(peak, 1000, bright_442))
         entries["shell_392.parquet"].update(_depth_entry(24.5, 1000, bright_392))
         entries["shell_300.parquet"].update(_depth_entry(26.5, 1000, 1))
+        for entry in entries.values():
+            entry.setdefault("details", {}).update(
+                catalogue=config.diffsky.catalogue,
+                patch=patch,
+                preselection_i=config.cuts.preselection_i,
+                columns=list(config.diffsky.columns),
+            )
     for folder, entries in raw_records.items():
         folder.mkdir(parents=True)
-        manifest = {"files": entries}
-        (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        manifest = folder / "manifest.json"
+        if "flagship.parquet" in entries:
+            patch = int(folder.name.removeprefix("patch_"))
+            query = folder / "query.sql"
+            query.write_text(
+                build_data_query(
+                    config.flagship.table,
+                    config.flagship.columns,
+                    [flagship_box(config, patch)],
+                    i_limit=config.cuts.preselection_i,
+                ),
+                encoding="utf-8",
+            )
+            entries["query.sql"] = record_file(
+                manifest, query, source="fixture", command="test", row_count=None
+            )
+            entries["flagship.parquet"]["utc_time"] = entries["query.sql"]["utc_time"]
+        manifest.write_text(json.dumps({"files": entries}), encoding="utf-8")
     
     # Record each combined file as built from the present raw files with the present settings.
     for name, path in comparison_files.items():
+        attributes = {**preparation_attributes(name, config), "rows": 6}
+        write_catalogue(path, read_catalogue(path), attributes)
         record_file(
             path.with_name("manifest.json"),
             path,
@@ -630,7 +662,7 @@ def validation_root(
             command="test",
             row_count=6,
             details={
-                **preparation_attributes(name, config),
+                **attributes,
                 "raw_sha256": raw_checksums(name, root, config),
             },
         )
@@ -822,6 +854,9 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
     entry = verified_entry(summary.with_name("manifest.json"), summary)
     assert entry is not None
     sources = [(summary.parent / path).resolve() for path in entry["source"]]
+    hashes = {path.stem: sha256(path.read_bytes()).hexdigest() for path in sources[:2]}
+    assert entry["details"]["catalogue_sha256"] == hashes
+    assert entry["package_versions"]["scipy"]
     first = diffsky_folder(validation_root, validation_config, 13)
     second = diffsky_folder(validation_root, validation_config, 14)
     release = validation_config.diffsky.catalogue
@@ -854,6 +889,7 @@ def test_main_writes_ten_pdfs_and_the_comparison_summary(
         entry = verified_entry(figures_folder / "manifest.json", figure)
         assert entry is not None
         assert entry["row_count"] == 12
+        assert entry["details"]["catalogue_sha256"] == hashes
 
 
 @pytest.mark.usefixtures("empty_figures")
@@ -876,7 +912,9 @@ def test_main_reports_a_failed_depth_shell(
     manifest = diffsky_folder(validation_root, config, 14) / "manifest.json"
     passing = manifest.read_text(encoding="utf-8")
     records = json.loads(passing)
-    records["files"]["shell_392.parquet"].update(_depth_entry(24.0, 1000, 29))
+    records["files"]["shell_392.parquet"]["details"].update(
+        _depth_entry(24.0, 1000, 29)["details"]
+    )
     manifest.write_text(json.dumps(records), encoding="utf-8")
     
     # Print the evidence for both patches when the command reports a failure.
@@ -912,38 +950,20 @@ def test_main_reports_a_failed_depth_shell(
     ]
 
 
-def test_main_applies_the_depth_check_to_another_build(
+def test_main_rejects_an_unmeasured_build(
     tmp_path: Path,
     validation_config: SimpleNamespace,
     request: pytest.FixtureRequest,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Under a build with another name the validation still judges the depth evidence against the references of the patches.
-
-    Arguments
-    ---------
-    validation_config : SimpleNamespace
-        Settings for the local validation CLI, given another build before the root is made.
-    """
-    config = validation_config
-    config.diffsky.catalogue = "another_build"
+    """An unmeasured release cannot reuse the reference even with matching peaks."""
+    validation_config.diffsky.catalogue = "another_build"
     validation_root = request.getfixturevalue("validation_root")
-    
-    # Depth evidence that fails the reference of patch 14 stops the command.
-    manifest = diffsky_folder(validation_root, config, 14) / "manifest.json"
-    assert manifest.parent.parent.name == "another_build"
-    records = json.loads(manifest.read_text(encoding="utf-8"))
-    records["files"]["shell_392.parquet"].update(_depth_entry(24.0, 1000, 29))
-    manifest.write_text(json.dumps(records), encoding="utf-8")
-    assert not diffsky_depth(records, 14)["passed"]
     outputs = tmp_path / "outputs"
     with pytest.raises(SystemExit) as failure:
         validate.main(["--data-root", str(validation_root), "--outputs", str(outputs)])
     assert failure.value.code == 1
-    messages = capsys.readouterr()
-    assert "Diffsky depth evidence did not meet the reference checks" in messages.err
-    lines = messages.out.splitlines()
-    assert len([line for line in lines if line.startswith("Diffsky depth:")]) == 6
+    assert "diffsky.catalogue" in capsys.readouterr().err
     assert not outputs.exists()
 
 
@@ -1049,7 +1069,9 @@ def test_main_writes_nothing_until_the_depth_check_has_passed(
     manifest = diffsky_folder(validation_root, validation_config, 14) / "manifest.json"
     passing = manifest.read_text(encoding="utf-8")
     records = json.loads(passing)
-    records["files"]["shell_392.parquet"].update(_depth_entry(24.0, 1000, 29))
+    records["files"]["shell_392.parquet"]["details"].update(
+        _depth_entry(24.0, 1000, 29)["details"]
+    )
     failing = json.dumps(records)
     outputs = tmp_path / "outputs"
     argv = ["--data-root", str(validation_root), "--outputs", str(outputs)]
@@ -1104,6 +1126,27 @@ def test_main_writes_nothing_until_the_depth_check_has_passed(
     assert files() == earlier
     assert drawn == ["comparison", "reference"]
     
+    # An interruption at the last manifest restores both folders and their records.
+    manifest.write_text(passing, encoding="utf-8")
+    replace = Path.replace
+    last = outputs / "tables" / "manifest.json"
+
+    def interrupt(part: Path, target: Path) -> Path:
+        """Fail once the files and the figure manifest have been replaced."""
+        if target == last and part.suffix == ".part":
+            assert (outputs / "figures/data_validation/mismatch.pdf").read_bytes() == b"new"
+            raise OSError("last manifest interrupted")
+        return replace(part, target)
+
+    with monkeypatch.context() as publishing:
+        publishing.setattr(Path, "replace", interrupt)
+        publishing.setattr(validate, "save_pdf", lambda fig, part: part.write_bytes(b"new"))
+        with pytest.raises(SystemExit) as failure:
+            validate.main(argv)
+        assert failure.value.code == 1
+        assert "last manifest interrupted" in capsys.readouterr().err
+        assert files() == earlier
+
     # A figure that cannot be rendered also publishes nothing.
     manifest.write_text(passing, encoding="utf-8")
     calls = []
@@ -1206,7 +1249,11 @@ def test_diffsky_depth_enforces_peak_and_percentage_point_tolerance() -> None:
             "shell_300.parquet": _depth_entry(26.5, 1000, 1),
         }
     }
-    matches = diffsky_depth(manifest, 14)
+    # All three measurements exist but none comes from this one-shell build.
+    partial = diffsky_depth(manifest, 14, [487])
+    assert not partial["passed"]
+    assert all(row["status"] == "missing" for row in partial["rows"])
+    matches = diffsky_depth(manifest, 14, [442, 392, 300])
     assert matches["passed"]
     assert [row["floor_halo_bright_percent"] for row in matches["rows"]] == [
         73.2,
@@ -1218,7 +1265,7 @@ def test_diffsky_depth_enforces_peak_and_percentage_point_tolerance() -> None:
     manifest["files"]["shell_442.parquet"] = _depth_entry(22.5, 1000, 733)
     manifest["files"]["shell_392.parquet"] = _depth_entry(24.0, 1000, 29)
     del manifest["files"]["shell_300.parquet"]
-    different = diffsky_depth(manifest, 14)
+    different = diffsky_depth(manifest, 14, [442, 392, 300])
     assert not different["passed"]
     assert [(row["step"], row["status"]) for row in different["rows"]] == [
         (442, "failed"),
@@ -1236,11 +1283,11 @@ def test_diffsky_depth_uses_the_reference_of_the_patch() -> None:
             "shell_300.parquet": _depth_entry(26.5, 1000, 1),
         }
     }
-    depth = diffsky_depth(manifest, 13)
+    depth = diffsky_depth(manifest, 13, [442, 392, 300])
     assert depth["passed"]
     assert [row["expected_floor_halo_bright_percent"] for row in depth["rows"]] == [
         72.1,
         3.1,
         0.1,
     ]
-    assert not diffsky_depth(manifest, 14)["passed"]
+    assert not diffsky_depth(manifest, 14, [442, 392, 300])["passed"]

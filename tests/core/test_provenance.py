@@ -213,6 +213,30 @@ def test_the_commit_of_this_checkout_has_forty_hexadecimal_digits(
         assert commit is None or re.fullmatch(r"[0-9a-f]{40}(\+changes)?", commit)
 
 
+@pytest.mark.parametrize("record", ["null", "{}", '{"files":[]}', '{"files":{"x":1}}'])
+def test_malformed_manifest_is_not_overwritten(tmp_path: Path, record: str) -> None:
+    """A malformed existing manifest stops publication without replacing prior files.
+
+    Arguments
+    ---------
+    record : str
+        JSON with an invalid manifest container or entry.
+    """
+    path = tmp_path / "result"
+    path.write_text("original")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(record)
+    with provenance.staged_path(path) as part:
+        part.write_text("new")
+        with pytest.raises(ValueError, match="manifest"):
+            provenance.publish_files(
+                {path: part}, source="fixture", command="test", row_count=1
+            )
+    assert path.read_text() == "original"
+    assert manifest.read_text() == record
+    assert set(tmp_path.iterdir()) == {path, manifest}
+
+
 def test_write_failure_preserves_previous_file(tmp_path: Path) -> None:
     """A failed write leaves the previous file and removes its temporary replacement."""
     output = tmp_path / "summary.json"

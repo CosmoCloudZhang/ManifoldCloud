@@ -32,7 +32,7 @@ def raw_catalogues() -> tuple[pd.DataFrame, pd.DataFrame]:
         true_redshift_gal=[0.32, 0.35],
         observed_redshift_gal=[0.321, 0.351],
         dominant_shape=[1, 0],
-        bulge_fraction=[0.3, 0.2],
+        bulge_fraction=[0.3, 1.0],
         disk_r50=[0.5, np.nan],
         disk_axis_ratio=[0.8, np.nan],
         bulge_r50=[0.25, 0.55],

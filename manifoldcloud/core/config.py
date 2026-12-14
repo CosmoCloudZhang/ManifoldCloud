@@ -17,6 +17,22 @@ DATA_ROOT_ENV = "MANIFOLDCLOUD_DATA_ROOT"
 DEFAULTS_ONLY_ENV = "MANIFOLDCLOUD_DEFAULTS_ONLY"
 DATA_ROOT_HELP = "Choose another folder with --data-root, MANIFOLDCLOUD_DATA_ROOT, or data_root in config/local.toml."
 
+# Build, patches and complete shell membership for the measured source sizes, counts and depths. Changing the settings alone cannot establish new reference values.
+DIFFSKY_REFERENCE = (
+    "lsst_dp2_10_22_2026",
+    (14, 13),
+    (
+        97, 100, 102, 105, 107, 110, 113, 116, 119, 121, 124, 127, 131, 134, 137,
+        141, 144, 148, 151, 155, 159, 163, 167, 171, 176, 180, 184, 189, 194, 198,
+        203, 208, 213, 219, 224, 230, 235, 241, 247, 253, 259, 266, 272, 279, 286,
+        293, 300, 307, 315, 323, 331, 338, 347, 355, 365, 373, 382, 392, 401, 411,
+        421, 432, 442, 453, 464, 475, 487,
+    ),
+)
+# Flagship verification requires a count at the acquisition limit and a complete sample to the density reference limit.
+FLAGSHIP_COUNT_CUTS = (26.5, 25.5, 25.3, 24.5, 24.1)
+FLAGSHIP_REFERENCE_CUT = 25.3
+
 
 def _merge(defaults: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
     """Apply local settings to a copy of the defaults, recursing into tables.
@@ -98,6 +114,51 @@ def _finite(value: Any) -> bool:
     return number and isfinite(value)
 
 
+def check_diffsky(config: SimpleNamespace, patch: int | None = None) -> None:
+    """Require the measured Diffsky build and every shell of each chosen patch.
+
+    Arguments
+    ---------
+    config : SimpleNamespace
+        Settings with the catalogue name, patch numbers and simulation steps.
+    patch : int | None, default None
+        Patch being processed. None checks the settings alone.
+
+    Raises
+    ------
+    ValueError
+        The build or patches lack reference values, the patch is absent from the settings, or the steps omit, add or repeat a shell.
+    """
+    catalogue, measured_patches, measured_steps = DIFFSKY_REFERENCE
+    if _setting(config, "diffsky.catalogue") != catalogue:
+        raise ValueError(f"diffsky.catalogue must be the measured build {catalogue}.")
+    patches = _setting(config, "diffsky.patches")
+    if (
+        not isinstance(patches, (list, tuple))
+        or not patches
+        or any(type(number) is not int for number in patches)
+        or not set(patches) <= set(measured_patches)
+        or len(set(patches)) != len(patches)
+    ):
+        raise ValueError(
+            "diffsky.patches must name one or more distinct patches with reference "
+            f"values from {measured_patches}. Got {patches!r}."
+        )
+    if patch is not None and (type(patch) is not int or patch not in patches):
+        raise ValueError(f"Patch {patch} is not in diffsky.patches.")
+    steps = _setting(config, "diffsky.steps")
+    if (
+        not isinstance(steps, (list, tuple))
+        or len(steps) != len(measured_steps)
+        or any(type(step) is not int for step in steps)
+        or set(steps) != set(measured_steps)
+    ):
+        raise ValueError(
+            f"diffsky.steps must include each of the {len(measured_steps)} shells "
+            f"of {catalogue} exactly once. Restore the steps in config/default.toml."
+        )
+
+
 def check_settings(config: SimpleNamespace) -> None:
     """Check the ranges of the numeric settings that the conversions and cuts rely on.
 
@@ -113,7 +174,7 @@ def check_settings(config: SimpleNamespace) -> None:
 
     Notes
     -----
-    A value such as flagship.h = 0 would give infinite masses that pass the checks of the conversion, so the ranges are tested when the settings are loaded. The rules for one setting are tested first, in this order: flagship.h, diffsky.h0, diffsky.area_deg2 and source.shape_noise_max are finite and positive; diffsky.omega_m is finite, above 0 and below 1; cuts.preselection_i, cuts.year1_i, selection.i_min, selection.z_min and selection.z_max are finite; selection.snr_min and selection.resolution_min are finite and not negative. Then cuts.year1_i must not exceed cuts.preselection_i, selection.i_min must be below cuts.year1_i and selection.z_min must be below selection.z_max, each where both settings are present.
+    A value such as flagship.h = 0 would give infinite masses that pass the checks of the conversion, so the ranges are tested when the settings are loaded. The acquisition limit must support the Flagship count and density checks. The Rubin Year 1 reference distribution requires a nonnegative lower redshift. Paired limits are compared when both are present.
     """
     rules = (
         (
@@ -138,14 +199,13 @@ def check_settings(config: SimpleNamespace) -> None:
                 "cuts.preselection_i",
                 "cuts.year1_i",
                 "selection.i_min",
-                "selection.z_min",
                 "selection.z_max",
             ),
         ),
         (
             "finite and not negative",
             lambda value: value >= 0,
-            ("selection.snr_min", "selection.resolution_min"),
+            ("selection.z_min", "selection.snr_min", "selection.resolution_min"),
         ),
     )
     for rule, allowed, names in rules:
@@ -156,6 +216,15 @@ def check_settings(config: SimpleNamespace) -> None:
                     f"Setting {name} = {value} is not allowed: it must be {rule}."
                 )
     
+    # A Flagship query must support both the row count and the density check.
+    limit = _setting(config, "cuts.preselection_i")
+    supported = [cut for cut in FLAGSHIP_COUNT_CUTS if cut >= FLAGSHIP_REFERENCE_CUT]
+    if limit is not None and limit not in supported:
+        raise ValueError(
+            f"Setting cuts.preselection_i = {limit} is not allowed: it must be one "
+            f"of {supported} for the Flagship count and density checks."
+        )
+
     # Compare the pairs of settings that must keep their order.
     pairs = (
         ("cuts.year1_i", "not exceed", le, "cuts.preselection_i"),

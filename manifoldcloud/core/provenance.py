@@ -8,13 +8,13 @@ import shlex
 import subprocess
 import sys
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from functools import cache
 from hashlib import file_digest
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Any
 
 from manifoldcloud.core.config import REPOSITORY
@@ -38,6 +38,25 @@ def atomic_path(destination: str | Path) -> Iterator[Path]:
     -----
     An exception from the writer leaves any previous destination intact and removes the temporary file.
     """
+    with staged_path(destination) as part:
+        yield part
+        part.replace(destination)
+
+
+@contextmanager
+def staged_path(destination: str | Path) -> Iterator[Path]:
+    """Yield a sibling temporary file and remove it unless the caller moves it.
+
+    Arguments
+    ---------
+    destination : str | Path
+        Final path whose parent folder will hold the temporary file.
+
+    Yields
+    ------
+    Path
+        Path to use while preparing the output for publication.
+    """
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(
@@ -48,10 +67,8 @@ def atomic_path(destination: str | Path) -> Iterator[Path]:
     ) as file:
         part = Path(file.name)
     
-    # Replace the destination only after the writer returns.
     try:
         yield part
-        part.replace(destination)
     finally:
         part.unlink(missing_ok=True)
 
@@ -138,6 +155,7 @@ def _versions() -> dict[str, str]:
     for name in (
         "manifoldcloud",
         "numpy",
+        "scipy",
         "pandas",
         "pyarrow",
         "h5py",
@@ -207,11 +225,23 @@ def load_manifest(path: str | Path) -> dict[str, Any]:
     -------
     dict[str, Any]
         Manifest with its files mapping, initially empty if the file is absent.
+
+    Raises
+    ------
+    ValueError
+        An existing manifest is invalid JSON or lacks a mapping of file names to records.
     """
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        manifest = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {"files": {}}
+    if (
+        not isinstance(manifest, dict)
+        or not isinstance(manifest.get("files"), dict)
+        or any(not isinstance(entry, dict) for entry in manifest["files"].values())
+    ):
+        raise ValueError(f"Invalid files mapping in manifest {path}.")
+    return manifest
 
 
 def _entry_key(manifest_path: str | Path, output: str | Path) -> str:
@@ -309,6 +339,74 @@ def verified_entry(
     return None
 
 
+@contextmanager
+def locked_directory(path: Path, *, shared: bool = False) -> Iterator[None]:
+    """Lock a folder that outlives replacements of the files inside it.
+
+    Arguments
+    ---------
+    path : Path
+        Existing directory shared by readers and writers.
+    shared : bool, default False
+        Allow simultaneous readers. Writers always request exclusive access.
+
+    Yields
+    ------
+    None
+        The lock is held for the duration of the context.
+    """
+    folder = os.open(path, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(folder)
+
+
+def _file_entry(
+    manifest_path: Path,
+    output: Path,
+    source: Any,
+    command: str,
+    row_count: int | None,
+    details: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Measure the bytes to be recorded, which may still be in a staging file.
+
+    Arguments
+    ---------
+    manifest_path : Path
+        Destination manifest used to make source paths portable.
+    output : Path
+        File containing the complete output bytes.
+    source : Any
+        Source label, URL, path or sequence of inputs.
+    command : str
+        Command that produced the output.
+    row_count : int | None
+        Number of rows, or None for a file without a row count.
+    details : dict[str, Any] | None
+        Additional facts about the output, omitted when None.
+
+    Returns
+    -------
+    dict[str, Any]
+        Provenance entry ready for insertion in the destination manifest.
+    """
+    entry = {
+        "source": portable_source(manifest_path, source),
+        "command": command,
+        "row_count": row_count,
+        "package_versions": _versions(),
+        "commit": _commit(),
+        "sha256": sha256(output),
+        "utc_time": datetime.now(UTC).isoformat(),
+    }
+    if details is not None:
+        entry["details"] = details
+    return entry
+
+
 def record_file(
     manifest_path: str | Path,
     output: str | Path,
@@ -343,33 +441,83 @@ def record_file(
     dict[str, Any]
         Saved manifest entry with checksum, UTC time, package versions and the commit of the code that wrote the file. The commit is None outside a git checkout.
     """
-    # Measure the file and assemble its provenance entry.
     manifest_path = Path(manifest_path)
     output = Path(output)
     key = _entry_key(manifest_path, output)
-    entry = {
-        "source": portable_source(manifest_path, source),
-        "command": command,
-        "row_count": row_count,
-        "package_versions": _versions(),
-        "commit": _commit(),
-        "sha256": sha256(output),
-        "utc_time": datetime.now(UTC).isoformat(),
-    }
-    if details is not None:
-        entry["details"] = details
-    
-    # Lock the folder: it outlives the replacement of the manifest and leaves no file behind.
-    folder = os.open(manifest_path.parent, os.O_RDONLY)
-    try:
-        fcntl.flock(folder, fcntl.LOCK_EX)
+    entry = _file_entry(manifest_path, output, source, command, row_count, details)
+    with locked_directory(manifest_path.parent):
         manifest = load_manifest(manifest_path)
         manifest["files"][key] = entry
         write_json(manifest_path, manifest)
-    finally:
-        os.close(folder)
-    
+
     # Keep raw files read-only once recorded.
     if raw:
         output.chmod(output.stat().st_mode & ~0o222)
     return entry
+
+
+def publish_files(
+    staged: dict[Path, Path],
+    *,
+    source: Any,
+    command: str,
+    row_count: int,
+    details: dict[str, Any] | None = None,
+) -> None:
+    """Publish prepared files and their manifest entries under the same locks.
+
+    Arguments
+    ---------
+    staged : dict[Path, Path]
+        Final output paths mapped to closed temporary files beside them.
+    source : Any
+        Inputs shared by these outputs, as for record_file.
+    command : str
+        Command that prepared the files.
+    row_count : int
+        Number of rows represented by the outputs.
+    details : dict[str, Any] | None, default None
+        Additional provenance common to the outputs.
+
+    Notes
+    -----
+    Hash the private files before taking the locks. Hold all destination folders in a fixed order while merging the records and replacing the files. Temporary hard links let us restore the previous set on an exception without copying the catalogues.
+    """
+    entries = {
+        path: _file_entry(
+            path.parent / "manifest.json", part, source, command, row_count, details
+        )
+        for path, part in staged.items()
+    }
+    replacements = staged.copy()
+    with ExitStack() as stack:
+        backups = {}
+        for folder in sorted({path.parent for path in staged}):
+            stack.enter_context(locked_directory(folder))
+            manifest = folder / "manifest.json"
+            records = load_manifest(manifest)
+            for path, entry in entries.items():
+                if path.parent == folder:
+                    records["files"][path.name] = entry
+            part = stack.enter_context(staged_path(manifest))
+            write_json(part, records)
+            replacements[manifest] = part
+            backups[folder] = Path(stack.enter_context(TemporaryDirectory(dir=folder)))
+
+        previous = {}
+        for path in replacements:
+            if path.exists():
+                backup = backups[path.parent] / path.name
+                backup.hardlink_to(path)
+                previous[path] = backup
+
+        try:
+            for path, part in replacements.items():
+                part.replace(path)
+        except BaseException:
+            for path in replacements:
+                if path in previous:
+                    previous[path].replace(path)
+                else:
+                    path.unlink(missing_ok=True)
+            raise

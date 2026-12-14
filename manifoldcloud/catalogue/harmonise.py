@@ -16,6 +16,7 @@ from manifoldcloud.catalogue.sizes import (
     combine_axes,
     diffsky_axes,
 )
+from manifoldcloud.core.config import check_diffsky
 from manifoldcloud.core.provenance import verified_entry
 from manifoldcloud.core.sampling import uniform_from_id
 
@@ -148,12 +149,14 @@ def check_raw_files(
     FileNotFoundError
         A raw file is missing. The message names the first one and the command that fetches it.
     ValueError
-        The catalogue name is unknown.
+        The catalogue name is unknown or the Diffsky configuration is unsupported.
 
     Notes
     -----
     The check looks for the files and reads none of them. read_raw compares each file that it reads with the checksum of its manifest.
     """
+    if name == "diffsky":
+        check_diffsky(config)
     paths = raw_paths(name, root, config)
     for path in paths:
         if not path.is_file():
@@ -211,12 +214,14 @@ def read_raw(
     Raises
     ------
     ValueError
-        The catalogue name is unknown, the patch is absent from the settings or a raw file fails checksum verification.
+        The catalogue name is unknown, the patch is absent from the settings, Diffsky is configured with an unsupported release or shell list, or a raw file fails checksum verification.
 
     Notes
     -----
     The Flagship 2 data query names no order, and the noise of a patch is drawn in row order with one generator, so the photometry would depend on the order in which CosmoHub returned the rows. Each patch is therefore sorted within itself by its identifiers, with sort_flagship_rows, before anything is drawn. Diffsky is read in the order of its files, which no service decides.
     """
+    if name == "diffsky":
+        check_diffsky(config)
     paths = raw_paths(name, root, config, patch)
     for path in paths:
         if verified_entry(path.with_name("manifest.json"), path) is None:
@@ -290,18 +295,29 @@ def harmonise_flagship(raw: pd.DataFrame, h: float) -> pd.DataFrame:
     -------
     pandas.DataFrame
         Harmonised rows with AB magnitudes, half-light axes in arcseconds and log₁₀ stellar masses in solar units.
+
+    Raises
+    ------
+    ValueError
+        A bulge-only row assigns some flux to the disk or lacks a valid bulge fraction, or a contributing component has invalid axes.
     """
     a_disk, a_bulge = raw["disk_r50"], raw["bulge_r50"]
     b_disk = a_disk * raw["disk_axis_ratio"]
     b_bulge = a_bulge * raw["bulge_axis_ratio"]
     fraction = raw["bulge_fraction"]
+    bulge_only = raw["dominant_shape"].eq(0)
+    if (bulge_only & ~fraction.eq(1).fillna(False)).any():
+        raise ValueError(
+            "Flagship 2 bulge-only rows (dominant_shape = 0) require bulge_fraction = 1 "
+            "for both the photometric aperture and the second-moment radius."
+        )
     a_hl, b_hl = combine_axes(
         a_disk,
         b_disk,
         a_bulge,
         b_bulge,
         fraction,
-        bulge_only=raw["dominant_shape"].eq(0),
+        bulge_only=bulge_only,
     )
     
     # Convert source fluxes and map provider names to the common columns.

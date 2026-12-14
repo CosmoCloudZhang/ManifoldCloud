@@ -5,13 +5,13 @@ from collections.abc import Iterable
 from math import isfinite, pi, radians, sin
 from types import SimpleNamespace
 
+from manifoldcloud.core.config import FLAGSHIP_COUNT_CUTS as COUNT_CUTS
+
 I_FLUX = "lsst_i_el_model3_ext"
 I_MAG = f"-2.5 * log10({I_FLUX}) - 48.6"
 KINDS = "kind IN (0, 1)"
 # The two columns that identify a galaxy together. The build puts the rows of a patch in their ascending order, halo_id first.
 IDENTIFIERS = ("halo_id", "galaxy_id")
-# Every count query measures these limits.
-COUNT_CUTS = (26.5, 25.5, 25.3, 24.5, 24.1)
 
 
 def _identifier(name: str) -> str:

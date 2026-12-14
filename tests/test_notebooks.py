@@ -1,11 +1,17 @@
-"""Check the stored form and public Python names of the example notebooks."""
+"""Check notebook storage, public Python names and selected example cells."""
 
 import ast
 import json
 from importlib import import_module
 from pathlib import Path
+from unittest.mock import Mock
 
+import pandas as pd
 import pytest
+from matplotlib.figure import Figure
+
+from manifoldcloud.catalogue.build import write_catalogue
+from manifoldcloud.core.config import load
 
 NOTEBOOK_ROOT = Path(__file__).resolve().parents[1] / "notebooks"
 NOTEBOOKS = (
@@ -69,3 +75,62 @@ def test_notebook_uses_the_stored_form_and_public_names(notebook: str) -> None:
             assert cell["outputs"] == [], f"{location} has stored outputs"
             assert cell["execution_count"] is None, f"{location} has an execution count"
             _check_imports_and_attributes("".join(cell["source"]), location)
+
+
+@pytest.mark.parametrize("configured", [0.1, 0.2])
+def test_validation_shows_the_configured_resolution_limit(
+    tmp_path: Path,
+    configured: float,
+) -> None:
+    """The table and both panels include the configured limit exactly once.
+
+    Arguments
+    ---------
+    configured : float
+        Minimum squared size ratio, either a standard trial or an additional limit.
+    """
+    notebook = NOTEBOOK_ROOT / "catalogue/validation.ipynb"
+    cells = {
+        cell["id"]: "".join(cell["source"])
+        for cell in json.loads(notebook.read_bytes())["cells"]
+    }
+    config = load()
+    config.selection.resolution_min = configured
+    table = pd.DataFrame(
+        {
+            "z_true": [0.5, 0.8],
+            "mag_i_obs": [20.0, 21.0],
+            "snr": [12.0, 15.0],
+            "resolution": [0.15, 1.1],
+            "is_synthetic": [False, False],
+        }
+    )
+    path = tmp_path / "example.hdf5"
+    write_catalogue(path, table, {})
+    figure = Figure()
+    plots = Mock()
+    plots.subplots.return_value = (figure, figure.subplots(1, 2))
+    namespace = {
+        "config": config,
+        "paths": {"flagship": path, "diffsky": path},
+        "z_min": config.selection.z_min,
+        "z_max": config.selection.z_max,
+    }
+    exec(cells["validation-imports"], namespace)
+    namespace["plt"] = plots
+    for cell in (
+        "sensitivity-table",
+        "redshift-histogram",
+        "resolution-curves",
+        "resolution-figure",
+    ):
+        exec(cells[cell], namespace)
+    expected = {0.1, 0.5, 1.0, configured}
+    limits = namespace["resolution_results"].index.get_level_values("Limit on η")
+    assert len(limits) == 2 * len(expected)
+    assert set(map(float, limits)) == expected
+    for axis in figure.axes:
+        assert len(axis.patches) == len(expected)
+        assert len({curve.get_linestyle() for curve in axis.patches}) == len(expected)
+        solid = [p.get_label() for p in axis.patches if p.get_linestyle() == "-"]
+        assert solid == [rf"$\eta > {configured:g}$"]

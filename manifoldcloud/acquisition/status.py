@@ -20,7 +20,7 @@ from manifoldcloud.acquisition.fetch_diffsky import (
     stored_shell,
 )
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder, query_is_current
-from manifoldcloud.core.config import load, resolve_data_root
+from manifoldcloud.core.config import check_diffsky, load, resolve_data_root
 from manifoldcloud.core.provenance import load_manifest, verified_entry
 
 FLAGSHIP_FILES = {
@@ -52,6 +52,7 @@ def diffsky_status(
     dict[str, pathlib.Path | list[int] | int | bool]
         Raw folder, verified and missing shell steps, verified galaxy count, whether the transmission curves verify and, as other_settings, the steps whose file matches its checksum and whose record names other acquisition settings than the present ones or none.
     """
+    check_diffsky(config, patch)
     folder = diffsky_folder(root, config, patch)
     verified, other, rows = [], [], 0
     for step in config.diffsky.steps:
@@ -91,7 +92,7 @@ def flagship_status(
     Returns
     -------
     dict[str, pathlib.Path | list[str] | int | bool | None]
-        Raw folder, labels of verified and missing files, the galaxy count if the catalogue verifies and, as current, whether the stored data query is the query of the present settings and precedes its result. None marks an unavailable count.
+        Raw folder, labels of verified and missing files, the galaxy count if the catalogue verifies and whether the data query (current) and count query (count_current) match the present settings and precede their results. None marks an unavailable count.
     """
     folder = flagship_folder(root, config, patch)
     manifest = folder / "manifest.json"
@@ -106,6 +107,7 @@ def flagship_status(
         "missing": [label for label, entry in entries.items() if not entry],
         "rows": catalogue["row_count"] if catalogue else None,
         "current": query_is_current(config, folder, patch),
+        "count_current": query_is_current(config, folder, patch, count=True),
     }
 
 
@@ -140,6 +142,7 @@ def check_raw_settings(name: str, root: str | Path, config: SimpleNamespace) -> 
         return
     if name != "diffsky":
         raise ValueError(f"Unknown catalogue: {name}")
+    check_diffsky(config)
     for patch in config.diffsky.patches:
         folder = diffsky_folder(root, config, patch)
         records = load_manifest(folder / "manifest.json")["files"]
@@ -167,12 +170,13 @@ def report(root: str | Path, config: SimpleNamespace) -> bool:
     Returns
     -------
     bool
-        True when all Flagship files, Diffsky shells and transmission curves match their checksums, every shell was fetched with the present settings and every stored data query is the query of the present settings.
+        True when all Flagship files, Diffsky shells and transmission curves match their checksums, every shell was fetched with the present settings and both stored Flagship queries match the present settings and precede their results.
     """
+    check_diffsky(config)
     print(f"Data root: {root}")
     patches = config.diffsky.patches
     steps = len(config.diffsky.steps)
-    complete = bool(patches)
+    complete = True
     for patch in patches:
         # Report the Diffsky shells and curves.
         diffsky = diffsky_status(root, config, patch)
@@ -202,12 +206,16 @@ def report(root: str | Path, config: SimpleNamespace) -> bool:
         stale = "catalogue" in flagship["verified"] and not flagship["current"]
         if stale:
             print("  the stored data query is not the query of the present settings")
+        stale_count = "count result" in flagship["verified"] and not flagship["count_current"]
+        if stale_count:
+            print("  the stored count query differs from the settings or is newer than its result")
         if (
             diffsky["missing"]
             or diffsky["other_settings"]
             or not diffsky["curves"]
             or flagship["missing"]
             or stale
+            or stale_count
         ):
             complete = False
     

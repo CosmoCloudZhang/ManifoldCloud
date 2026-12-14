@@ -17,7 +17,7 @@ import pandas as pd
 import pytest
 
 from manifoldcloud.acquisition import diffsky, fetch_diffsky
-from manifoldcloud.core.config import load
+from manifoldcloud.core.config import DIFFSKY_REFERENCE, load
 from manifoldcloud.core.provenance import (
     atomic_path,
     load_manifest,
@@ -68,7 +68,7 @@ def test_reference_values_belong_to_the_default_settings() -> None:
     with settings.open("rb") as source:
         default = tomllib.load(source)["diffsky"]
     patches = tuple(default["patches"])
-    assert (default["catalogue"], patches) == fetch_diffsky.MEASURED_ON, (
+    assert (default["catalogue"], patches) == DIFFSKY_REFERENCE[:2], (
         "Measure REFERENCE_COUNTS, REFERENCE_STEP_300_BRIGHT and FULL_SOURCE_BYTES "
         "of the Diffsky fetch and DEPTH_REFERENCE of the validation on the new build "
         "or patch."
@@ -79,9 +79,18 @@ def test_reference_values_belong_to_the_default_settings() -> None:
         fetch_diffsky.FULL_SOURCE_BYTES,
     ):
         assert reference.keys() == set(patches)
-    steps = default["steps"]
-    assert (len(steps), min(steps), max(steps)) == fetch_diffsky.MEASURED_STEPS, (
+    assert tuple(default["steps"]) == DIFFSKY_REFERENCE[2], (
         "Measure FULL_SOURCE_BYTES of the Diffsky fetch on the new step list."
+    )
+
+
+@pytest.fixture
+def three_shell_reference(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the three shells and two patches of the fabricated catalogue as reference."""
+    data = CONFIG.diffsky
+    monkeypatch.setattr(
+        "manifoldcloud.core.config.DIFFSKY_REFERENCE",
+        (data.catalogue, tuple(data.patches), tuple(data.steps)),
     )
 
 
@@ -208,7 +217,7 @@ def _record_source_size(
     steps: Sequence[int],
     patch: int = 14,
 ) -> None:
-    """Make the size of the fabricated source files the recorded size of a patch.
+    """Use the fabricated shells and their total size as the reference for a patch.
 
     Arguments
     ---------
@@ -227,6 +236,10 @@ def _record_source_size(
         for path in diffsky.shell_locations(source, step, patch)
     )
     monkeypatch.setitem(fetch_diffsky.FULL_SOURCE_BYTES, patch, size)
+    monkeypatch.setattr(
+        "manifoldcloud.core.config.DIFFSKY_REFERENCE",
+        (*DIFFSKY_REFERENCE[:2], tuple(steps)),
+    )
 
 
 def _store_shell(
@@ -601,6 +614,33 @@ def test_fetch_reads_stored_shells_again_only_under_other_settings(
         assert fetch_diffsky.fetched_with(second[name]["details"], config, 14)
 
 
+def test_incomplete_settings_fail_before_cache_or_verification(
+    complete_fixture: tuple[SimpleNamespace, Path, list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Having a full cache cannot make an incomplete or repeated list of steps valid.
+
+    Arguments
+    ---------
+    complete_fixture : tuple[types.SimpleNamespace, pathlib.Path, list[str]]
+        Settings, folder and command for a patch with two measured shells.
+    """
+    config, folder, arguments = complete_fixture
+    fetch_diffsky.main(arguments)
+    manifest = folder / "manifest.json"
+    original = manifest.read_bytes()
+    capsys.readouterr()
+    for steps in ([], [475], [475, 475]):
+        config.diffsky.steps = steps
+        with pytest.raises(SystemExit) as stopped:
+            fetch_diffsky.main(arguments)
+        assert stopped.value.code == 1
+        assert "diffsky.steps" in capsys.readouterr().err
+        with pytest.raises(ValueError, match="diffsky.steps"):
+            fetch_diffsky.verify(config, folder, 14)
+    assert manifest.read_bytes() == original
+
+
 def test_fetch_stays_offline_when_everything_is_stored(
     complete_fixture: tuple[SimpleNamespace, Path, list[str]],
     tmp_path: Path,
@@ -789,17 +829,15 @@ def test_missing_curves_are_refused(tmp_path: Path) -> None:
 
 def test_a_patch_without_reference_values_is_refused(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The command names a configured patch for which no reference values are recorded."""
     _, _, _, arguments = fetch_fixture
-    catalogue, _ = fetch_diffsky.MEASURED_ON
-    monkeypatch.setattr(fetch_diffsky, "MEASURED_ON", (catalogue, (13,)))
+    fetch_diffsky.load().diffsky.patches.append(15)
     with pytest.raises(SystemExit) as stopped:
         fetch_diffsky.main([*arguments, "--check"])
-    assert stopped.value.code == 2
-    assert "No reference values are recorded for patch 14." in capsys.readouterr().err
+    assert stopped.value.code == 1
+    assert "Got [14, 13, 15]" in capsys.readouterr().err
 
 
 def test_support_copy_refuses_shell_sized_files(
@@ -1140,6 +1178,7 @@ def test_verify_checks_a_fetched_shell_offline(
     )
 
 
+@pytest.mark.usefixtures("three_shell_reference")
 def test_verify_covers_the_whole_catalogue_and_the_curves(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -1193,6 +1232,7 @@ def test_verify_covers_the_whole_catalogue_and_the_curves(
         fetch_diffsky.verify(CONFIG, folder, 14)
 
 
+@pytest.mark.usefixtures("three_shell_reference")
 def test_verify_selects_one_patch_or_uses_each_patch_box(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1234,6 +1274,7 @@ def test_verify_selects_one_patch_or_uses_each_patch_box(
     assert text.count("Diffsky acquisition verified.") == 2
 
 
+@pytest.mark.usefixtures("three_shell_reference")
 @pytest.mark.parametrize(
     "record",
     [
@@ -1273,6 +1314,7 @@ def test_verify_refuses_shells_fetched_with_other_settings(
     )
 
 
+@pytest.mark.usefixtures("three_shell_reference")
 def test_verify_judges_the_rows_outside_the_box_of_a_complete_patch(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -1327,6 +1369,7 @@ def test_check_and_fetch_compare_the_source_size_with_the_recorded_size(
     for step in steps[:-1]:
         _copy_sources(source, step)
     monkeypatch.setattr(fetch_diffsky, "load", lambda: config)
+    monkeypatch.setattr("manifoldcloud.core.config.DIFFSKY_REFERENCE", DIFFSKY_REFERENCE)
     for action in ("--check", "--fetch"):
         with pytest.raises(SystemExit) as error:
             fetch_diffsky.main([*arguments, action])
@@ -1355,6 +1398,10 @@ def test_verify_compares_the_source_counts_of_the_reference_shells(
     """Shells of the reference steps are refused with other source counts than the recorded ones and pass with them."""
     config = deepcopy(CONFIG)
     config.diffsky.steps = [300, 442, 487]
+    monkeypatch.setattr(
+        "manifoldcloud.core.config.DIFFSKY_REFERENCE",
+        (config.diffsky.catalogue, (14, 13), tuple(config.diffsky.steps)),
+    )
     shells = {300: [22.0], 442: [24.0], 487: [26.495]}
     folder = fetch_diffsky.diffsky_folder(tmp_path, config, 14)
     for step, magnitudes in shells.items():
@@ -1408,6 +1455,7 @@ def test_reference_shell_counts_and_bright_count_are_selected_by_patch() -> None
         fetch_diffsky.check_reference_counts(13, 300, counts)
 
 
+@pytest.mark.usefixtures("three_shell_reference")
 @pytest.mark.parametrize(
     "change, message",
     [

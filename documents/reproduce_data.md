@@ -8,7 +8,9 @@ Sections 1 to 3 cover the acquisition, which is complete and tested. Both catalo
 
 Create and check the environment as described in the [README](../README.md), then work from the repository root with `ManifoldConda` active.
 
-The settings list the patches and their total area under `[diffsky]` and give the corresponding Flagship 2 box for each patch. The Flagship 2 fetch, the build and the validation check that each box covers one patch (32.2289 deg² in the default settings) and that the boxes together cover `diffsky.area_deg2`, with a tolerance of 0.001 deg² for each comparison, and they refuse two boxes that overlap. The raw folders take the patch numbers from the settings. The reference values of the Diffsky fetch and validation were measured on patches 14 and 13 of `lsst_dp2_10_22_2026`. A test checks that these match the build, the patches and the shells of the default settings. The commands compare with them whatever the settings hold, so another build or another list of shells fails the comparison, and a patch without recorded values is refused. [Default settings](../config/default.toml)
+The settings list the patches and their total area under `[diffsky]` and give the corresponding Flagship 2 box for each patch. The Flagship 2 fetch, the build and the validation check that each box covers one patch (32.2289 deg² in the default settings) and that the boxes together cover `diffsky.area_deg2`, with a tolerance of 0.001 deg² for each comparison, and they refuse two boxes that overlap. The raw folders take the patch numbers from the settings.
+
+The Diffsky reference measurements apply to build `lsst_dp2_10_22_2026` alone. Choose patch 14, patch 13 or both, listing each once. The commands require all 67 shell steps in the [default settings](../config/default.toml) exactly once, in any order, even when reusing local files. A different build, patch or set of shells needs new reference measurements.
 
 Git ignores all of `outputs/`, including generated figures and tables. The default data folder, `outputs/data/`, is created on first use. To keep the data elsewhere, choose an existing folder in one of three ways; the first that is set wins:
 
@@ -26,17 +28,19 @@ The acquired files take about 7.3 GB across both patches, with 2.9 GB for Flagsh
 | 2. Fetch | `--fetch` | The data query and its download for each box | The extraction of the 67 shells per patch |
 | 3. Verify | `--verify` | Offline check of the stored rows | Offline check of the stored rows |
 
-Only the sign-in differs. Flagship needs a CosmoHub account, so its first two steps ask for an e-mail and a password. Diffsky needs no account.
+Flagship 2 needs a CosmoHub account for new queries. Diffsky needs no account.
 
 The examples below select patch 14. Use `--patch 13` instead for the other patch, or omit `--patch` to process both patches in settings order, patch 14 followed by patch 13.
 
 Both fetch steps skip what is already stored, intact and fetched with the present settings, so the same command can be run again after an interruption. For Flagship 2 the SQL stored beside a result must be the query that the settings describe. For Diffsky the record of each shell must name the acquisition limit and the columns of the settings. When everything is stored, each command says so in one sentence and asks nothing of the server. Add `--refresh` to fetch again anyway.
 
-Both catalogues are fetched to the same faint limit, original i < 26.5. This guide calls it the acquisition limit. The original magnitude is the one the provider gives, before any noise is added. The comparisons and the gold sample of section 4 use a brighter limit, the gold-sample limit of i < 24.1.
+Both catalogues use the same acquisition limit, original i < 26.5 by default. The original magnitude is the one the provider gives, before any noise is added. The settings accept `cuts.preselection_i` of 26.5, 25.5 or 25.3. These limits all have a Flagship 2 count and include the full sample needed for the density check at i < 25.3. The comparisons and the gold sample of section 4 use a brighter limit, the gold-sample limit of i < 24.1.
 
 ## 1. Flagship 2
 
-Use your CosmoHub account to acquire Flagship 2. The script signs in through CosmoHub's web API and asks for the e-mail and password at a prompt. The password is not shown, and neither is stored. A command that covers several patches asks once and keeps the session for the later patches. The script reads `COSMOHUB_EMAIL` and `COSMOHUB_PASSWORD` from the environment where they are set and asks only for what is missing. Keep the password out of commands and files.
+The script signs in through CosmoHub's web API. It reads `COSMOHUB_EMAIL` and `COSMOHUB_PASSWORD` from the environment where they are set and prompts for what is missing. It hides the password at the prompt and keeps it in memory during sign-in. A command that covers several patches asks once and keeps the session for the later patches. Keep the password out of commands and files.
+
+**Keep the raw Parquet files private.** CosmoHub included the account holder's e-mail address in the metadata of `counts.parquet` and `flagship.parquet` for both patches. Check derived files for identifying metadata before any authorised sharing.
 
 CosmoHub publishes no documentation for this API. The script makes the same calls as the CosmoHub website, and both queries ran this way on 26 November 2026 and again for patch 14 on 5 December and patch 13 on 6 December. If CosmoHub changes the API, the script stops and names the step that failed.
 
@@ -87,7 +91,7 @@ The check is offline. For each requested patch it recomputes the checksums and r
 
 - every row lies inside the box at the precision of the stored positions;
 - every row is a galaxy (`kind` 0 or 1);
-- every row has a positive i-band flux and passes the acquisition limit, original i < 26.5;
+- every row has a positive i-band flux and passes the acquisition limit (original i < 26.5 by default);
 - the row count equals the count query;
 - the density at i < 25.3 is within 10% of 192,700 per deg²;
 - the SQL stored beside the results is the query that the settings describe now, and no result is older than its SQL, so a query that failed after a change of the settings cannot pass with the earlier result.
@@ -102,7 +106,7 @@ Diffsky is read from a public HTTPS server and needs no account. Each patch has 
 python scripts/acquisition/fetch_diffsky.py --check --patch 14
 ```
 
-This transfers no catalogue data. It asks the server for the size of each source file and compares the total for each patch with its recorded source size.
+This transfers no catalogue data. It asks the server for the size of each source file and compares the total for each patch with its recorded source size. A change to the contents that leaves this total unchanged passes the size check.
 
 ### 2.2 Fetch: extract the shells
 
@@ -115,7 +119,7 @@ What to expect:
 - **Duration:** the command reads three shells at a time, each in a process of its own. The table gives the measured transfer and time for each patch.
 - **Restarting:** run the same command again. Shells whose files match their recorded checksums and whose records name the present acquisition limit and columns are skipped. A shell stored under other settings, or before its record named them, is read again.
 - **Outages:** a shell that fails is tried again after 30 s and after 120 s. If it still fails, the other shells are read to the end, the run names the failed steps, and the same command reads them again.
-- **Output:** `shell_<step>.parquet` for each shell, a copy of the filter transmission curves and `manifest.json`. The folders are `outputs/data/raw/diffsky/lsst_dp2_10_22_2026/patch_14/` and `outputs/data/raw/diffsky/lsst_dp2_10_22_2026/patch_13/`. Each shell keeps the rows within the acquisition limit, original i < 26.5.
+- **Output:** `shell_<step>.parquet` for each shell, a copy of the filter transmission curves and `manifest.json`. The folders are `outputs/data/raw/diffsky/lsst_dp2_10_22_2026/patch_14/` and `outputs/data/raw/diffsky/lsst_dp2_10_22_2026/patch_13/`. Each shell keeps the rows within the acquisition limit (original i < 26.5 by default).
 
 | Patch | Source bytes | Transferred | Fetch time | Stored rows | Raw folder bytes |
 |---|---:|---:|---:|---:|---:|
@@ -135,7 +139,7 @@ The check is offline. For each requested patch it recomputes every checksum and 
 - all 67 shells and the transmission curves are present and unchanged;
 - the record of every shell names the catalogue, the patch, the acquisition limit and the columns of the settings;
 - every shell has the needed columns and the row count in its manifest record;
-- every row carries the step of its shell and the number of the patch, and passes the acquisition limit, original i < 26.5;
+- every row carries the step of its shell and the number of the patch, and passes the acquisition limit (original i < 26.5 by default);
 - the four reference shells (steps 487, 442, 392 and 300) have the source row counts recorded in the package;
 - a shell without rows occurs only at the highest redshifts.
 
@@ -149,7 +153,7 @@ The check also counts the rows outside each patch's Flagship 2 box, 897 of 9,906
 python scripts/acquisition/status.py
 ```
 
-The report is offline and lists every patch of both catalogues. It recomputes the checksum of every stored file and lists what is missing or changed. It ends with `Acquisition complete.` once the 67 shells, their transmission curves and the four Flagship files verify for each patch, every shell was fetched with the present settings and every stored Flagship 2 data query is the query of the settings. Shells stored under other settings are listed under `fetched with other settings`.
+The report is offline. For each patch it verifies the checksums of the 67 Diffsky shells, their transmission curves and the four Flagship 2 files. Each shell must match the acquisition settings. Both the count and data SQL must match the current Flagship 2 queries, and each result must have a manifest timestamp at least as recent as its SQL. The report lists any failures and prints `Acquisition complete.` when all these checks pass. Use the two `--verify` commands to check the rows themselves.
 
 ### What the rows are
 
@@ -200,11 +204,15 @@ On 7 December 2026, the full build took 178 seconds. The build writes `flagship.
 | `flagship.hdf5` | 28,473,394 | 4,270,875 | 2,789,009,662 |
 | `diffsky.hdf5` | 19,917,820 | 4,334,772 | 2,092,583,152 |
 
-A combined file keeps its path when the settings change. Validation and the notebooks therefore check each combined file before they read it. The file must match the checksum in its manifest, its recorded sources must be the raw files that the settings name now, with the checksums that the manifests of the raw folders hold now, and its recorded settings must equal the present ones: the acquisition limit, for Flagship 2 the table and the boxes, the constants of the conversion (`flagship.h`, `diffsky.h0` and `diffsky.omega_m`), the noise model, the patches and their seeds, the order of the rows, the limits of the gold sample and of the later shear-noise cut, and the area. The record states the acquisition settings as they were at the build, and the `--verify` step of each fetch is the check of the raw files themselves. The check reads the raw manifests and not the raw files, so a machine needs the raw folders to use a combined file. If one of these fails, the command names it and asks for `python scripts/catalogue/build.py`. The build itself refuses raw files fetched under other settings than the present ones, by the rule of section 3. [Catalogue build](../manifoldcloud/catalogue/build.py)
+A combined file keeps its path when the settings change. Before reading it, validation and the catalogue notebooks call [`check_catalogue`](../manifoldcloud/catalogue/build.py). It compares the file's checksum and all embedded HDF5 attributes, including row counts and selection results, with the manifest. The recorded acquisition and conversion settings, noise model, patches, seeds, row order, gold and shear limits and area must agree with the current settings.
+
+The check also compares the recorded raw paths and checksums with the expected paths and raw manifests. Like the build, it checks the requested columns and acquisition limit against the stored Flagship 2 data SQL or the Diffsky shell records. Keep the raw manifests and Flagship 2 `query.sql` files in place. This check reads no raw Parquet rows. Use `--verify` for each catalogue to check its raw files, then rebuild any outdated combined file.
 
 Validation writes its summary to `outputs/tables/data_validation_summary.json`. It includes `comparison` for counts, densities, mean redshifts and distances at each stage, `composition` for the kinds of galaxy, `sensitivity` for how the limit on the squared size ratio and the synthetic galaxy population affect the gold sample, `reference` for the comparison with Rubin Year 1 that weights the gold galaxies below the shear-noise limit, and `patches` for the gold sample patch by patch. The count `i_lt_24_1` of `totals` holds every row with an original i below the gold-sample limit, without the bright limit and the redshift range of the stages, and `median_i_error` is measured within 0.1 mag of that limit. Validation compares the stored `gold` flag of every row with the cuts of the present settings, checks the transmission curves of every Diffsky patch and writes nothing until the summary and every figure are ready and the depth check of Diffsky has passed.
 
-Validation writes ten PDFs and their manifest to `outputs/figures/data_validation/`.
+Use separate data and output folders for independent experiments. Finish acquisition before starting the build. The build publishes each combined catalogue with its manifest entry under a directory lock. Validation holds a shared lock while reading the catalogues and records both catalogue SHA-256 digests in the new validation manifests.
+
+Validation writes ten PDFs and their manifest to `outputs/figures/data_validation/`. It publishes the summary, figures and their records together under locks. If a replacement raises an exception, the writer restores the previous files from temporary hard links. A forced process termination or power failure can interrupt this recovery. After such an interruption, check the catalogues and rerun validation before using the results.
 
 | Comparison | Figure files |
 |---|---|
@@ -214,7 +222,7 @@ Validation writes ten PDFs and their manifest to `outputs/figures/data_validatio
 | All three stages | `mismatch.pdf` |
 | Gold galaxies below the shear-noise limit and Rubin Year 1 | `gold_shear_reference.pdf` |
 
-The cuts are the strict inequalities `selection.i_min < i < cuts.year1_i` and `selection.z_min < z_true < selection.z_max`. The defaults are 16 < i < 24.1 and 0 < z_true < 3. The faint limit of 24.1 is the gold-sample limit. The LSST DESC Science Requirements Document defines the gold sample of Rubin Year 1 by this cut, one magnitude brighter than the median i-band depth after one year. It is not the limit used to acquire the catalogues, which is the acquisition limit of 26.5. The original and observed stages use their own i magnitudes and colours. The gold sample uses observed photometry and the `gold` flag, which applies the cuts to the observed i magnitude and true redshift and then the two cuts on μ and η. [Default settings](../config/default.toml) · [LSST DESC Science Requirements Document](https://arxiv.org/abs/1809.01669)
+The cuts are the strict inequalities `selection.i_min < i < cuts.year1_i` and `selection.z_min < z_true < selection.z_max`. The defaults are 16 < i < 24.1 and 0 < z_true < 3. The Rubin Year 1 reference distribution requires `selection.z_min` to be zero or positive. The LSST DESC Science Requirements Document defines the gold sample of Rubin Year 1 by the faint limit of 24.1, one magnitude brighter than the median i-band depth after one year. The default acquisition limit is 26.5. The original and observed stages use their own i magnitudes and colours. The gold sample uses observed photometry and the `gold` flag, which applies the cuts to the observed i magnitude and true redshift and then the two cuts on μ and η. [Default settings](../config/default.toml) · [LSST DESC Science Requirements Document](https://arxiv.org/abs/1809.01669)
 
 ### 4.1 Columns and units
 
@@ -237,7 +245,7 @@ Each file keeps every raw row, one patch after the other in settings order. Diff
 | `snr`, `resolution`, `shape_noise` | 32-bit float | Signal-to-noise ratio μ, squared size ratio η and shear noise σ_γ from the observed r and i bands |
 | `gold` | Boolean | Membership in the gold sample |
 
-Harmonisation stops at a Flagship 2 row with a zero or negative flux in any band, an axis ratio above 1 for a contributing component, or a bulge fraction above 1 used for weighting. The acquired catalogue passed these checks.
+Harmonisation stops at a Flagship 2 row with a zero or negative flux in any band, an axis ratio above 1 for a contributing component, or a bulge fraction above 1 used for weighting. A bulge-only row (`dominant_shape = 0`) must have `bulge_fraction = 1` so that the photometric aperture and second-moment radius use the same light distribution. The acquired catalogue passed these checks.
 
 ### 4.2 Rubin Year 1 photometry
 
@@ -322,4 +330,4 @@ one_percent = table[table["random_index"] < 0.01]
 
 ## Data terms
 
-The project notes record that Flagship is distributed under CC BY-NC 3.0 IGO and asks users to cite the Flagship papers and CosmoHub. No redistribution licence has been identified for Diffsky. The Diffsky build used here is read from its author's working folder on the NERSC portal and has not been announced as a release, so its files can change. The checks of section 2 would report such a change. Check the providers' current terms before sharing any file derived from either catalogue.
+The project notes record that Flagship is distributed under CC BY-NC 3.0 IGO and asks users to cite the Flagship papers and CosmoHub. No redistribution licence has been identified for Diffsky. The Diffsky build used here is read from its author's working folder on the NERSC portal and has not been announced as a release, so its files can change. The offline checks verify the local files against their manifests. An upstream change can go undetected if the file sizes, labels and checked counts stay the same. Check the providers' current terms before sharing any file derived from either catalogue.

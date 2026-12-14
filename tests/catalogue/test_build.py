@@ -1,6 +1,8 @@
 """Check the combined catalogue files using small, verified raw inputs."""
 
+import fcntl
 import json
+import os
 from copy import deepcopy
 from math import asin, degrees, radians, sin
 from pathlib import Path
@@ -109,6 +111,7 @@ def _store_raw(
 def raw_files(
     tmp_path: Path,
     raw_catalogues: tuple[pd.DataFrame, pd.DataFrame],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]:
     """Prepare a verified Flagship file and two verified Diffsky shells.
 
@@ -126,6 +129,10 @@ def raw_files(
     config.diffsky.steps = [487, 97]
     config.diffsky.patches = [14]
     config.diffsky.area_deg2 = 32.2289
+    monkeypatch.setattr(
+        "manifoldcloud.core.config.DIFFSKY_REFERENCE",
+        (config.diffsky.catalogue, (14, 13), tuple(config.diffsky.steps)),
+    )
     flagship, diffsky = raw_catalogues
     folder = flagship_folder(tmp_path, config, 14)
     _store_raw(folder, "flagship.parquet", flagship, config)
@@ -179,10 +186,17 @@ def two_patch_files(
     return config
 
 
-def test_raw_paths_and_rows_follow_patch_then_shell_order(tmp_path: Path) -> None:
+def test_raw_paths_and_rows_follow_patch_then_shell_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The raw reader follows the patch and shell order or selects one patch."""
     config = load()
     config.diffsky.steps = [487, 97]
+    monkeypatch.setattr(
+        "manifoldcloud.core.config.DIFFSKY_REFERENCE",
+        (config.diffsky.catalogue, (14, 13), tuple(config.diffsky.steps)),
+    )
     flagship = tmp_path / "raw" / "flagship2"
     diffsky = tmp_path / "raw" / "diffsky" / config.diffsky.catalogue
     expected = {"flagship": [], "diffsky": []}
@@ -787,6 +801,176 @@ def test_check_accepts_a_fresh_catalogue_and_names_what_went_stale(
         build.check_catalogue("flagship", tmp_path, config)
     path.unlink()
     with pytest.raises(ValueError, match=rf"Missing combined catalogue.*{remedy}"):
+        build.check_catalogue("flagship", tmp_path, config)
+
+
+@pytest.mark.parametrize("name", ["flagship", "diffsky"])
+def test_check_refuses_changed_source_columns(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+    name: str,
+) -> None:
+    """The check verifies the acquisition columns even when the file checksums have not changed.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    name : str
+        Catalogue whose list of requested columns changes.
+    """
+    config, _ = raw_files
+    build.build_catalogue(name, tmp_path, config, command="test columns")
+    changed = deepcopy(config)
+    getattr(changed, name).columns.pop()
+    with pytest.raises(ValueError, match=rf"fetch_{name}\.py --fetch"):
+        build.check_catalogue(name, tmp_path, changed)
+
+
+@pytest.mark.parametrize(
+    "key, replacement",
+    [
+        ("seeds", '{"14": 123}'),
+        ("seeds", "{"),
+        ("selection_steps", None),
+        ("density", 123.0),
+        ("rows", [2, 2]),
+        ("unexpected", "extra"),
+    ],
+)
+def test_check_compares_embedded_attributes_even_with_a_matching_digest(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+    key: str,
+    replacement: str | float | list[int] | None,
+) -> None:
+    """A valid file checksum cannot mask HDF5 attributes that disagree with the manifest.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    key : str
+        Attribute to replace or remove.
+    replacement : str | float | list[int] | None
+        New value, or None to remove the attribute.
+    """
+    config, _ = raw_files
+    build.build_catalogue("diffsky", tmp_path, config, command="test attributes")
+    path = build.catalogue_path(tmp_path, "diffsky")
+    with h5py.File(path, "r+") as file:
+        if replacement is None:
+            del file.attrs[key]
+        else:
+            file.attrs[key] = replacement
+
+    # Simulate measuring the replacement file with the earlier build's metadata.
+    manifest_path = path.with_name("manifest.json")
+    manifest = load_manifest(manifest_path)
+    manifest["files"][path.name]["sha256"] = sha256(path)
+    write_json(manifest_path, manifest)
+    assert verified_entry(manifest_path, path) is not None
+    with pytest.raises(ValueError, match=rf"{key}.*scripts/catalogue/build\.py"):
+        build.check_catalogue("diffsky", tmp_path, config)
+
+
+def test_interrupted_rebuild_keeps_previous_seed_and_record(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A competing writer cannot enter between file and manifest replacement.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and verified raw rows of patch 14.
+    """
+    config, _ = raw_files
+    build.build_catalogue("diffsky", tmp_path, config, command="original")
+    path = build.catalogue_path(tmp_path, "diffsky")
+    manifest = path.with_name("manifest.json")
+    original = manifest.read_bytes()
+    changed = deepcopy(config)
+    changed.seeds.patch_14.noise_diffsky = 123
+    replace = Path.replace
+    checked = []
+
+    def interrupt(part: Path, target: Path) -> Path:
+        """Try to acquire the writer lock at both switches and fail the second."""
+        if target in (path, manifest) and part.suffix == ".part":
+            folder = os.open(path.parent, os.O_RDONLY)
+            try:
+                with pytest.raises(BlockingIOError):
+                    fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(folder)
+            checked.append(target)
+            if target == manifest:
+                assert json.loads(build.read_attributes(path)["seeds"]) == {"14": 123}
+                raise OSError("manifest write interrupted")
+        return replace(part, target)
+
+    monkeypatch.setattr(Path, "replace", interrupt)
+    with pytest.raises(OSError, match="manifest write interrupted"):
+        build.build_catalogue("diffsky", tmp_path, changed, command="new seed")
+    assert checked == [path, manifest]
+    assert manifest.read_bytes() == original
+    assert build.check_catalogue("diffsky", tmp_path, config) == path
+    assert set(path.parent.iterdir()) == {path, manifest}
+
+
+def test_incomplete_diffsky_stops_before_either_build(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A partial patch fails before a two-catalogue build can replace Flagship.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and verified raw rows of patch 14.
+    """
+    config, _ = raw_files
+    config.diffsky.steps = [487]
+    monkeypatch.setattr(build, "load", lambda: config)
+    with pytest.raises(SystemExit) as stopped:
+        build.main(["--data-root", str(tmp_path)])
+    assert stopped.value.code == 1
+    with pytest.raises(ValueError, match="diffsky.steps"):
+        build.build_catalogue("diffsky", tmp_path, config, command="one shell")
+    for operation in (read_raw, check_raw_files):
+        with pytest.raises(ValueError, match="diffsky.steps"):
+            operation("diffsky", tmp_path, config)
+    assert not (tmp_path / "catalogue").exists()
+
+
+def test_check_refuses_an_inconsistent_row_count_or_malformed_details(
+    tmp_path: Path,
+    raw_files: tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]],
+) -> None:
+    """A contradictory row count or invalid details in the manifest give a rebuild instruction.
+
+    Arguments
+    ---------
+    raw_files : tuple[SimpleNamespace, tuple[pd.DataFrame, pd.DataFrame]]
+        Settings and raw rows for the verified local input files.
+    """
+    config, _ = raw_files
+    build.build_catalogue("flagship", tmp_path, config, command="test manifest")
+    path = build.catalogue_path(tmp_path, "flagship")
+    manifest_path = path.with_name("manifest.json")
+    manifest = load_manifest(manifest_path)
+    entry = manifest["files"][path.name]
+    entry["row_count"] += 1
+    write_json(manifest_path, manifest)
+    with pytest.raises(ValueError, match=r"rows.*scripts/catalogue/build\.py"):
+        build.check_catalogue("flagship", tmp_path, config)
+    entry["row_count"] -= 1
+    entry["details"] = None
+    write_json(manifest_path, manifest)
+    with pytest.raises(ValueError, match=r"details.*scripts/catalogue/build\.py"):
         build.check_catalogue("flagship", tmp_path, config)
 
 

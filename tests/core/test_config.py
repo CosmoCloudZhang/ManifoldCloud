@@ -12,7 +12,9 @@ from manifoldcloud.core.config import (
     DATA_ROOT_ENV,
     DEFAULT_DATA_ROOT,
     DEFAULTS_ONLY_ENV,
+    DIFFSKY_REFERENCE,
     REPOSITORY,
+    check_diffsky,
     check_settings,
     load,
     resolve_data_root,
@@ -144,7 +146,8 @@ def test_load_refuses_a_setting_outside_its_range(
         ("cuts.preselection_i", float("inf"), "be finite"),
         ("cuts.year1_i", float("nan"), "be finite"),
         ("selection.i_min", float("-inf"), "be finite"),
-        ("selection.z_min", "0.0", "be finite"),
+        ("selection.z_min", "0.0", "be finite and not negative"),
+        ("selection.z_min", -0.01, "be finite and not negative"),
         ("selection.z_max", True, "be finite"),
         ("selection.snr_min", -1.0, "be finite and not negative"),
         ("selection.resolution_min", -0.1, "be finite and not negative"),
@@ -191,6 +194,63 @@ def test_check_settings_accepts_the_limits_and_absent_settings() -> None:
     check_settings(config)
     check_settings(SimpleNamespace(diffsky=SimpleNamespace(patches=[14])))
     check_settings(SimpleNamespace())
+
+
+@pytest.mark.parametrize("cut", [25.3, 25.5, 26.5])
+def test_supported_acquisition_limits(cut: float) -> None:
+    """The count limits that reach the density reference pass the settings check.
+
+    Arguments
+    ---------
+    cut : float
+        Acquisition limit in mag.
+    """
+    config = load()
+    config.cuts.preselection_i = cut
+    check_settings(config)
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("catalogue", "another_build"),
+        ("patches", []),
+        ("patches", [14, 14]),
+        ("patches", [13, 15]),
+        ("patches", [14.0]),
+        ("steps", []),
+        ("steps", [487]),
+        ("steps", [*DIFFSKY_REFERENCE[2], 487]),
+        ("steps", [97, 97, *DIFFSKY_REFERENCE[2][2:]]),
+        ("steps", [97, 101, *DIFFSKY_REFERENCE[2][2:]]),
+        ("steps", [97.0, *DIFFSKY_REFERENCE[2][1:]]),
+    ],
+)
+def test_diffsky_requires_the_measured_build_and_shells(key: str, value: object) -> None:
+    """The reference check rejects a change of build, unmeasured patches and incorrect shell lists.
+
+    Arguments
+    ---------
+    key : str
+        Diffsky setting to change.
+    value : object
+        Invalid value, including step lists with the same length and endpoints.
+    """
+    config = load()
+    setattr(config.diffsky, key, value)
+    with pytest.raises(ValueError, match=rf"diffsky\.{key}"):
+        check_diffsky(config)
+
+
+def test_diffsky_accepts_either_patch_and_any_shell_order() -> None:
+    """The order can change and a run on one patch still requires the whole patch."""
+    config = load()
+    config.diffsky.steps.reverse()
+    for selected, other in ((13, 14), (14, 13)):
+        config.diffsky.patches = [selected]
+        check_diffsky(config, selected)
+        with pytest.raises(ValueError, match="diffsky.patches"):
+            check_diffsky(config, other)
 
 
 def test_session_uses_defaults_and_refuses_remote_connections() -> None:

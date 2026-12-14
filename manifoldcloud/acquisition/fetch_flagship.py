@@ -1,6 +1,6 @@
 """Acquire the Flagship counts and catalogue from CosmoHub and verify the stored rows.
 
-The script signs in to CosmoHub's web API, submits the SQL, waits for the query and downloads its Parquet result. It leaves counts.parquet, flagship.parquet, the SQL and manifest.json under raw/flagship2/patch_<number>/ in the data root, named after the Diffsky patch whose footprint the box shares. A result that is already stored and matches its checksum is not queried again. The e-mail and password are asked for at a prompt and are never stored.
+The script signs in to CosmoHub's web API, submits the SQL, waits for the query and downloads its Parquet result. It leaves counts.parquet, flagship.parquet, the SQL and manifest.json under raw/flagship2/patch_<number>/ in the data root, named after the Diffsky patch whose footprint the box shares. A result that is already stored and matches its checksum is not queried again. Sign-in credentials are held in memory. CosmoHub can include the account holder's e-mail address in the metadata of both raw Parquet files. Keep those files private.
 
 Run python scripts/acquisition/fetch_flagship.py with --check, --fetch or --verify. Add --patch N to act on one patch, or omit it to act on all patches in settings order. A run over several patches signs in once if it needs CosmoHub and keeps the session for those patches. The catalogue settings supply the table, columns, boxes and magnitude cut.
 """
@@ -28,6 +28,7 @@ from manifoldcloud.acquisition.flagship import (
     count_label,
     flagship_box,
 )
+from manifoldcloud.core.config import FLAGSHIP_REFERENCE_CUT as REFERENCE_CUT
 from manifoldcloud.core.config import load, resolve_data_root
 from manifoldcloud.core.logs import setup_logging
 from manifoldcloud.core.provenance import (
@@ -43,7 +44,6 @@ from manifoldcloud.core.provenance import (
 PROGRAM = "scripts/acquisition/fetch_flagship.py"
 SOURCE = "CosmoHub catalogue 353 (Euclid Flagship 2)"
 # Galaxies per square degree at i < 25.3, from the Flagship counts in the pipeline plan.
-REFERENCE_CUT = 25.3
 REFERENCE_DENSITY = 192_700
 DENSITY_TOLERANCE = 0.10
 # Largest difference in square degrees between the area of the box and the area in the settings. The settings give the bounds of the box and the area to four decimals.

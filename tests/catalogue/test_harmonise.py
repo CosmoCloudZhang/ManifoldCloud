@@ -17,6 +17,7 @@ from manifoldcloud.catalogue.harmonise import (
     sort_flagship_rows,
     validate_harmonised,
 )
+from manifoldcloud.catalogue.selection import second_moment_radius
 from manifoldcloud.core.config import load
 from tests.catalogue.helpers import SCHEMA_FIELDS
 
@@ -135,6 +136,27 @@ def test_flagship_flux_round_trip_and_bulge_only_sizes(
         result["b_hl"],
         [np.sqrt(0.3 * 0.15 ** 2 + 0.7 * 0.4 ** 2), 0.55 * 0.7],
     )
+    assert second_moment_radius(result)[1] == pytest.approx(4.66 * 0.55 * np.sqrt(0.7))
+
+
+@pytest.mark.parametrize("fraction", [0.2, np.nan])
+def test_flagship_rejects_an_inconsistent_bulge_only_row(
+    raw_catalogues: tuple[pd.DataFrame, pd.DataFrame],
+    fraction: float,
+) -> None:
+    """A bulge-only row needs the same unit bulge weight for aperture and lensing sizes.
+
+    Arguments
+    ---------
+    raw_catalogues : tuple[pd.DataFrame, pd.DataFrame]
+        Raw rows including a bulge-only Flagship galaxy with no disk axes.
+    fraction : float
+        Contradictory or missing fraction of the flux in the bulge.
+    """
+    flagship, _ = raw_catalogues
+    flagship.loc[flagship["dominant_shape"] == 0, "bulge_fraction"] = fraction
+    with pytest.raises(ValueError, match="bulge-only.*bulge_fraction = 1"):
+        harmonise("flagship", flagship, CONFIG)
 
 
 def test_harmonise_uses_the_flagship_h_setting(

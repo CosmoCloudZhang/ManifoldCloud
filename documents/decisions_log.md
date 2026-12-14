@@ -1235,3 +1235,13 @@ Cells that several notebooks repeated now call one function of the package: `sta
 - The SQL of the count query and of the data query of both patches equals the stored files byte for byte, so no query has to be sent again.
 - 277 tests pass with the network blocked, and Ruff reports nothing.
 - Not run: a sign-in to CosmoHub, a query, and a read from the Diffsky server. Only the tests with fabricated replies cover those calls after the change.
+
+## 2026-12-14 Checks before reuse and publication
+
+The Diffsky reference measurements apply to `lsst_dp2_10_22_2026` and the complete 67 shells of each selected patch. A shorter list could pass verification and borrow depth evidence from other files in the same folder. The commands now require each shell once, and validation uses only the steps checked against the combined catalogue's inputs. Either patch can still be used on its own with the corresponding area.
+
+The [reproduction guide](reproduce_data.md) gives the supported acquisition limits, the checks of both Flagship queries and the rules for reusing a combined file. A bulge-only row with a contradictory flux fraction stops conversion for inspection. No fraction is inferred. The four raw Flagship Parquet files contain an account address in provider metadata and must stay private. A correction to the preceding inventory is that `catalog_metadata.json` is absent from both the patch 14 folder and its manifest. The column descriptions are recorded in the entry of 8 December.
+
+A writer now hashes its own staged files and holds the destination locks through replacement of both files and records. A test interrupted a change of noise seed between the two replacements and recovered the original catalogue and record. A second test interrupted the final validation manifest and recovered the previous summary, figures and records.
+
+Both offline acquisition verifiers passed. A separate full build and validation reproduced the SHA-256 digests of the two HDF5 files, the JSON summary and all ten PDFs. The new validation manifests record both catalogue digests. All 164 files under the original `outputs/`, including the original manifests, retained their checksums. The offline suite passed 328 tests with two live tests deselected.

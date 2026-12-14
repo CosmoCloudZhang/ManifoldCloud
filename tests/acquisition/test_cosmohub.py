@@ -467,6 +467,32 @@ def test_the_footprint_refuses_boxes_that_overlap_in_an_area() -> None:
     assert fetch_flagship.check_footprint(config) == pytest.approx(area)
 
 
+@pytest.mark.parametrize("cut", [26.0, 24.5])
+@responses.activate
+def test_unsupported_limit_fails_before_sign_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    cut: float,
+) -> None:
+    """The CLI rejects an unavailable count or insufficient depth before contacting CosmoHub.
+
+    Arguments
+    ---------
+    cut : float
+        Unsupported acquisition limit in mag.
+    """
+    (tmp_path / "default.toml").write_text(f"[cuts]\npreselection_i = {cut}\n")
+    monkeypatch.setattr("manifoldcloud.core.config.CONFIG_DIR", tmp_path)
+    for action in ("--check", "--fetch", "--verify"):
+        with pytest.raises(SystemExit) as stopped:
+            main([action, "--data-root", str(tmp_path)], environ=ENV.copy())
+        assert stopped.value.code == 1
+        assert "cuts.preselection_i" in capsys.readouterr().err
+    assert not responses.calls
+    assert not (tmp_path / "raw").exists()
+
+
 def test_verify_defaults_to_all_patches_in_settings_order(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

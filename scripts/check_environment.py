@@ -344,7 +344,7 @@ def check_rail(folder: Path) -> str:
     Raises
     ------
     RuntimeError
-        The two means differ by more than 0.1 in redshift.
+        The calibrated density is invalid or its mean differs by more than 0.1 from the sample mean.
     """
     import numpy as np
     from rail.interactive.estimation.algos import somoclu_som
@@ -375,11 +375,23 @@ def check_rail(folder: Path) -> str:
     finally:
         os.chdir(here)
     
-    # Compare the first moment of the calibrated distribution to the known mean.
-    density = np.atleast_2d(result["single_NZ"].pdf(grid))[0]
-    mean = float(np.trapezoid(grid * density, grid) / np.trapezoid(density, grid))
+    # Check the distribution before comparing its first moment to the known mean.
+    density = np.atleast_2d(result["single_NZ"].pdf(grid))
+    if (
+        density.shape != (1, grid.size)
+        or density.dtype.kind not in "fiu"
+        or not np.isfinite(density).all()
+        or (density < 0).any()
+    ):
+        raise RuntimeError("RAIL must return one finite, nonnegative density on the grid")
+    density = density[0].astype(np.float64, copy=False)
+    with np.errstate(over="ignore"):
+        integral = np.trapezoid(density, grid)
+        if not np.isfinite(integral) or integral <= 0:
+            raise RuntimeError("RAIL's redshift density needs a positive finite integral")
+        mean = float(np.trapezoid(grid * density, grid) / integral)
     truth = float(target["redshift"].mean())
-    if abs(mean - truth) > 0.1:
+    if not np.isfinite(mean) or abs(mean - truth) > 0.1:
         raise RuntimeError(
             f"RAIL's SOM gave a mean redshift of {mean:.3f}; the test sample has {truth:.3f}"
         )
