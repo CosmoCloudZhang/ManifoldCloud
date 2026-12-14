@@ -187,6 +187,7 @@
         "levelname",
         "levelno",
         "lightcone",
+        "linalg",
         "linestyle",
         "linestyles",
         "linewidth",
