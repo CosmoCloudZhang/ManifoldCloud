@@ -1194,3 +1194,44 @@ Step 1.1 of the reproduction guide leaves open whether the radii follow the majo
 - Three raw columns have no reader: `inclination_angle` and `log_sfr` of Flagship 2 and `logssfr_obs` of Diffsky. Removing them would change both queries and need a new acquisition.
 - `--resume` of the Flagship 2 fetch accepts a query id without checking that it belongs to the stored SQL.
 - Diffsky is read from its author's working folder at NERSC, which is not a release.
+
+## 2026-12-14 Simplification: retired features, unused options and work done twice
+
+On 12 December 2026 the mentor asked why the 1% sample belonged to the acquisition module, and then for a list of ways to simplify the code while preserving the scientific objectives. On 13 December 2026 the mentor chose the first group of that list: the changes that leave every stored file and every printed number as it was. The package went from 9,611 to 8,578 lines, the tests from 8,735 to 7,937 lines and from 305 to 277 tests, and the code cells of the notebooks from 2,121 to 1,959 lines. [Reproduction guide](reproduce_data.md) · [Development guide](development.md)
+
+### Removed
+
+- The 1% raw sample: `manifoldcloud/acquisition/sample.py`, its script and its tests. It was written on 28 November 2026 so that a student could open real rows before the full catalogues were fetched, and nothing in the pipeline read it. It was never the gold sample, which the build defines after the noise. The rows of a combined catalogue with `random_index` below 0.01 are the same galaxies in the same order, with their observed photometry and their `gold` flag: 283,817 Flagship 2 rows, 42,815 of them gold, and 199,087 Diffsky rows, 43,337 of them gold. The reproduction guide gives the filter. `core/sampling.py` stays, because the build gives each Diffsky galaxy its `random_index` with it.
+- `--columns` of the Flagship 2 fetch. The entry of 26 November 2026 kept it until it had run once against CosmoHub, which it did on 8 December 2026. The file `catalog_metadata.json` that it stored stays in the raw folder of patch 14, and the entry of 8 December 2026 holds its descriptions. The settings key `flagship.catalogue` had no other reader and is removed.
+- `--resume` of the Flagship 2 fetch. A query that was interrupted is submitted again, which costs about twelve minutes for a data query. The open point of 9 December 2026, that the option accepted any query id, is closed with it.
+- `--poll-interval` of the Flagship 2 fetch and `--steps` of the Diffsky commands, which only the tests used. The tests now set a constant and load settings that hold one shell.
+- The validation of one catalogue, `--catalogue` of `validate.py`, with the two refusals that existed for it, and `--curve-file`. `build.py` keeps `--catalogue`.
+- The allowances for settings other than the defaults, added on 8 and 9 December 2026. The Diffsky commands and the depth check of the validation apply the recorded reference values whatever the settings name, the Flagship 2 verification always compares the density at i < 25.3, and the count query measures its five fixed limits. The test that ties the reference values to the default settings stays. A patch without recorded reference values is refused in one sentence.
+- The check that the faintest row of a complete Diffsky patch lies within 0.01 mag of the acquisition limit. Since 9 December 2026 the record of every shell names its limit, and the verification refuses a shell that was fetched with another.
+- Three figure settings without effect, `use_tex`, `format` and `grid_alpha`, and the settings path that eight functions passed on. The other figure settings follow LensCloud as before.
+- Arguments and branches that nothing used: a sky box given as a mapping, the session, the time limit and the context manager of the CosmoHub client, a default Hubble parameter, a corner figure of one quantity, and the reference curve as an argument.
+
+### Done once
+
+- The Flagship 2 verification computes the checksum of each file once. On the stored files it takes 2 s in place of 4 s.
+- One function, `stored_shell`, holds the rule that a Diffsky shell matches its checksum and was fetched with the present settings. The fetch, the verification and the status report use it.
+- The validation measures the distances between the catalogues once, for the summary and for the figure, and reads the weighted gold galaxies once. This closes the open point of 9 December 2026. On the stored catalogues the validation takes 68 s in place of 93 s.
+- `save_pdf` writes a PDF to a path of any suffix, so the validation renders into its temporary files without renaming them.
+
+### Shared between the notebooks
+
+Cells that several notebooks repeated now call one function of the package: `stage_summary` for the table of rows, density and mean redshift, `MISMATCH_LABELS` for the headings of a table of distances, `cuts_text` for the cuts in a printed line, `binned_percentiles` for a profile in bins, `check_raw_files` for the presence of the raw files, `stage_tables` for the tables of chosen stages, and `sort_flagship_rows` for the order of the Flagship 2 rows, which `read_raw` uses too. The noise notebook lost the cell that defined the binned percentiles, and one sentence of the selection notebook changed with its cell. The table of the selection notebook that explains the division by the area still shows the calculation.
+
+### Left as it was
+
+- The branches of the CosmoHub client for other shapes of a reply. Which shapes the server sends can only be learnt with a sign-in.
+- The transfer limit of the Diffsky reader, which caps the two tests that read from the server.
+- Three small calculations that are written twice, the cuts, the bin edges and the shear weights. Merging them would change the order of floating-point operations.
+- The status report, the log filter of the sign-in, the per-machine settings file with its range checks, the first statistics of the validation summary, and the place of the depth and curve checks. They were on the list and outside the chosen group.
+
+### Checked
+
+- Every offline command was run with the code before and after the change, on clones of the stored raw files and catalogues. `status.py`, both `--verify` steps, the build and the validation printed the same text. The build gave both combined files the SHA-256 of the entry of 9 December 2026. The validation summary and the ten figures have the bytes of the stored ones. The five notebooks ran without an error, and every code cell printed and drew the same.
+- The SQL of the count query and of the data query of both patches equals the stored files byte for byte, so no query has to be sent again.
+- 277 tests pass with the network blocked, and Ruff reports nothing.
+- Not run: a sign-in to CosmoHub, a query, and a read from the Diffsky server. Only the tests with fabricated replies cover those calls after the change.
