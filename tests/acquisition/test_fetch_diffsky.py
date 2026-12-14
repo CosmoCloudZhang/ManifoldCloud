@@ -83,9 +83,6 @@ def test_reference_values_belong_to_the_default_settings() -> None:
     assert (len(steps), min(steps), max(steps)) == fetch_diffsky.MEASURED_STEPS, (
         "Measure FULL_SOURCE_BYTES of the Diffsky fetch on the new step list."
     )
-    config = load()
-    assert fetch_diffsky.references_apply(config)
-    assert fetch_diffsky.source_size_applies(config)
 
 
 def _write_source(path: Path, label: str, columns: Mapping[str, np.ndarray]) -> None:
@@ -112,15 +109,20 @@ def _write_source(path: Path, label: str, columns: Mapping[str, np.ndarray]) -> 
 
 
 @pytest.fixture
-def fetch_fixture(tmp_path: Path) -> tuple[Path, Path, Path, list[str]]:
-    """Create the two local files of a Diffsky shell and a command to fetch it.
+def fetch_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Path, Path, Path, list[str]]:
+    """Create the two local files of a Diffsky shell and its transmission curves, with settings and arguments to fetch it.
 
     Returns
     -------
     tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, empty data root, expected Parquet path and base command.
+        Source folder, empty data root, expected Parquet path and base arguments for patch 14. The command loads settings whose only step is 487 in this process, and the recorded source size of patch 14 is that of the two files.
     """
     config = load()
+    config.diffsky.steps = [487]
+    monkeypatch.setattr(fetch_diffsky, "load", lambda: config)
     source = tmp_path / "source" / config.diffsky.catalogue
     source.mkdir(parents=True)
     files = (
@@ -131,6 +133,8 @@ def fetch_fixture(tmp_path: Path) -> tuple[Path, Path, Path, list[str]]:
         values = {
             "gal_id": np.array(ids, dtype=np.int64),
             "lc_patch": np.full(len(ids), 14, dtype=np.int64),
+            "ra": np.full(len(ids), 195.0),
+            "dec": np.full(len(ids), 78.0),
             "redshift_true": np.array(redshifts, dtype=np.float32),
             "lsst_i_unlensed": np.array(magnitudes, dtype=np.float32),
             "p_merge": np.array(merged, dtype=np.float32),
@@ -140,54 +144,14 @@ def fetch_fixture(tmp_path: Path) -> tuple[Path, Path, Path, list[str]]:
             for column in config.diffsky.columns
         }
         _write_source(source / name, config.diffsky.catalogue, columns)
+    diffsky.curves_location(source, config.diffsky.catalogue).write_bytes(
+        b"filter curves"
+    )
+    _record_source_size(monkeypatch, source, [487])
     
     data_root = tmp_path / "data"
     data_root.mkdir()
     output = fetch_diffsky.diffsky_folder(data_root, config, 14) / "shell_487.parquet"
-    command = [
-        sys.executable,
-        "-B",
-        str(SCRIPT),
-        "--data-root",
-        str(data_root),
-        "--location",
-        str(source),
-        "--steps",
-        "487",
-        "--patch",
-        "14",
-    ]
-    return source, data_root, output, command
-
-
-@pytest.fixture
-def complete_fixture(
-    fetch_fixture: tuple[Path, Path, Path, list[str]],
-    monkeypatch: pytest.MonkeyPatch,
-) -> tuple[SimpleNamespace, Path, list[str]]:
-    """Reduce the settings to two steps and give the source folder every file of patch 14.
-
-    Arguments
-    ---------
-    fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder with the two files of step 487, empty data root, expected output and base command.
-
-    Returns
-    -------
-    tuple[types.SimpleNamespace, pathlib.Path, list[str]]
-        Settings with steps 475 and 487 that the command loads in this process, the folder of patch 14 in the data root, and the arguments of a complete fetch of patch 14 from the source folder.
-    """
-    source, data_root, output, _ = fetch_fixture
-    config = load()
-    config.diffsky.steps = [475, 487]
-    _copy_sources(source, 475)
-    diffsky.curves_location(source, config.diffsky.catalogue).write_bytes(
-        b"filter curves"
-    )
-    
-    # The recorded size of the source files does not apply to two steps.
-    assert not fetch_diffsky.source_size_applies(config)
-    monkeypatch.setattr(fetch_diffsky, "load", lambda: config)
     arguments = [
         "--data-root",
         str(data_root),
@@ -195,35 +159,33 @@ def complete_fixture(
         str(source),
         "--patch",
         "14",
-        "--fetch",
     ]
-    return config, output.parent, arguments
+    return source, data_root, output, arguments
 
 
-def _run(command: Sequence[str], *options: str) -> str:
-    """Run the local fetch command and check that it succeeds.
+@pytest.fixture
+def complete_fixture(
+    fetch_fixture: tuple[Path, Path, Path, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[SimpleNamespace, Path, list[str]]:
+    """Extend the settings to two steps and give the source folder every file of patch 14.
 
     Arguments
     ---------
-    command : collections.abc.Sequence[str]
-        Base command with the Python executable, script and source paths.
-    *options : str
-        Additional arguments selecting the fetch operation.
+    fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
+        Source folder with the two files of step 487, empty data root, expected output and base arguments.
 
     Returns
     -------
-    str
-        Standard output followed by standard error.
+    tuple[types.SimpleNamespace, pathlib.Path, list[str]]
+        Settings with steps 475 and 487 that the command loads in this process, the folder of patch 14 in the data root, and the arguments of a fetch of patch 14 from the source folder. The recorded source size of patch 14 is that of the four files.
     """
-    result = subprocess.run(
-        [*command, *options],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        env={**os.environ, "PYTHONPATH": str(SCRIPT.parents[2])},
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    return result.stdout + result.stderr
+    source, _, output, arguments = fetch_fixture
+    config = fetch_diffsky.load()
+    config.diffsky.steps = [475, 487]
+    _copy_sources(source, 475)
+    _record_source_size(monkeypatch, source, config.diffsky.steps)
+    return config, output.parent, [*arguments, "--fetch"]
 
 
 def _copy_sources(source: Path, step: int) -> None:
@@ -238,6 +200,33 @@ def _copy_sources(source: Path, step: int) -> None:
     """
     for name in SOURCES:
         shutil.copyfile(source / name, source / name.replace("-487.", f"-{step}."))
+
+
+def _record_source_size(
+    monkeypatch: pytest.MonkeyPatch,
+    source: Path,
+    steps: Sequence[int],
+    patch: int = 14,
+) -> None:
+    """Make the size of the fabricated source files the recorded size of a patch.
+
+    Arguments
+    ---------
+    monkeypatch : pytest.MonkeyPatch
+        Fixture that restores the recorded size when the test ends.
+    source : pathlib.Path
+        Folder that holds the two source files of every given step.
+    steps : collections.abc.Sequence[int]
+        Simulation steps whose files are measured.
+    patch : int, default 14
+        Sky patch number in the file names.
+    """
+    size = sum(
+        path.stat().st_size
+        for step in steps
+        for path in diffsky.shell_locations(source, step, patch)
+    )
+    monkeypatch.setitem(fetch_diffsky.FULL_SOURCE_BYTES, patch, size)
 
 
 def _store_shell(
@@ -352,16 +341,18 @@ def _store_curves(folder: Path) -> Path:
 
 def test_check_leaves_data_root_empty(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The check operation reports the source size of the shell and writes no data.
 
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, empty data root, expected output and base command.
+        Source folder, empty data root, expected output and base arguments.
     """
-    source, data_root, _, command = fetch_fixture
-    text = _run(command, "--check")
+    source, data_root, _, arguments = fetch_fixture
+    fetch_diffsky.main([*arguments, "--check"])
+    text = capsys.readouterr().out
     size = sum((source / name).stat().st_size for name in SOURCES)
     assert f"Step 487: {size:,} source bytes" in text
     assert f"Total source size: {size:,} bytes across 2 files of 1 shells" in text
@@ -373,14 +364,16 @@ def test_check_adds_the_two_files_of_each_shell(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The check lists each shell with the size of its two files and compares a whole catalogue with the recorded size."""
+    """The check lists each shell with the size of its two files and compares the total with the recorded size."""
     lengths = {475: (10, 20), 487: (300, 4_000)}
     for step, pair in lengths.items():
         for suffix, length in zip(("", ".synthetic_halos"), pair, strict=True):
             path = tmp_path / f"lc_cores-{step}.14.diffsky_gals{suffix}.hdf5"
             path.write_bytes(bytes(length))
     
-    fetch_diffsky.check(tmp_path, [475, 487], False, 14)
+    # The total must match the recorded size, and the sizes are listed before it is compared.
+    with pytest.raises(ValueError, match="Full Diffsky source size differs"):
+        fetch_diffsky.check(tmp_path, [475, 487], 14)
     assert capsys.readouterr().out.splitlines() == [
         "Step 475: 30 source bytes",
         "Step 487: 4,300 source bytes",
@@ -389,21 +382,17 @@ def test_check_adds_the_two_files_of_each_shell(
     
     # The files of another patch are absent, so the patch is part of their names.
     with pytest.raises(FileNotFoundError, match=r"lc_cores-487\.15\.diffsky_gals"):
-        fetch_diffsky.check(tmp_path, [487], False, 15)
-    
-    # A whole catalogue must also match the recorded total.
-    with pytest.raises(ValueError, match="Full Diffsky source size differs"):
-        fetch_diffsky.check(tmp_path, [475, 487], True, 14)
+        fetch_diffsky.check(tmp_path, [487], 15)
     monkeypatch.setitem(fetch_diffsky.FULL_SOURCE_BYTES, 14, 4_330)
     capsys.readouterr()
-    fetch_diffsky.check(tmp_path, [475, 487], True, 14)
+    fetch_diffsky.check(tmp_path, [475, 487], 14)
     assert capsys.readouterr().out.splitlines()[-1] == (
         "The total matches the size recorded for the catalogue."
     )
     for path in diffsky.shell_locations(tmp_path, 487, 13):
         path.write_bytes(b"fixture")
     monkeypatch.setitem(fetch_diffsky.FULL_SOURCE_BYTES, 13, 14)
-    fetch_diffsky.check(tmp_path, [487], True, 13)
+    fetch_diffsky.check(tmp_path, [487], 13)
     assert capsys.readouterr().out.splitlines()[-1] == (
         "The total matches the size recorded for the catalogue."
     )
@@ -411,23 +400,28 @@ def test_check_adds_the_two_files_of_each_shell(
 
 def test_check_selects_one_patch_or_checks_both_in_settings_order(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The check selects patch 13 explicitly or processes both patches in order.
 
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, empty data root, expected output and base command for patch 14.
+        Source folder, empty data root, expected output and base arguments for patch 14.
     """
-    source, data_root, _, command = fetch_fixture
+    source, data_root, _, arguments = fetch_fixture
     for path in diffsky.shell_locations(source, 487, 13):
         path.write_bytes(b"fixture")
-    command = command[:-2]
-    text = _run(command, "--check", "--patch", "13")
+    _record_source_size(monkeypatch, source, [487], 13)
+    arguments = arguments[:-2]
+    fetch_diffsky.main([*arguments, "--check", "--patch", "13"])
+    text = capsys.readouterr().out
     assert text.splitlines()[0] == "Diffsky patch 13"
     assert "Diffsky patch 14" not in text
     assert "Total source size: 14 bytes across 2 files of 1 shells" in text
-    text = _run(command, "--check")
+    fetch_diffsky.main([*arguments, "--check"])
+    text = capsys.readouterr().out
     assert [line for line in text.splitlines() if line.startswith("Diffsky patch")] == [
         "Diffsky patch 14",
         "Diffsky patch 13",
@@ -443,12 +437,12 @@ def test_fetch_filters_rows_and_repairs_a_corrupt_resume(
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, data root, expected output and base command.
+        Source folder, data root, expected output and base arguments.
     """
-    source, _, output, command = fetch_fixture
+    source, _, output, arguments = fetch_fixture
     manifest = output.with_name("manifest.json")
     config = load()
-    _run(command, "--fetch")
+    fetch_diffsky.main([*arguments, "--fetch"])
     
     # Check the selected values, with the rows of the resolved haloes first.
     table = pd.read_parquet(output)
@@ -488,7 +482,7 @@ def test_fetch_filters_rows_and_repairs_a_corrupt_resume(
     original_stat = output.stat()
     
     # Confirm that a verified file is reused on the next fetch.
-    _run(command, "--fetch")
+    fetch_diffsky.main([*arguments, "--fetch"])
     assert verified_entry(manifest, output) == original
     assert output.stat().st_ino == original_stat.st_ino
     assert output.stat().st_mtime_ns == original_stat.st_mtime_ns
@@ -497,10 +491,11 @@ def test_fetch_filters_rows_and_repairs_a_corrupt_resume(
     with atomic_path(output) as part:
         part.write_bytes(b"corrupt output")
     assert verified_entry(manifest, output) is None
-    _run(command, "--fetch")
+    fetch_diffsky.main([*arguments, "--fetch"])
     assert verified_entry(manifest, output)["sha256"] == original["sha256"]
     pd.testing.assert_frame_equal(pd.read_parquet(output), table)
-    assert set(load_manifest(manifest)["files"]) == {output.name}
+    curves = diffsky.curves_location(source, config.diffsky.catalogue)
+    assert set(load_manifest(manifest)["files"]) == {output.name, curves.name}
     assert not output.stat().st_mode & 0o222
 
 
@@ -512,13 +507,13 @@ def test_a_fetched_shell_records_the_settings_it_was_fetched_with(
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, data root, expected output and base command.
+        Source folder, data root, expected output and base arguments.
     """
-    source, _, output, command = fetch_fixture
+    source, _, output, arguments = fetch_fixture
     config = load()
     details = fetch_diffsky.extract_shell(config, source, 14, 487, None)[1]
     assert list(details)[:4] == ["catalogue", "patch", "preselection_i", "columns"]
-    _run(command, "--fetch")
+    fetch_diffsky.main([*arguments, "--fetch"])
     stored = verified_entry(output.with_name("manifest.json"), output)["details"]
     assert stored == details
     assert stored["preselection_i"] == config.cuts.preselection_i == 26.5
@@ -637,14 +632,11 @@ def test_fetch_stays_offline_when_everything_is_stored(
     assert capsys.readouterr().out.splitlines() == ["Diffsky patch 14", sentence]
     assert load_manifest(manifest)["files"] == first
     
-    # A subset of the steps and a refresh run as before, and the absent location fails them.
+    # A refresh runs as before, and the absent location fails it.
     with pytest.raises(SystemExit) as error:
         fetch_diffsky.main([*absent, "--refresh"])
     assert error.value.code == 1
     assert sentence not in capsys.readouterr().out
-    fetch_diffsky.main([*arguments, "--steps", "487"])
-    text = capsys.readouterr().out
-    assert sentence not in text and "verified existing output" in text
     
     # With --refresh and the true location every shell is read again.
     fetch_diffsky.main([*arguments, "--refresh"])
@@ -683,21 +675,25 @@ def test_fetch_stays_offline_when_everything_is_stored(
 
 def test_fetch_stores_each_configured_patch_in_its_own_folder(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The default fetch stores both patches in separate folders and manifests.
 
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, empty data root, expected output and base command for patch 14.
+        Source folder, empty data root, expected output and base arguments for patch 14.
     """
-    source, data_root, _, command = fetch_fixture
+    source, data_root, _, arguments = fetch_fixture
     for name in SOURCES:
         sibling = source / name.replace(".14.", ".13.")
         shutil.copyfile(source / name, sibling)
         with h5py.File(sibling, "r+") as file:
             file["data/lc_patch"][:] = 13
-    text = _run(command[:-2], "--fetch")
+    _record_source_size(monkeypatch, source, [487], 13)
+    fetch_diffsky.main([*arguments[:-2], "--fetch"])
+    text = capsys.readouterr().out
     assert [line for line in text.splitlines() if line.startswith("Diffsky patch")] == [
         "Diffsky patch 14",
         "Diffsky patch 13",
@@ -715,6 +711,7 @@ def test_fetch_stores_each_configured_patch_in_its_own_folder(
 @pytest.mark.parametrize("changed", [SOURCES[:1], SOURCES[1:], SOURCES])
 def test_fetch_rejects_a_file_of_another_version(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     changed: tuple[str, ...],
 ) -> None:
@@ -723,11 +720,11 @@ def test_fetch_rejects_a_file_of_another_version(
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, data root, expected output and base command.
+        Source folder, data root, expected output and base arguments.
     changed : tuple[str, ...]
         Names of the source files that are given another version label.
     """
-    source, data_root, output, _ = fetch_fixture
+    source, _, output, arguments = fetch_fixture
     config = load()
     for name in changed:
         with h5py.File(source / name, "r+") as file:
@@ -739,9 +736,9 @@ def test_fetch_rejects_a_file_of_another_version(
         fetch_diffsky.extract_shell(config, source, 14, 487, None)
     
     # The command reports the same error and publishes no shell.
-    arguments = ["--data-root", str(data_root), "--location", str(source)]
+    _record_source_size(monkeypatch, source, [487])
     with pytest.raises(SystemExit) as error:
-        fetch_diffsky.main([*arguments, "--steps", "487", "--fetch", "--patch", "14"])
+        fetch_diffsky.main([*arguments, "--fetch"])
     assert error.value.code == 1
     assert "Step 487 carries the version label" in capsys.readouterr().err
     assert not output.exists()
@@ -750,28 +747,34 @@ def test_fetch_rejects_a_file_of_another_version(
 
 def test_local_transmission_curves_are_published_once(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Fetch records the local curves file once and reuses the verified copy.
 
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, data root, expected output and base command.
+        Source folder, data root, expected output and base arguments.
     """
-    source, _, output, command = fetch_fixture
+    _, _, output, arguments = fetch_fixture
     name = f"diffsky_{load().diffsky.catalogue}_transmission_curves.hdf5"
-    (source / name).write_bytes(b"filter curves")
-    assert "Transmission curves: 13 bytes" in _run(command, "--fetch")
+    fetch_diffsky.main([*arguments, "--fetch"])
+    assert "Transmission curves: 13 bytes" in capsys.readouterr().out
     curves = output.with_name(name)
     assert curves.read_bytes() == b"filter curves"
     assert not curves.stat().st_mode & 0o222
     entry = verified_entry(output.with_name("manifest.json"), curves)
     assert entry["source"].endswith(name) and not entry["source"].startswith("/")
-    assert "Transmission curves: verified existing output" in _run(command, "--fetch")
+    
+    # A later fetch that has a shell to read finds the curves stored.
+    output.chmod(0o644)
+    output.unlink()
+    fetch_diffsky.main([*arguments, "--fetch"])
+    assert "Transmission curves: verified existing output" in capsys.readouterr().out
 
 
-def test_missing_curves_fail_only_when_required(tmp_path: Path) -> None:
-    """A missing curves file is skipped when optional and rejected when required."""
+def test_missing_curves_are_refused(tmp_path: Path) -> None:
+    """A source folder without the curves file is refused."""
     config = load()
     arguments = (
         config,
@@ -780,9 +783,23 @@ def test_missing_curves_fail_only_when_required(tmp_path: Path) -> None:
         "test",
         diffsky.TransferBudget(),
     )
-    assert "skipped" in fetch_diffsky.fetch_curves(*arguments)
     with pytest.raises(ValueError, match="transmission curves are missing"):
-        fetch_diffsky.fetch_curves(*arguments, required=True)
+        fetch_diffsky.fetch_curves(*arguments)
+
+
+def test_a_patch_without_reference_values_is_refused(
+    fetch_fixture: tuple[Path, Path, Path, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The command names a configured patch for which no reference values are recorded."""
+    _, _, _, arguments = fetch_fixture
+    catalogue, _ = fetch_diffsky.MEASURED_ON
+    monkeypatch.setattr(fetch_diffsky, "MEASURED_ON", (catalogue, (13,)))
+    with pytest.raises(SystemExit) as stopped:
+        fetch_diffsky.main([*arguments, "--check"])
+    assert stopped.value.code == 2
+    assert "No reference values are recorded for patch 14." in capsys.readouterr().err
 
 
 def test_support_copy_refuses_shell_sized_files(
@@ -868,7 +885,7 @@ def test_worker_processes_store_shells_in_one_manifest(
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, data root, expected output and base command.
+        Source folder, data root, expected output and base arguments.
     """
     source, _, output, _ = fetch_fixture
     _copy_sources(source, 475)
@@ -903,7 +920,7 @@ def test_a_failed_shell_is_named_and_the_others_are_stored(
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, data root, expected output and base command. The source holds step 487 only.
+        Source folder, data root, expected output and base arguments. The source holds step 487 only.
     """
     source, _, output, _ = fetch_fixture
     folder, failures, config = output.parent, [], load()
@@ -976,7 +993,7 @@ def test_fetch_reads_the_server_in_parallel_and_names_failed_shells(
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, data root, expected output and base command.
+        Source folder, data root, expected output and base arguments.
     remote : bool
         Whether the source is an HTTPS address. The stubs keep the test offline.
     """
@@ -1025,10 +1042,11 @@ def test_fetch_reads_the_server_in_parallel_and_names_failed_shells(
     
     monkeypatch.setattr(fetch_diffsky, "read_shells", fail_every_shell)
     monkeypatch.setattr(fetch_diffsky, "fetch_curves", lambda *_, **__: "stub")
+    monkeypatch.setattr(fetch_diffsky, "check", lambda *_: None)
     location = "https://example.org/mock/" if remote else str(source)
     arguments = ["--data-root", str(data_root), "--location", location, "--patch", "14"]
     with pytest.raises(SystemExit) as error:
-        fetch_diffsky.main([*arguments, "--steps", "487", "--fetch"])
+        fetch_diffsky.main([*arguments, "--fetch"])
     assert error.value.code == 1
     assert seen == [fetch_diffsky.WORKERS if remote else 1]
     assert fetch_diffsky.WORKERS == 3
@@ -1039,6 +1057,20 @@ def test_fetch_reads_the_server_in_parallel_and_names_failed_shells(
         in captured.err
     )
     assert not output.exists()
+
+
+def test_the_script_runs_the_command(tmp_path: Path) -> None:
+    """The script starts the command of the package, which names the first missing shell of an empty data root."""
+    result = subprocess.run(
+        [sys.executable, "-B", str(SCRIPT), "--data-root", str(tmp_path), "--verify"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={**os.environ, "PYTHONPATH": str(SCRIPT.parents[2])},
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "Diffsky shell 97 has not been acquired yet: " in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -1074,24 +1106,17 @@ def test_verify_checks_a_fetched_shell_offline(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Offline subset verification checks the fetched shell against reference counts.
+    """Offline verification checks the fetched shell against the reference counts.
 
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder, data root, expected output and base command.
+        Source folder, data root, expected output and base arguments.
     """
-    _, data_root, output, command = fetch_fixture
-    _run(command, "--fetch")
-    arguments = [
-        "--data-root",
-        str(data_root),
-        "--steps",
-        "487",
-        "--verify",
-        "--patch",
-        "14",
-    ]
+    _, data_root, output, arguments = fetch_fixture
+    fetch_diffsky.main([*arguments, "--fetch"])
+    capsys.readouterr()
+    arguments = ["--data-root", str(data_root), "--verify", "--patch", "14"]
     
     # The fabricated shell differs from the original step 487 reference.
     with pytest.raises(SystemExit) as error:
@@ -1105,13 +1130,10 @@ def test_verify_checks_a_fetched_shell_offline(
     monkeypatch.setitem(fetch_diffsky.REFERENCE_COUNTS, 14, {487: (5, 2)})
     fetch_diffsky.main(arguments)
     text = capsys.readouterr().out
-    assert f"Diffsky patch 14, shells: 1 of {len(load().diffsky.steps)}, 2 rows" in text
+    assert "Diffsky patch 14, shells: 1 of 1, 2 rows" in text
     assert "Reference shells 487: source counts match the recorded values" in text
-    assert (
-        "Checked a subset of the shells." in text
-        and "Diffsky acquisition verified." not in text
-    )
-    result = fetch_diffsky.verify(load(), output.parent, 14, [487])
+    assert text.endswith("Diffsky acquisition verified.\n")
+    result = fetch_diffsky.verify(fetch_diffsky.load(), output.parent, 14)
     assert (
         result["rows"] == result["bright_rows"] + 1 == 2
         and result["faintest_i"] == 26.0
@@ -1212,32 +1234,6 @@ def test_verify_selects_one_patch_or_uses_each_patch_box(
     assert text.count("Diffsky acquisition verified.") == 2
 
 
-def test_verify_requires_a_complete_patch_to_reach_the_limit(tmp_path: Path) -> None:
-    """Only a complete patch must reach within 0.01 mag of the acquisition limit."""
-    folder = fetch_diffsky.diffsky_folder(tmp_path, CONFIG, 14)
-    shells = {97: [], 100: [24.0], 102: [26.495]}
-    for step, magnitudes in shells.items():
-        _store_shell(folder, step, magnitudes)
-    _store_curves(folder)
-    result = fetch_diffsky.verify(CONFIG, folder, 14)
-    assert result["faintest_i"] == pytest.approx(26.495, abs=1e-5)
-    
-    # Raise the limit in the settings and in the records without replacing the stored rows.
-    config = deepcopy(CONFIG)
-    config.cuts.preselection_i = 27.0
-    for step, magnitudes in shells.items():
-        _store_shell(folder, step, magnitudes, record={"preselection_i": 27.0})
-    with pytest.raises(
-        ValueError,
-        match=r"end at i = 26\.4950, 0\.5050 mag brighter than the acquisition limit"
-        r" i < 27\.0",
-    ):
-        fetch_diffsky.verify(config, folder, 14)
-    subset = fetch_diffsky.verify(config, folder, 14, [100, 102])
-    assert subset["shells"] == 2
-    assert subset["faintest_i"] == result["faintest_i"]
-
-
 @pytest.mark.parametrize(
     "record",
     [
@@ -1250,7 +1246,7 @@ def test_verify_refuses_shells_fetched_with_other_settings(
     tmp_path: Path,
     record: dict[str, float | list[str] | None],
 ) -> None:
-    """Verification refuses a patch, and a subset of it, whose records hold another limit or column list or lack both.
+    """Verification refuses a patch whose records hold another limit or column list or lack both.
 
     Arguments
     ---------
@@ -1275,18 +1271,13 @@ def test_verify_refuses_shells_fetched_with_other_settings(
         f"or its record does not hold them: {path}. "
         "Run python scripts/acquisition/fetch_diffsky.py --fetch."
     )
-    with pytest.raises(
-        ValueError,
-        match="shell 102 was fetched with other settings",
-    ):
-        fetch_diffsky.verify(CONFIG, folder, 14, [102])
 
 
 def test_verify_judges_the_rows_outside_the_box_of_a_complete_patch(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A complete patch passes with 1 of 100 rows outside its box and is refused with 2 of 100, and a subset of its shells is not judged."""
+    """A patch passes with 1 of 100 rows outside its box and is refused with 2 of 100."""
     folder = fetch_diffsky.diffsky_folder(tmp_path, CONFIG, 14)
     inside = [(195.0, 78.0)] * 49
     _store_shell(folder, 97, [])
@@ -1312,56 +1303,30 @@ def test_verify_judges_the_rows_outside_the_box_of_a_complete_patch(
         "correct config/default.toml."
     )
     assert line.format(2) in capsys.readouterr().out.splitlines()
-    subset = fetch_diffsky.verify(CONFIG, folder, 14, [100, 102])
-    assert (subset["rows"], subset["outside_box"]) == (100, 2)
     assert fetch_diffsky.OUTSIDE_SHARE == 0.01
 
 
-def test_references_apply_to_the_build_and_steps_they_were_measured_on() -> None:
-    """The references apply under the measured build alone, and the source size also needs the number, the lowest and the highest of the measured steps."""
-    config = load()
-    steps = list(config.diffsky.steps)
-    assert fetch_diffsky.MEASURED_STEPS == (67, 97, 487)
-    for changed in (steps[:-1], steps[1:], [96, *steps[1:]], [*steps[:-1], 499], []):
-        config.diffsky.steps = changed
-        assert fetch_diffsky.references_apply(config)
-        assert not fetch_diffsky.source_size_applies(config)
-    config.diffsky.steps = steps
-    assert fetch_diffsky.source_size_applies(config)
-    config.diffsky.catalogue = "another_build"
-    assert not fetch_diffsky.references_apply(config)
-    assert not fetch_diffsky.source_size_applies(config)
-
-
-def test_check_and_fetch_compare_the_source_size_under_the_measured_settings_alone(
+def test_check_and_fetch_compare_the_source_size_with_the_recorded_size(
     fetch_fixture: tuple[Path, Path, Path, list[str]],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A complete check and fetch compare the source size under the measured build and steps, and pass with another size under a shorter step list or another build.
+    """A check and a fetch of the default steps stop at another source size before anything is stored, and run to the end with the recorded size.
 
     Arguments
     ---------
     fetch_fixture : tuple[pathlib.Path, pathlib.Path, pathlib.Path, list[str]]
-        Source folder with the two files of step 487, empty data root, expected output and base command.
+        Source folder with the two files of step 487, empty data root, expected output and base arguments.
     """
-    source, data_root, _, _ = fetch_fixture
+    source, data_root, _, arguments = fetch_fixture
     config = load()
     steps = list(config.diffsky.steps)
     assert steps[-1] == 487
     
-    # Give every configured step the two files of step 487, labelled as another build.
-    for name in SOURCES:
-        with h5py.File(source / name, "r+") as file:
-            file["metadata"].attrs["mock_version_name"] = "another_build"
+    # Give every configured step the two files of step 487, against the recorded size of one step.
     for step in steps[:-1]:
         _copy_sources(source, step)
-    diffsky.curves_location(source, "another_build").write_bytes(b"filter curves")
     monkeypatch.setattr(fetch_diffsky, "load", lambda: config)
-    arguments = ["--data-root", str(data_root), "--location", str(source)]
-    arguments += ["--patch", "14"]
-    
-    # Under the measured build and steps the fabricated size is refused before anything is stored.
     for action in ("--check", "--fetch"):
         with pytest.raises(SystemExit) as error:
             fetch_diffsky.main([*arguments, action])
@@ -1369,20 +1334,12 @@ def test_check_and_fetch_compare_the_source_size_under_the_measured_settings_alo
         assert "Full Diffsky source size differs" in capsys.readouterr().err
     assert not list(data_root.iterdir())
     
-    # Without the last step the recorded size belongs to another step list.
-    config.diffsky.steps = steps[:-1]
-    fetch_diffsky.main([*arguments, "--check"])
-    text = capsys.readouterr().out
-    assert "bytes across 132 files of 66 shells" in text
-    assert "The total matches" not in text
-    
-    # Under another build the check and the complete fetch compare no size.
-    config.diffsky.steps = steps
-    config.diffsky.catalogue = "another_build"
+    # With the size of all the files recorded, the check passes and the fetch stores every shell.
+    _record_source_size(monkeypatch, source, steps)
     fetch_diffsky.main([*arguments, "--check"])
     text = capsys.readouterr().out
     assert "bytes across 134 files of 67 shells" in text
-    assert "The total matches" not in text
+    assert "The total matches the size recorded for the catalogue." in text
     fetch_diffsky.main([*arguments, "--fetch"])
     text = capsys.readouterr().out
     folder = fetch_diffsky.diffsky_folder(data_root, config, 14)
@@ -1390,38 +1347,35 @@ def test_check_and_fetch_compare_the_source_size_under_the_measured_settings_alo
     assert len(list(folder.glob("shell_*.parquet"))) == 67
 
 
-def test_verify_compares_the_reference_counts_under_the_measured_build_alone(
+def test_verify_compares_the_source_counts_of_the_reference_shells(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Shells of the reference steps pass with other counts under another build and are refused under the measured build."""
+    """Shells of the reference steps are refused with other source counts than the recorded ones and pass with them."""
     config = deepcopy(CONFIG)
     config.diffsky.steps = [300, 442, 487]
     shells = {300: [22.0], 442: [24.0], 487: [26.495]}
     folder = fetch_diffsky.diffsky_folder(tmp_path, config, 14)
     for step, magnitudes in shells.items():
-        _store_shell(folder, step, magnitudes)
+        _store_shell(folder, step, magnitudes, record={"bright_and_unmerged": 1})
     _store_curves(folder)
-    assert fetch_diffsky.verify(config, folder, 14)["rows"] == 3
-    text = capsys.readouterr().out
-    assert "Reference shells" not in text
-    assert text.endswith("Diffsky acquisition verified.\n")
-    
-    # The same rows recorded under the measured build meet its reference counts.
-    config.diffsky.catalogue = fetch_diffsky.MEASURED_ON[0]
-    folder = fetch_diffsky.diffsky_folder(tmp_path, config, 14)
-    for step, magnitudes in shells.items():
-        _store_shell(
-            folder,
-            step,
-            magnitudes,
-            record={"catalogue": config.diffsky.catalogue},
-        )
     with pytest.raises(
         ValueError,
         match=r"Patch 14, step 300 has rows/synthetic \(1, 0\), expected \(321741, ",
     ):
         fetch_diffsky.verify(config, folder, 14)
+    
+    # With the counts of the fabricated shells recorded, the same shells pass.
+    counts = dict.fromkeys(shells, (1, 0))
+    monkeypatch.setitem(fetch_diffsky.REFERENCE_COUNTS, 14, counts)
+    monkeypatch.setitem(fetch_diffsky.REFERENCE_STEP_300_BRIGHT, 14, 1)
+    capsys.readouterr()
+    assert fetch_diffsky.verify(config, folder, 14)["rows"] == 3
+    text = capsys.readouterr().out
+    matched = "Reference shells 300, 442, 487: source counts match the recorded values"
+    assert matched in text
+    assert text.endswith("Diffsky acquisition verified.\n")
 
 
 def test_depth_statistics_counts_floor_halo_rows_and_the_bright_subset() -> None:

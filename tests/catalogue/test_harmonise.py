@@ -14,6 +14,7 @@ from manifoldcloud.catalogue.harmonise import (
     harmonise_diffsky,
     harmonise_flagship,
     harmonised_columns,
+    sort_flagship_rows,
     validate_harmonised,
 )
 from manifoldcloud.core.config import load
@@ -28,6 +29,27 @@ def test_flagship_identifiers_come_from_the_acquisition_package() -> None:
     assert PROVIDER_IDS["flagship"] is IDENTIFIERS
     assert IDENTIFIERS == ("halo_id", "galaxy_id")
     assert PROVIDER_IDS["diffsky"] == ("gal_id",)
+
+
+def test_flagship_rows_are_sorted_by_halo_and_then_galaxy() -> None:
+    """The rows come in ascending order of halo_id and then galaxy_id, each with its own values and index label."""
+    table = pd.DataFrame(
+        {
+            "galaxy_id": [0, 1, 0, 0, 2],
+            "halo_id": [5, 3, 3, 9, 3],
+            "true_redshift_gal": [0.31, 0.32, 0.33, 0.34, 0.35],
+        },
+        index=[10, 11, 12, 13, 14],
+    )
+    ordered = sort_flagship_rows(table)
+    assert list(ordered.columns) == list(table.columns)
+    assert ordered["halo_id"].tolist() == [3, 3, 3, 5, 9]
+    assert ordered["galaxy_id"].tolist() == [0, 1, 2, 0, 0]
+    assert ordered["true_redshift_gal"].tolist() == [0.33, 0.32, 0.35, 0.31, 0.34]
+    assert ordered.index.tolist() == [12, 11, 14, 10, 13]
+    
+    # A table already in order comes back as it is.
+    pd.testing.assert_frame_equal(sort_flagship_rows(ordered), ordered)
 
 
 @pytest.mark.parametrize(
@@ -84,7 +106,7 @@ def test_flagship_flux_round_trip_and_bulge_only_sizes(
         Fabricated raw rows, including a bulge-only Flagship galaxy.
     """
     flagship, _ = raw_catalogues
-    result = harmonise_flagship(flagship)
+    result = harmonise_flagship(flagship, h=0.67)
     assert list(result.index) == list(flagship.index)
     assert "id" not in result
     for band in "ugrizy":
@@ -173,7 +195,7 @@ def test_diffsky_sizes_flux_share_and_stable_hash(
     pd.testing.assert_series_equal(shuffled["random_index"].sort_index(), random)
     
     # Check that the two catalogues give similar sizes at comparable magnitudes.
-    converted = harmonise_flagship(flagship)
+    converted = harmonise_flagship(flagship, h=CONFIG.flagship.h)
     medians = [
         catalogue.loc[catalogue["mag_i"].between(23.5, 24.5), "a_hl"].median()
         for catalogue in (converted, result)

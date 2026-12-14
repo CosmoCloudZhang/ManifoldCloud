@@ -1,4 +1,4 @@
-"""Choose the same sample rows on every machine without storing random numbers."""
+"""Give an identifier the same number in [0, 1) on every machine without storing random numbers."""
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray

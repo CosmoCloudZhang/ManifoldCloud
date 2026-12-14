@@ -40,6 +40,13 @@ LABELS = {
 }
 # A tick label has the width of one group of bars, so the size label takes two lines there.
 _TICK_LABELS = {**LABELS, "log_a_hl": "$\\log_{10}$\n$(a/\\mathrm{arcsec})$"}
+# The columns of a mismatch table, each with its heading in a printed table.
+MISMATCH_LABELS = {
+    "flagship_median": "Flagship 2 median",
+    "diffsky_median": "Diffsky median",
+    "median_difference": "Median difference",
+    "ks_distance": "KS distance",
+}
 _RANGES = {
     "u-g": (-1.5, 3.0),
     "g-r": (-0.5, 2.5),
@@ -68,7 +75,7 @@ type Quantities = Mapping[str, tuple[str, tuple[float, float]]]
 
 def quantities(
     config: SimpleNamespace,
-    names: Sequence[str] | None = None,
+    names: Sequence[str],
 ) -> dict[str, tuple[str, tuple[float, float]]]:
     """Return labels and plotting ranges for the requested quantities.
 
@@ -76,8 +83,8 @@ def quantities(
     ---------
     config : types.SimpleNamespace
         Settings with the comparison limits in magnitude and redshift.
-    names : collections.abc.Sequence[str] | None, default None
-        Quantities in the desired order. None uses the photometry then the structure.
+    names : collections.abc.Sequence[str]
+        Quantities in the desired order.
 
     Returns
     -------
@@ -89,7 +96,6 @@ def quantities(
         "i": (config.selection.i_min, config.cuts.year1_i),
         **_RANGES,
     }
-    names = (*PHOTOMETRY, *STRUCTURE) if names is None else names
     return {name: (LABELS[name], ranges[name]) for name in names}
 
 
@@ -158,6 +164,26 @@ def cuts_label(config: SimpleNamespace) -> str:
     return (
         f"${limits.i_min:g} < i < {config.cuts.year1_i:g}$, "
         rf"${limits.z_min:g} < z_\mathrm{{true}} < {limits.z_max:g}$"
+    )
+
+
+def cuts_text(config: SimpleNamespace) -> str:
+    """Write the magnitude and redshift cuts as plain text for a printed line.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Settings with the bright, faint and redshift limits.
+
+    Returns
+    -------
+    str
+        The two cuts in one line, with the redshift written as z_true.
+    """
+    limits = config.selection
+    return (
+        f"{limits.i_min:g} < i < {config.cuts.year1_i:g}, "
+        f"{limits.z_min:g} < z_true < {limits.z_max:g}"
     )
 
 
@@ -230,8 +256,38 @@ def mismatch(
     return pd.DataFrame(
         records,
         index=pd.Index(names, name="quantity"),
-        columns=("flagship_median", "diffsky_median", "median_difference", "ks_distance"),
+        columns=tuple(MISMATCH_LABELS),
     )
+
+
+def stage_summary(tables: Tables, config: SimpleNamespace) -> pd.DataFrame:
+    """Count the galaxies of each catalogue and give their density and mean redshift.
+
+    Arguments
+    ---------
+    tables : Tables
+        Comparison table for each catalogue, keyed by catalogue name.
+    config : types.SimpleNamespace
+        Settings with the common area in square degrees.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row for each catalogue, named by its label, with the columns Rows, Per square arcminute and Mean redshift. The mean is that of the true redshift.
+    """
+    area_arcmin2 = config.diffsky.area_deg2 * 60**2
+    summary = pd.DataFrame(
+        {
+            CATALOGUE_LABELS[name]: {
+                "Rows": len(table),
+                "Per square arcminute": len(table) / area_arcmin2,
+                "Mean redshift": table["z_true"].mean(),
+            }
+            for name, table in tables.items()
+        },
+    ).T
+    summary["Rows"] = summary["Rows"].astype(int)
+    return summary
 
 
 def _number_edges(lower: float, upper: float, step: float) -> NDArray[np.float64]:
@@ -527,7 +583,7 @@ def plot_corner(tables: Tables, quantities: Quantities, title: str) -> Figure:
     tables : Mapping[str, pandas.DataFrame]
         Comparison tables keyed by catalogue name.
     quantities : Quantities
-        Column names in display order, each with a mathematical label and range.
+        At least two column names in display order, each with a mathematical label and range.
     title : str
         Stage and rule to put above the panels.
 
@@ -545,7 +601,7 @@ def plot_corner(tables: Tables, quantities: Quantities, title: str) -> Figure:
     scale = text_scale(width)
     sizes = text_sizes(width)
     figure = Figure(figsize=(width, height))
-    axes = figure.subplots(len(names), len(names), squeeze=False)
+    axes = figure.subplots(len(names), len(names))
     cells = {
         catalogue: {
             name: _cell_indices(tables[catalogue][name], limits, _COLOUR_CELLS)
@@ -600,32 +656,31 @@ def plot_corner(tables: Tables, quantities: Quantities, title: str) -> Figure:
         )
         for name, colour in CATALOGUE_COLOURS.items()
     ]
-    if len(names) > 1:
-        handles.extend(
-            Line2D(
-                [],
-                [],
-                color="black",
-                linestyle=style,
-                linewidth=scale * line_width,
-                dash_capstyle=cap,
-                label=f"{share:.0%}",
-            )
-            for share, style, line_width, cap in reversed(_CONTOURS)
+    handles.extend(
+        Line2D(
+            [],
+            [],
+            color="black",
+            linestyle=style,
+            linewidth=scale * line_width,
+            dash_capstyle=cap,
+            label=f"{share:.0%}",
         )
-        handles.append(
-            Line2D(
-                [],
-                [],
-                color="0.35",
-                marker="s",
-                markersize=scale * 6,
-                linestyle="none",
-                label="all galaxies outside 75%",
-            )
+        for share, style, line_width, cap in reversed(_CONTOURS)
+    )
+    handles.append(
+        Line2D(
+            [],
+            [],
+            color="0.35",
+            marker="s",
+            markersize=scale * 6,
+            linestyle="none",
+            label="all galaxies outside 75%",
         )
+    )
     legend_columns = len(handles) if len(names) >= 4 else 2
-    top_margin = 0.9 if len(names) >= 4 or len(names) == 1 else 1.25
+    top_margin = 0.9 if len(names) >= 4 else 1.25
     figure.suptitle(title, y=1 - scale * 0.12 / height, fontsize=sizes["title"])
     figure.legend(
         handles=handles,
@@ -872,3 +927,35 @@ def outside_ranges(tables: Tables, quantities: Quantities) -> pd.DataFrame:
             for name, (_, (lower, upper)) in quantities.items()
         ]
     return pd.DataFrame(percentages, index=pd.Index(quantities, name="quantity"))
+
+
+def binned_percentiles(
+    x: NDArray,
+    values: NDArray,
+    edges: NDArray,
+    percentiles: Sequence[float],
+) -> NDArray[np.float64]:
+    """Measure percentiles of one quantity in bins of another.
+
+    Arguments
+    ---------
+    x : numpy.typing.NDArray
+        Values that put each galaxy in a bin, shape (rows,).
+    values : numpy.typing.NDArray
+        Measurements whose percentiles are needed, in the same row order as x.
+    edges : numpy.typing.NDArray
+        Bin limits in the units of x, shape (bins + 1,). Each bin excludes its upper edge.
+    percentiles : collections.abc.Sequence[float]
+        Percentiles to return, in order.
+
+    Returns
+    -------
+    numpy.typing.NDArray[numpy.float64]
+        Percentiles by bin, shape (percentiles, bins). An empty bin gives NaN.
+    """
+    profiles = np.full((len(percentiles), len(edges) - 1), np.nan)
+    for index, (lower, upper) in enumerate(zip(edges[:-1], edges[1:])):
+        inside = (lower <= x) & (x < upper)
+        if inside.any():
+            profiles[:, index] = np.percentile(values[inside], percentiles)
+    return profiles

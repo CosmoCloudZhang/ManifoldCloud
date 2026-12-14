@@ -7,6 +7,7 @@ import matplotlib as mpl
 import pytest
 from matplotlib.figure import Figure
 
+from manifoldcloud.core import plotting
 from manifoldcloud.core.plotting import (
     CATALOGUE_COLOURS,
     STAGE_COLOURS,
@@ -38,10 +39,10 @@ def test_plot_style_uses_settings_and_restores_parameters() -> None:
         "ytick.labelsize": font["tick_size"],
         "legend.fontsize": font["legend_size"],
         "figure.titlesize": font["figure_title_size"],
-        "text.usetex": font["use_tex"],
+        "text.usetex": False,
         "figure.dpi": figure["dpi"],
         "savefig.dpi": figure["save_dpi"],
-        "savefig.format": figure["format"],
+        "savefig.format": "pdf",
         "axes.linewidth": axes["line_width"],
         "axes.grid": False,
         "xtick.direction": "in",
@@ -114,42 +115,15 @@ def test_stage_colours_follow_the_pipeline_and_avoid_the_catalogues() -> None:
     assert not set(STAGE_COLOURS.values()) & set(CATALOGUE_COLOURS.values())
 
 
-def test_style_rejects_missing_latex_tools(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The style names the missing tools when LaTeX is enabled."""
-    settings = tmp_path / "figures.toml"
-    source = STYLE_PATH.read_text().replace("use_tex = false", "use_tex = true")
-    settings.write_text(source)
-    monkeypatch.setattr("shutil.which", lambda name: None)
-    
-    with pytest.raises(RuntimeError) as error:
-        style_parameters(settings)
-    assert all(name in str(error.value) for name in ("latex", "dvipng", "gs"))
-
-
-def test_style_rejects_non_pdf_format(tmp_path: Path) -> None:
-    """The style rejects an export format other than PDF."""
-    settings = tmp_path / "figures.toml"
-    source = STYLE_PATH.read_text().replace('format = "pdf"', 'format = "png"')
-    settings.write_text(source)
-    with pytest.raises(ValueError):
-        style_parameters(settings)
-
-
-def test_save_pdf_rejects_non_pdf_path(tmp_path: Path) -> None:
-    """A PDF export requires a destination with the PDF suffix."""
-    destination = tmp_path / "figure.png"
-    with pytest.raises(ValueError):
-        save_pdf(Figure(), destination)
-    assert not destination.exists()
+def test_figure_settings_are_read_once() -> None:
+    """Every function shares the settings that the first call read from the file."""
+    assert plotting._settings() is plotting._settings()
 
 
 def test_save_pdf_rasterizes_data_and_is_reproducible(tmp_path: Path) -> None:
-    """Repeated saves keep vector labels and write the same PDF bytes."""
+    """Repeated saves keep vector labels and write the same PDF bytes, also to a file without the PDF suffix."""
     first = tmp_path / "first.pdf"
-    second = tmp_path / "second.pdf"
+    second = tmp_path / "second.part"
     with plot_style():
         figure = Figure(figsize=(2, 2))
         axis = figure.subplots()

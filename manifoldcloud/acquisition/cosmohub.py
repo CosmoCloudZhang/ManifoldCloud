@@ -5,7 +5,7 @@ The client signs in, submits and polls SQL queries, then streams results to loca
 
 from pathlib import Path
 from time import monotonic, sleep
-from typing import Any, Self
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import requests
@@ -13,9 +13,11 @@ import requests
 from manifoldcloud.core.provenance import atomic_path
 
 API_ORIGIN = "https://api.cosmohub.pic.es"
-API_HOST = "api.cosmohub.pic.es"
 REDIRECTS = {301, 302, 303, 307, 308}
 TIMEOUT = (15, 120)
+# Longest delay in seconds between two status requests for a query, and the time in seconds after which the wait for it ends.
+POLL_INTERVAL = 10
+POLL_TIMEOUT = 7200
 
 
 class CosmoHubError(RuntimeError):
@@ -177,32 +179,12 @@ def _query_id(value: object) -> int:
 class CosmoHubClient:
     """Talk to the fixed API origin and use its token only on that origin."""
     
-    def __init__(self, session: requests.Session | None = None) -> None:
-        """Start a session with no token and disable ambient authentication.
-
-        Arguments
-        ---------
-        session : requests.Session | None, default None
-            Session to use and close, or None to create one.
-        """
-        self._session = requests.Session() if session is None else session
+    def __init__(self) -> None:
+        """Start a session with no token and disable ambient authentication."""
+        self._session = requests.Session()
         # Disable the netrc lookup that requests normally performs on redirects.
         self._session.trust_env = False
         self._token = None
-    
-    def __enter__(self) -> Self:
-        """Return the client for use within a context."""
-        return self
-    
-    def __exit__(self, *_exc: object) -> None:
-        """Close the session when the context ends.
-
-        Arguments
-        ---------
-        *_exc : object
-            Exception type, value and traceback supplied by the context manager, or three None values on a normal exit.
-        """
-        self.close()
     
     def close(self) -> None:
         """Discard the token and release HTTP connections."""
@@ -379,27 +361,6 @@ class CosmoHubClient:
                 return _json(response, operation)
         return None
     
-    def catalog_metadata(self, catalogue_id: int | str) -> Any:
-        """Return the API metadata for a catalogue.
-
-        Arguments
-        ---------
-        catalogue_id : int | str
-            Non-negative catalogue identifier or its decimal spelling.
-
-        Returns
-        -------
-        Any
-            Metadata value decoded from the service's JSON response, or None when no content is returned.
-
-        Raises
-        ------
-        CosmoHubError
-            If the identifier is invalid or the metadata request fails.
-        """
-        identifier = _query_id(catalogue_id)
-        return self._api("GET", f"/catalogs/{identifier}", "catalogue metadata")
-    
     def check_syntax(self, sql: str) -> Any:
         """Check SQL syntax and return the service response.
 
@@ -463,23 +424,13 @@ class CosmoHubClient:
             raise CosmoHubError("CosmoHub query submission returned no query ID")
         return _query_id(result["id"])
     
-    def poll(
-        self,
-        query_id: int | str,
-        *,
-        interval: float = 10,
-        timeout: float = 7200,
-    ) -> str:
+    def poll(self, query_id: int | str) -> str:
         """Poll CosmoHub for the completed result's download URL.
 
         Arguments
         ---------
         query_id : int | str
             Non-negative query identifier or its decimal spelling.
-        interval : float, default 10
-            Maximum delay in seconds between status requests.
-        timeout : float, default 7200
-            Polling window in seconds, checked after each non-terminal status response.
 
         Returns
         -------
@@ -488,15 +439,11 @@ class CosmoHubClient:
 
         Raises
         ------
-        ValueError
-            If the interval or timeout is negative.
         CosmoHubError
             If the identifier, API response or status is invalid, the query fails or is cancelled, or polling times out.
         """
         identifier = _query_id(query_id)
-        if interval < 0 or timeout < 0:
-            raise ValueError("Polling interval and timeout must be non-negative")
-        deadline = monotonic() + timeout
+        deadline = monotonic() + POLL_TIMEOUT
         while True:
             result = self._api("GET", "/queries", "query status")
             # Accept the website's plain list of queries and the object with a "queries" key.
@@ -525,7 +472,7 @@ class CosmoHubClient:
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise CosmoHubError("CosmoHub query polling timed out")
-            sleep(min(interval, remaining))
+            sleep(min(POLL_INTERVAL, remaining))
     
     def download(self, url: str, output: Path | str) -> Path:
         """Stream a query result to disk, sending the token only to the API origin.
@@ -555,7 +502,7 @@ class CosmoHubClient:
         for hop in range(6):
             # Validate every hop even after credentials have been dropped.
             origin = _origin(url)
-            may_send_token = may_send_token and origin == (API_HOST, 443)
+            may_send_token = may_send_token and origin == _origin(API_ORIGIN)
             headers = self._authenticated_headers() if may_send_token else None
             with self._send(
                 "GET",

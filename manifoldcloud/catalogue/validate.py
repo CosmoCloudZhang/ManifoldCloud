@@ -1,10 +1,9 @@
 """Summarise the combined catalogues and check Diffsky's raw depth and filters.
 
-Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifests and the filter curves of the configured patches. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots with their manifests under tables/ and figures/data_validation/ in outputs/ or the folder named by --outputs, and only after every result is computed, every figure is rendered and the depth check has passed. A command for one catalogue or with a data root other than the one in the settings requires --outputs, and a command for one catalogue refuses a folder that holds a validation of both.
+Run python scripts/catalogue/validate.py with the built HDF5 catalogues and, for Diffsky, the raw manifests and the filter curves of the configured patches. It first checks that each catalogue matches its manifest record and was built from the present raw files with the present settings. It writes the validation summary and plots with their manifests under tables/ and figures/data_validation/ in outputs/ or the folder named by --outputs, and only after every result is computed, every figure is rendered and the depth check has passed. A command with a data root other than the one in the settings requires --outputs.
 """
 
 import argparse
-import json
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from copy import deepcopy
@@ -23,7 +22,7 @@ from scipy.optimize import brentq
 from speclite.filters import load_filter
 
 from manifoldcloud.acquisition.diffsky import curves_location
-from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder, references_apply
+from manifoldcloud.acquisition.fetch_diffsky import diffsky_folder
 from manifoldcloud.acquisition.fetch_flagship import check_footprint
 from manifoldcloud.catalogue.build import check_catalogue, read_catalogue
 from manifoldcloud.catalogue.harmonise import BANDS, CATALOGUES, MAG_COLUMNS
@@ -88,6 +87,8 @@ DEPTH_REFERENCE = {
 DEPTH_TOLERANCE_PP = 2.0
 # The LSST DESC Science Requirements Document's Rubin Year 1 source sample.
 SRD_YEAR1 = {"n_eff": 10.0, "z0": 0.13, "alpha": 0.78}
+# The stages of the catalogue build that the validation compares, in pipeline order.
+STAGES = ("original", "observed", "gold")
 
 
 def _bins(values: np.ndarray, scale: int) -> np.ndarray:
@@ -484,35 +485,40 @@ def compare_filter_curves(path: Path | str) -> dict[str, dict[str, int | float |
 
 def _stage_masks(
     table: pd.DataFrame,
+    stages: Sequence[str],
     config: SimpleNamespace,
 ) -> dict[str, NDArray[np.bool_]]:
-    """Select the galaxies compared at each stage.
+    """Select the galaxies compared at each of the given stages.
 
     Arguments
     ---------
     table : pandas.DataFrame
-        Rows with true redshift, original and observed i and the stored gold flag.
+        Rows with true redshift and what the given stages need: original i for the original stage, observed i for the observed stage and the stored gold flag for the gold sample.
+    stages : collections.abc.Sequence[str]
+        Stage keys from STAGES, in the order of the result.
     config : types.SimpleNamespace
         Magnitude and redshift limits of the comparison cuts.
 
     Returns
     -------
     dict[str, numpy.typing.NDArray[numpy.bool_]]
-        Masks keyed by stage in reading order, each of shape (rows,).
+        Masks keyed by stage in the given order, each of shape (rows,).
     """
     redshift = table["z_true"]
-    return {
-        "original": passes_cuts(table["mag_i"], redshift, config),
-        "observed": passes_cuts(table["mag_i_obs"], redshift, config),
-        "gold": table["gold"].to_numpy(dtype=bool),
+    masks = {
+        "original": lambda: passes_cuts(table["mag_i"], redshift, config),
+        "observed": lambda: passes_cuts(table["mag_i_obs"], redshift, config),
+        "gold": lambda: table["gold"].to_numpy(dtype=bool),
     }
+    return {stage: masks[stage]() for stage in stages}
 
 
 def stage_tables(
     paths: Mapping[str, str | Path],
     config: SimpleNamespace,
+    stages: Sequence[str] = STAGES,
 ) -> dict[str, dict[str, pd.DataFrame]]:
-    """Read the photometry and structure once and assemble the three comparisons.
+    """Read the photometry and structure once and assemble the comparisons of the given stages.
 
     Arguments
     ---------
@@ -520,36 +526,38 @@ def stage_tables(
         Combined HDF5 paths keyed by catalogue name.
     config : types.SimpleNamespace
         Magnitude and redshift limits of the comparison cuts.
+    stages : collections.abc.Sequence[str], default STAGES
+        Stage keys from STAGES, in the order of the result. Only the columns that these stages need are read.
 
     Returns
     -------
     dict[str, dict[str, pandas.DataFrame]]
-        A table of all nine quantities for each stage and catalogue. The gold sample uses the observed magnitudes.
+        A table of all nine quantities for each given stage and catalogue. The observed stage and the gold sample use the observed magnitudes.
     """
-    columns = [
-        "z_true",
-        *MAG_COLUMNS,
-        *(f"{column}_obs" for column in MAG_COLUMNS),
-        "a_hl",
-        "b_hl",
-        "gold",
-    ]
-    stages = {"original": {}, "observed": {}, "gold": {}}
+    columns = ["z_true"]
+    if "original" in stages:
+        columns += MAG_COLUMNS
+    if "observed" in stages or "gold" in stages:
+        columns += [f"{column}_obs" for column in MAG_COLUMNS]
+    columns += ["a_hl", "b_hl"]
+    if "gold" in stages:
+        columns.append("gold")
+    tables = {stage: {} for stage in stages}
     for name, path in paths.items():
         table = read_catalogue(path, columns)
-        for stage, keep in _stage_masks(table, config).items():
+        for stage, keep in _stage_masks(table, stages, config).items():
             suffix = "" if stage == "original" else "_obs"
             magnitudes = {
                 band: table[f"mag_{band}{suffix}"].to_numpy()[keep]
                 for band in BANDS
             }
-            stages[stage][name] = comparison_table(
+            tables[stage][name] = comparison_table(
                 table["z_true"].to_numpy()[keep],
                 magnitudes,
                 table["a_hl"].to_numpy()[keep],
                 table["b_hl"].to_numpy()[keep],
             )
-    return stages
+    return tables
 
 
 def compare_stages(
@@ -617,7 +625,8 @@ def composition(
         centrals = table["is_central"].to_numpy(dtype=bool)
         synthetic = table["is_synthetic"].to_numpy(dtype=bool)
         counts = {}
-        for stage, keep in {"all": slice(None), **_stage_masks(table, config)}.items():
+        masks = {"all": slice(None), **_stage_masks(table, STAGES, config)}
+        for stage, keep in masks.items():
             central = centrals[keep]
             central_count = int(np.count_nonzero(central))
             maximum = None
@@ -768,18 +777,13 @@ def sensitivity(
     return {"limits": by_limit, "diffsky_without_synthetic": without_synthetic}
 
 
-def _reference_profile(
-    redshift: ArrayLike,
-    reference: Mapping[str, float],
-) -> np.ndarray:
-    """Evaluate the unnormalised reference curve.
+def _reference_profile(redshift: ArrayLike) -> np.ndarray:
+    """Evaluate the unnormalised curve of the Rubin Year 1 reference, SRD_YEAR1.
 
     Arguments
     ---------
     redshift : numpy.typing.ArrayLike
         Non-negative true redshifts, dimensionless.
-    reference : Mapping[str, float]
-        Reference parameters containing the redshift scale z0 and exponent alpha.
 
     Returns
     -------
@@ -787,20 +791,14 @@ def _reference_profile(
         Unnormalised profile values at the input redshifts.
     """
     z = np.asarray(redshift, dtype=np.float64)
-    return z**2 * np.exp(-((z / reference["z0"]) ** reference["alpha"]))
+    return z**2 * np.exp(-((z / SRD_YEAR1["z0"]) ** SRD_YEAR1["alpha"]))
 
 
-def _reference_integral(
-    reference: Mapping[str, float],
-    z_min: float,
-    z_max: float,
-) -> float:
+def _reference_integral(z_min: float, z_max: float) -> float:
     """Integrate the reference profile over a redshift interval.
 
     Arguments
     ---------
-    reference : Mapping[str, float]
-        Reference parameters containing the redshift scale z0 and exponent alpha.
     z_min : float
         Lower true redshift, dimensionless.
     z_max : float
@@ -811,24 +809,21 @@ def _reference_integral(
     float
         Integral of the unnormalised profile.
     """
-    return quad(_reference_profile, z_min, z_max, args=(reference,))[0]
+    return quad(_reference_profile, z_min, z_max)[0]
 
 
 def reference_redshift_distribution(
     redshift: ArrayLike,
-    reference: Mapping[str, float] = SRD_YEAR1,
     *,
     z_min: float = 0.0,
     z_max: float = 3.0,
 ) -> np.ndarray:
-    """Evaluate the effective number density of the Rubin Year 1 reference.
+    """Evaluate the effective number density of the Rubin Year 1 reference, SRD_YEAR1.
 
     Arguments
     ---------
     redshift : numpy.typing.ArrayLike
         True redshifts where the reference is evaluated, dimensionless.
-    reference : Mapping[str, float], default SRD_YEAR1
-        Effective number per square arcminute n_eff, redshift scale z0 and exponent alpha.
     z_min : float, default 0.0
         Lower true redshift of the reference sample, dimensionless.
     z_max : float, default 3.0
@@ -842,14 +837,14 @@ def reference_redshift_distribution(
     z = np.asarray(redshift, dtype=np.float64)
     inside = (z >= z_min) & (z <= z_max)
     density = np.zeros_like(z)
-    normalisation = _reference_integral(reference, z_min, z_max)
+    normalisation = _reference_integral(z_min, z_max)
     density[inside] = (
-        reference["n_eff"] * _reference_profile(z[inside], reference) / normalisation
+        SRD_YEAR1["n_eff"] * _reference_profile(z[inside]) / normalisation
     )
     return density
 
 
-def _weighted_sample(
+def weighted_sample(
     path: str | Path,
     config: SimpleNamespace,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -877,17 +872,17 @@ def _weighted_sample(
 
 
 def reference_summary(
-    paths: Mapping[str, str | Path],
+    samples: Mapping[str, tuple[np.ndarray, np.ndarray]],
     config: SimpleNamespace,
 ) -> dict[str, Any]:
     """Summarise the weighted gold galaxies below the shear-noise limit and the Rubin Year 1 reference.
 
     Arguments
     ---------
-    paths : Mapping[str, str | Path]
-        Combined HDF5 catalogue paths by catalogue name.
+    samples : Mapping[str, tuple[numpy.ndarray, numpy.ndarray]]
+        True redshifts and weights from weighted_sample, keyed by catalogue name.
     config : types.SimpleNamespace
-        Settings with the catalogue area and the redshift and shear-noise limits.
+        Settings with the catalogue area and the redshift limits.
 
     Returns
     -------
@@ -897,19 +892,18 @@ def reference_summary(
     z_min = config.selection.z_min
     z_max = config.selection.z_max
     area_arcmin2 = config.diffsky.area_deg2 * 3600
-    integral = _reference_integral(SRD_YEAR1, z_min, z_max)
+    integral = _reference_integral(z_min, z_max)
     weighted_integral = quad(
-        lambda z: z * _reference_profile(z, SRD_YEAR1), z_min, z_max,
+        lambda z: z * _reference_profile(z), z_min, z_max,
     )[0]
     median = brentq(
-        lambda z: _reference_integral(SRD_YEAR1, z_min, z) - integral / 2,
+        lambda z: _reference_integral(z_min, z) - integral / 2,
         z_min,
         z_max,
     )
     
     catalogues = {}
-    for name, path in paths.items():
-        redshift, weights = _weighted_sample(path, config)
+    for name, (redshift, weights) in samples.items():
         mean_redshift = median_redshift = None
         if redshift.size:
             mean_redshift = float(np.average(redshift, weights=weights))
@@ -931,17 +925,17 @@ def reference_summary(
 
 
 def plot_redshift_reference(
-    paths: Mapping[str, str | Path],
+    samples: Mapping[str, tuple[np.ndarray, np.ndarray]],
     config: SimpleNamespace,
 ) -> Figure:
     """Compare the weighted redshifts of gold galaxies below the shear-noise limit with Rubin Year 1.
 
     Arguments
     ---------
-    paths : Mapping[str, str | Path]
-        Combined HDF5 catalogue paths by catalogue name.
+    samples : Mapping[str, tuple[numpy.ndarray, numpy.ndarray]]
+        True redshifts and weights from weighted_sample, keyed by catalogue name.
     config : types.SimpleNamespace
-        Settings with the catalogue area and the redshift and shear-noise limits.
+        Settings with the catalogue area and the redshift limits.
 
     Returns
     -------
@@ -956,7 +950,7 @@ def plot_redshift_reference(
     figure = Figure(figsize=figure_size(), layout="constrained")
     axis = figure.subplots()
     for name, colour in CATALOGUE_COLOURS.items():
-        redshift, weights = _weighted_sample(paths[name], config)
+        redshift, weights = samples[name]
         counts, _ = np.histogram(redshift, bins=edges, weights=weights)
         axis.stairs(
             counts / (area_arcmin2 * np.diff(edges)),
@@ -982,6 +976,7 @@ def plot_redshift_reference(
 def plot_comparison(
     stages: Mapping[str, Mapping[str, pd.DataFrame]],
     config: SimpleNamespace,
+    comparison: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Figure]:
     """Draw the shared comparisons for the three stages of the catalogue build.
 
@@ -991,6 +986,8 @@ def plot_comparison(
         Comparison tables keyed by stage and catalogue name.
     config : types.SimpleNamespace
         Settings with the area and comparison limits.
+    comparison : Mapping[str, Mapping[str, Any]]
+        Result of compare_stages for the same tables. The figure of the distances draws its values, so the distances are measured once for the summary and the figure.
 
     Returns
     -------
@@ -1012,66 +1009,23 @@ def plot_comparison(
         figures[f"{stage}_corner"] = plot_corner(tables, photometry, title)
         if stage != "observed":
             figures[f"{stage}_structure"] = plot_corner(tables, structure, title)
-    distances = {stage: mismatch(tables) for stage, tables in stages.items()}
+    
+    # A missing measurement is None in the summary and NaN in the figure.
+    distances = {}
+    for stage, result in comparison.items():
+        table = pd.DataFrame.from_dict(result["mismatch"], orient="index")
+        distances[stage] = table.astype(np.float64)
     figures["mismatch"] = plot_mismatch(distances)
     return figures
 
 
-def _render_pdf(figure: Figure, part: Path) -> None:
-    """Render a PDF into a temporary file that the caller publishes later.
-
-    Arguments
-    ---------
-    figure : matplotlib.figure.Figure
-        Figure drawn inside plot_style.
-    part : pathlib.Path
-        Temporary file beside the final PDF destination, from atomic_path.
-
-    Notes
-    -----
-    The destination is replaced when the caller leaves atomic_path without an error, so a figure can be rendered long before it is published.
-    """
-    # Keep the temporary file on the same filesystem and give it a PDF suffix for save_pdf.
-    temporary = part.with_suffix(".pdf")
-    part.rename(temporary)
-    try:
-        save_pdf(figure, temporary)
-        temporary.replace(part)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def _holds_comparison(folder: Path) -> bool:
-    """Tell whether an output folder holds a validation of both catalogues.
-
-    Arguments
-    ---------
-    folder : pathlib.Path
-        Root for the figures, tables and their manifests.
-
-    Returns
-    -------
-    bool
-        True when the folder holds a figure of the comparison, or a summary with a comparison key. A summary that cannot be read as JSON counts as none.
-    """
-    if any((folder / "figures" / "data_validation").glob("*.pdf")):
-        return True
-    report = folder / "tables" / "data_validation_summary.json"
-    try:
-        return "comparison" in json.loads(report.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return False
-
-
-def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     """Validate the combined catalogues and write summaries and figures.
 
     Arguments
     ---------
     argv : Sequence[str] | None, default None
         Command arguments without the script name. None reads the process arguments.
-    outputs : Path | str | None, default None
-        Root for the figures, tables and their manifests. --outputs takes precedence. If neither names a folder, the command writes to outputs/ in the repository and requires both catalogues and the data root of the settings.
 
     Raises
     ------
@@ -1081,7 +1035,8 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
     Notes
     -----
     The depth check is judged as soon as its rows are known and printed, before the transmission curves are compared and before any figure is drawn. A failed check therefore costs no drawing and writes nothing. The command writes no file until every result is computed and every figure is rendered to a temporary file beside its destination, and an error before that point removes the temporary files. Then the figures and then the summary replace the earlier files, and the records are written.
-    Without --curve-file the transmission curves of every configured patch are compared with the reference, each from the folder of its own patch. The summary keeps the result of the first patch.
+    The transmission curves of every configured patch are compared with the reference, each from the folder of its own patch. The summary keeps the result of the first patch.
+    Without --outputs the command writes to outputs/ in the repository and requires the data root of the settings.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1095,25 +1050,10 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
         metavar="FOLDER",
         help="Folder for the summary and figures (default: outputs/ in the repository)",
     )
-    parser.add_argument("--catalogue", choices=(*CATALOGUES, "both"), default="both")
-    parser.add_argument(
-        "--curve-file",
-        type=Path,
-        help="Local Diffsky transmission-curves HDF5 file",
-    )
     args = parser.parse_args(argv)
-    destination = args.outputs if args.outputs is not None else outputs
-    if destination is None and args.catalogue != "both":
-        parser.error(
-            "A validation of one catalogue has no comparison and no figures, "
-            "so --outputs must name the folder for its summary."
-        )
-    if args.catalogue != "both" and _holds_comparison(Path(destination)):
-        parser.error(
-            f"The folder {destination} holds a validation of both catalogues. A validation of one catalogue would replace its summary and leave its figures: name another folder with --outputs."
-        )
+    destination = args.outputs
     
-    # Check that each requested combined catalogue belongs to the present settings, then measure it.
+    # Check that each combined catalogue belongs to the present settings, then measure it.
     try:
         config = load()
         root = resolve_data_root(args.data_root, config)
@@ -1129,9 +1069,8 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
         
         check_footprint(config)
         command = command_line(PROGRAM, argv)
-        names = CATALOGUES if args.catalogue == "both" else (args.catalogue,)
         summary = {"catalogues": {}, "patches": {}, "year1_i": config.cuts.year1_i}
-        combined = {name: check_catalogue(name, root, config) for name in names}
+        combined = {name: check_catalogue(name, root, config) for name in CATALOGUES}
         inputs = list(combined.values())
         for name, path in combined.items():
             result = summarise_catalogue(path, config.diffsky.area_deg2, config)
@@ -1144,56 +1083,48 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
             )
         
         # Compare Diffsky's raw depth and transmission curves with the references.
-        if "diffsky" in names:
-            patches = config.diffsky.patches
-            manifests = [
-                diffsky_folder(root, config, patch) / "manifest.json"
-                for patch in patches
-            ]
-            if references_apply(config):
-                depth = [
-                    diffsky_depth(load_manifest(manifest), patch)
-                    for patch, manifest in zip(patches, manifests, strict=True)
-                ]
-                summary["diffsky_depth"] = {
-                    "passed": all(result["passed"] for result in depth),
-                    "rows": [row for result in depth for row in result["rows"]],
-                }
-                
-                # Judge the depth check at once, so that a failure costs no further reading and no drawing.
-                for row in summary["diffsky_depth"]["rows"]:
-                    print(f"Diffsky depth: {row}")
-                if not summary["diffsky_depth"]["passed"]:
-                    raise ValueError(
-                        "Diffsky depth evidence did not meet the reference checks"
-                    )
-            else:
-                summary["diffsky_depth"] = {"passed": True, "rows": []}
-                print(
-                    f"No reference values were measured for the Diffsky build {config.diffsky.catalogue}; the depth check is left out."
-                )
-            curve_files = [args.curve_file] if args.curve_file else [
-                curves_location(manifest.parent, config.diffsky.catalogue)
-                for manifest in manifests
-            ]
-            inputs.extend((*manifests, *curve_files))
-            curves = [compare_filter_curves(curve_file) for curve_file in curve_files]
-            summary["diffsky_filter_curves"] = curves[0]
-            for band, metrics in summary["diffsky_filter_curves"].items():
-                print(
-                    f"Diffsky {band} vs speclite lsst2023: maximum difference {metrics['max_absolute_difference']:.3g} ({metrics['samples']:,} samples)"
-                )
+        patches = config.diffsky.patches
+        manifests = [
+            diffsky_folder(root, config, patch) / "manifest.json"
+            for patch in patches
+        ]
+        depth = [
+            diffsky_depth(load_manifest(manifest), patch)
+            for patch, manifest in zip(patches, manifests, strict=True)
+        ]
+        summary["diffsky_depth"] = {
+            "passed": all(result["passed"] for result in depth),
+            "rows": [row for result in depth for row in result["rows"]],
+        }
         
-        # Add the cross-catalogue results only when both inputs are requested.
-        stages = None
-        if args.catalogue == "both":
-            stages = stage_tables(combined, config)
-            summary["comparison"] = compare_stages(stages, config)
-            summary["composition"] = composition(combined, config)
-            summary["sensitivity"] = sensitivity(combined, config)
-            summary["reference"] = reference_summary(combined, config)
-        else:
-            print("A comparison needs both catalogues.")
+        # Judge the depth check at once, so that a failure costs no further reading and no drawing.
+        for row in summary["diffsky_depth"]["rows"]:
+            print(f"Diffsky depth: {row}")
+        if not summary["diffsky_depth"]["passed"]:
+            raise ValueError(
+                "Diffsky depth evidence did not meet the reference checks"
+            )
+        curve_files = [
+            curves_location(manifest.parent, config.diffsky.catalogue)
+            for manifest in manifests
+        ]
+        inputs.extend((*manifests, *curve_files))
+        curves = [compare_filter_curves(curve_file) for curve_file in curve_files]
+        summary["diffsky_filter_curves"] = curves[0]
+        for band, metrics in summary["diffsky_filter_curves"].items():
+            print(
+                f"Diffsky {band} vs speclite lsst2023: maximum difference {metrics['max_absolute_difference']:.3g} ({metrics['samples']:,} samples)"
+            )
+        
+        # Compare the two catalogues at each stage and with the Rubin Year 1 reference.
+        stages = stage_tables(combined, config)
+        summary["comparison"] = compare_stages(stages, config)
+        summary["composition"] = composition(combined, config)
+        summary["sensitivity"] = sensitivity(combined, config)
+        samples = {
+            name: weighted_sample(path, config) for name, path in combined.items()
+        }
+        summary["reference"] = reference_summary(samples, config)
         
         # Prepare the summary and every figure in temporary files beside their destinations. An error removes every temporary file, and a normal end replaces the figures and then the summary.
         outputs = Path(destination)
@@ -1202,17 +1133,15 @@ def main(argv: Sequence[str] | None = None, outputs: Path | str | None = None) -
         paths = [report]
         with ExitStack() as pending:
             write_json(pending.enter_context(atomic_path(report)), summary)
-            if stages is not None:
-                with plot_style():
-                    figures = plot_comparison(stages, config)
-                    figures["gold_shear_reference"] = plot_redshift_reference(
-                        combined, config,
-                    )
-                    for name, figure in figures.items():
-                        path = folder / f"{name}.pdf"
-                        part = pending.enter_context(atomic_path(path))
-                        _render_pdf(figure, part)
-                        paths.append(path)
+            with plot_style():
+                figures = plot_comparison(stages, config, summary["comparison"])
+                figures["gold_shear_reference"] = plot_redshift_reference(
+                    samples, config,
+                )
+                for name, figure in figures.items():
+                    path = folder / f"{name}.pdf"
+                    save_pdf(figure, pending.enter_context(atomic_path(path)))
+                    paths.append(path)
         
         # Record each published file.
         row_count = sum(

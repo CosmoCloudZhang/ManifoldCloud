@@ -1,9 +1,9 @@
 """Apply the shared figure style and export figures as PDFs."""
 
-import shutil
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -23,54 +23,31 @@ STAGE_COLOURS = {
 }
 
 
-def _settings(config_path: str | Path) -> dict[str, Any]:
-    """Read the figure settings from a TOML file.
-
-    Arguments
-    ---------
-    config_path : str | Path
-        Path to the figure settings.
+@cache
+def _settings() -> dict[str, Any]:
+    """Read the figure settings of STYLE_PATH once.
 
     Returns
     -------
     dict[str, Any]
-        Figure settings as TOML tables.
+        Figure settings as TOML tables. Every caller receives the same dictionary and leaves it unchanged.
     """
-    with Path(config_path).open("rb") as stream:
+    with STYLE_PATH.open("rb") as stream:
         return tomllib.load(stream)
 
 
-def style_parameters(config_path: str | Path = STYLE_PATH) -> dict[str, Any]:
+def style_parameters() -> dict[str, Any]:
     """Translate the figure settings into Matplotlib parameters.
-
-    Arguments
-    ---------
-    config_path : str | Path, default STYLE_PATH
-        Path to the figure settings.
 
     Returns
     -------
     dict[str, Any]
         Matplotlib parameters for the shared style.
-
-    Raises
-    ------
-    ValueError
-        The configured figure format is other than PDF.
-    RuntimeError
-        LaTeX text rendering is enabled and at least one required executable is missing.
     """
-    settings = _settings(config_path)
+    settings = _settings()
     font = settings["font"]
     figure = settings["figure"]
     axes = settings["axes"]
-    if figure["format"] != "pdf":
-        raise ValueError(f"Figure format must be pdf, got {figure['format']!r}")
-    if font["use_tex"]:
-        missing = [name for name in ("latex", "dvipng", "gs") if not shutil.which(name)]
-        if missing:
-            raise RuntimeError(f"LaTeX text rendering requires {', '.join(missing)}")
-    
     return {
         "font.family": "serif",
         "font.serif": font["serif"],
@@ -82,13 +59,13 @@ def style_parameters(config_path: str | Path = STYLE_PATH) -> dict[str, Any]:
         "ytick.labelsize": font["tick_size"],
         "legend.fontsize": font["legend_size"],
         "figure.titlesize": font["figure_title_size"],
-        "text.usetex": font["use_tex"],
+        # LensCloud renders text with LaTeX on its own hosts. The Macs of this project have no LaTeX, so text uses the serif fonts of the settings with STIX mathematics.
+        "text.usetex": False,
         "figure.dpi": figure["dpi"],
         "savefig.dpi": figure["save_dpi"],
-        "savefig.format": figure["format"],
+        "savefig.format": "pdf",
         "axes.linewidth": axes["line_width"],
         "axes.grid": False,
-        "grid.alpha": axes["grid_alpha"],
         "xtick.direction": "in",
         "ytick.direction": "in",
         "xtick.bottom": True,
@@ -104,39 +81,24 @@ def style_parameters(config_path: str | Path = STYLE_PATH) -> dict[str, Any]:
 
 
 @contextmanager
-def plot_style(config_path: str | Path = STYLE_PATH) -> Iterator[None]:
+def plot_style() -> Iterator[None]:
     """Apply the shared style while a command draws and saves its figures.
-
-    Arguments
-    ---------
-    config_path : str | Path, default STYLE_PATH
-        Path to the figure settings.
 
     Yields
     ------
     None
         Matplotlib uses the shared style inside the context and restores the previous parameters on exit.
     """
-    with mpl.rc_context(style_parameters(config_path)):
+    with mpl.rc_context(style_parameters()):
         yield
 
 
-def apply_style(config_path: str | Path = STYLE_PATH) -> None:
-    """Apply the shared style for the rest of a notebook session.
-
-    Arguments
-    ---------
-    config_path : str | Path, default STYLE_PATH
-        Path to the figure settings.
-    """
-    mpl.rcParams.update(style_parameters(config_path))
+def apply_style() -> None:
+    """Apply the shared style for the rest of a notebook session."""
+    mpl.rcParams.update(style_parameters())
 
 
-def figure_size(
-    rows: int = 1,
-    columns: int = 1,
-    config_path: str | Path = STYLE_PATH,
-) -> tuple[float, float]:
+def figure_size(rows: int = 1, columns: int = 1) -> tuple[float, float]:
     """Return the size of a figure with a rectangular grid of panels.
 
     Arguments
@@ -145,8 +107,6 @@ def figure_size(
         Number of rows of panels.
     columns : int, default 1
         Number of columns of panels.
-    config_path : str | Path, default STYLE_PATH
-        Path to the figure settings.
 
     Returns
     -------
@@ -157,7 +117,7 @@ def figure_size(
     -----
     A notebook shrinks every wide figure to the width of its cell, and the text shrinks with it. A grid of more than two columns therefore shares the width of two standard panels, and its panels keep their shape. Text then reads at the same size in every figure.
     """
-    figure = _settings(config_path)["figure"]
+    figure = _settings()["figure"]
     width = columns * figure["panel_width"]
     height = rows * figure["panel_height"]
     limit = 2 * figure["panel_width"]
@@ -166,37 +126,30 @@ def figure_size(
     return width, height
 
 
-def corner_size(
-    quantities: int,
-    config_path: str | Path = STYLE_PATH,
-) -> tuple[float, float]:
+def corner_size(quantities: int) -> tuple[float, float]:
     """Return the size of a square corner figure.
 
     Arguments
     ---------
     quantities : int
         Number of quantities shown along each side.
-    config_path : str | Path, default STYLE_PATH
-        Path to the figure settings.
 
     Returns
     -------
     tuple[float, float]
         Width and height in inches.
     """
-    side = quantities * _settings(config_path)["figure"]["corner_panel"]
+    side = quantities * _settings()["figure"]["corner_panel"]
     return side, side
 
 
-def text_scale(width: float, config_path: str | Path = STYLE_PATH) -> float:
+def text_scale(width: float) -> float:
     """Return the factor by which text and lines grow on a wide figure.
 
     Arguments
     ---------
     width : float
         Figure width in inches.
-    config_path : str | Path, default STYLE_PATH
-        Path to the figure settings.
 
     Returns
     -------
@@ -207,27 +160,25 @@ def text_scale(width: float, config_path: str | Path = STYLE_PATH) -> float:
     -----
     A notebook shrinks every wide figure to the width of its cell. Text that keeps its size in points then shrinks with the figure, so a figure wider than the standard two-panel figure needs larger text to read at the same size on screen.
     """
-    reference = 2 * _settings(config_path)["figure"]["panel_width"]
+    reference = 2 * _settings()["figure"]["panel_width"]
     return max(1.0, width / reference)
 
 
-def text_sizes(width: float, config_path: str | Path = STYLE_PATH) -> dict[str, float]:
+def text_sizes(width: float) -> dict[str, float]:
     """Return the font sizes for a figure of the given width.
 
     Arguments
     ---------
     width : float
         Figure width in inches.
-    config_path : str | Path, default STYLE_PATH
-        Path to the figure settings.
 
     Returns
     -------
     dict[str, float]
         Sizes in points for the axis labels, tick labels, legend and figure title, keyed by label, tick, legend and title.
     """
-    font = _settings(config_path)["font"]
-    scale = text_scale(width, config_path)
+    font = _settings()["font"]
+    scale = text_scale(width)
     return {
         "label": scale * font["label_size"],
         "tick": scale * font["tick_size"],
@@ -249,11 +200,7 @@ def rasterize_data(figure: Figure) -> None:
             artist.set_rasterized(True)
 
 
-def save_pdf(
-    figure: Figure,
-    destination: str | Path,
-    **savefig_options: Any,
-) -> None:
+def save_pdf(figure: Figure, destination: str | Path) -> None:
     """Save a PDF with rasterised data layers and vector text and axes.
 
     Arguments
@@ -261,20 +208,12 @@ def save_pdf(
     figure : matplotlib.figure.Figure
         Figure drawn inside plot_style.
     destination : str | Path
-        Destination file ending in .pdf.
-    **savefig_options : Any
-        Additional Matplotlib savefig options.
-
-    Raises
-    ------
-    ValueError
-        The destination does not end in .pdf.
+        Destination file. It receives a PDF whatever its suffix, so a command can render into a temporary file and publish it later.
     """
-    if Path(destination).suffix != ".pdf":
-        raise ValueError(f"Figure destination must end in .pdf: {destination}")
     rasterize_data(figure)
-    
-    metadata = dict(savefig_options.pop("metadata", None) or {})
-    metadata.update(CreationDate=None, ModDate=None)
-    savefig_options.update(format="pdf", dpi=mpl.rcParams["savefig.dpi"])
-    figure.savefig(destination, metadata=metadata, **savefig_options)
+    figure.savefig(
+        destination,
+        metadata={"CreationDate": None, "ModDate": None},
+        format="pdf",
+        dpi=mpl.rcParams["savefig.dpi"],
+    )

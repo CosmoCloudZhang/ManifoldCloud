@@ -4,6 +4,7 @@ import json
 import logging
 import traceback
 from base64 import b64encode
+from contextlib import closing
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,13 +15,12 @@ import pytest
 import requests
 import responses
 
-from manifoldcloud.acquisition import fetch_flagship
+from manifoldcloud.acquisition import cosmohub, fetch_flagship
 from manifoldcloud.acquisition.cosmohub import CosmoHubClient, CosmoHubError
 from manifoldcloud.acquisition.fetch_flagship import main
 from manifoldcloud.acquisition.flagship import (
+    COUNT_CUTS,
     box_area_deg2,
-    build_count_query,
-    count_cuts,
     count_label,
     flagship_box,
 )
@@ -35,6 +35,12 @@ ROTATED_TOKEN = "fake-rotated-token-9cf0"
 RESULT_URL = f"{API}/results/fixture.parquet"
 ENV = {"COSMOHUB_EMAIL": EMAIL, "COSMOHUB_PASSWORD": PASSWORD}
 AUTHORIZATION = "Basic " + b64encode(f"{EMAIL}:{PASSWORD}".encode()).decode()
+
+
+@pytest.fixture(autouse=True)
+def no_polling_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let every test ask for the status of a query again at once."""
+    monkeypatch.setattr(cosmohub, "POLL_INTERVAL", 0)
 
 
 def _user_reply(*, token: str = TOKEN) -> None:
@@ -116,7 +122,7 @@ def flagship_parquet(tmp_path: Path) -> tuple[Path, pd.DataFrame]:
 def test_sign_in_rejects_failed_exchange_without_echoing_supplied_data() -> None:
     """A failed sign-in raises an HTTP error with no credentials in its traceback."""
     responses.get(f"{API}/user", status=401, body=f"Rejected {EMAIL} {PASSWORD}")
-    with CosmoHubClient() as client:
+    with closing(CosmoHubClient()) as client:
         with pytest.raises(CosmoHubError) as error:
             client.sign_in(EMAIL, PASSWORD)
     assert error.value.status_code == 401
@@ -131,21 +137,21 @@ def test_sign_in_and_rotation_use_only_the_expected_credentials() -> None:
     """Sign-in uses Basic credentials and API calls use the latest session token."""
     _user_reply()
     
-    def catalogue(request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
+    def submit(request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
         """Check the sign-in token and issue its replacement.
 
         Arguments
         ---------
         request : requests.PreparedRequest
-            Intercepted catalogue metadata request carrying the initial token.
+            Intercepted query submission carrying the initial token.
 
         Returns
         -------
         tuple[int, dict[str, str], str]
-            Status 200, the replacement token header and the catalogue JSON body.
+            Status 200, the replacement token header and the JSON query identifier.
         """
         assert request.headers["Authorization"] == f"Token {TOKEN}"
-        return 200, {"X-Token": ROTATED_TOKEN}, "{\"id\": 353, \"columns\": []}"
+        return 200, {"X-Token": ROTATED_TOKEN}, "{\"id\": 42}"
     
     def syntax(request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
         """Check that the syntax request carries the replacement token and the SQL.
@@ -164,11 +170,11 @@ def test_sign_in_and_rotation_use_only_the_expected_credentials() -> None:
         assert parse_qs(urlsplit(request.url).query) == {"sql": ["SELECT galaxy_id"]}
         return 200, {}, "{}"
     
-    responses.add_callback(responses.GET, f"{API}/catalogs/353", callback=catalogue)
+    responses.add_callback(responses.POST, f"{API}/queries", callback=submit)
     responses.add_callback(responses.GET, f"{API}/catalogs/syntax", callback=syntax)
-    with CosmoHubClient() as client:
+    with closing(CosmoHubClient()) as client:
         client.sign_in(EMAIL, PASSWORD)
-        assert client.catalog_metadata(353)["id"] == 353
+        assert client.submit("SELECT galaxy_id") == 42
         client.check_syntax("SELECT galaxy_id")
 
 
@@ -184,7 +190,7 @@ def test_syntax_check_reads_the_replies_cosmohub_gives() -> None:
         f"{API}/catalogs/syntax",
         json={"error": {"message": f"no such column near {PASSWORD}"}},
     )
-    with CosmoHubClient() as client:
+    with closing(CosmoHubClient()) as client:
         client.sign_in(EMAIL, PASSWORD)
         assert "data" in client.check_syntax("SELECT galaxy_id")
         with pytest.raises(CosmoHubError, match="rejected the query syntax") as error:
@@ -207,10 +213,10 @@ def test_poll_raises_on_unsuccessful_terminal_state(status: str) -> None:
         f"{API}/queries",
         json=[{"id": 42, "status": status, "error": PASSWORD}],
     )
-    with CosmoHubClient() as client:
+    with closing(CosmoHubClient()) as client:
         client.sign_in(EMAIL, PASSWORD)
         with pytest.raises(CosmoHubError, match=status) as error:
-            client.poll(42, interval=0)
+            client.poll(42)
     assert PASSWORD not in str(error.value)
 
 
@@ -256,7 +262,7 @@ def test_a_download_redirected_to_another_host_drops_the_token(tmp_path: Path) -
     responses.add_callback(responses.GET, RESULT_URL, callback=redirect)
     responses.add_callback(responses.GET, external, callback=result)
     destination = tmp_path / "result.parquet"
-    with CosmoHubClient() as client:
+    with closing(CosmoHubClient()) as client:
         client.sign_in(EMAIL, PASSWORD)
         client.download(RESULT_URL, destination)
     assert destination.read_bytes() == b"mock result"
@@ -319,7 +325,7 @@ def test_mocked_cli_api_flow_keeps_credentials_out_of_artifacts_and_errors(
     data.mkdir()
     args = ["--data-root", str(data), "--patch", "14"]
     with caplog.at_level(logging.DEBUG):
-        main([*args, "--fetch", "--poll-interval", "0"], environ=ENV.copy())
+        main([*args, "--fetch"], environ=ENV.copy())
     raw = data / "raw" / "flagship2" / "patch_14"
     output = raw / "flagship.parquet"
     pd.testing.assert_frame_equal(pd.read_parquet(output), table)
@@ -334,7 +340,7 @@ def test_mocked_cli_api_flow_keeps_credentials_out_of_artifacts_and_errors(
         body=f"Forbidden {PASSWORD} {TOKEN}",
     )
     with pytest.raises(SystemExit) as error:
-        main([*args, "--fetch", "--resume", "42"], environ=ENV.copy())
+        main([*args, "--fetch", "--refresh"], environ=ENV.copy())
     assert error.value.code == 1
     stdout, stderr = capsys.readouterr()
     trace = "".join(traceback.format_exception(error.value))
@@ -369,8 +375,6 @@ def test_a_result_that_is_not_the_requested_table_is_refused(
                 "--check",
                 "--patch",
                 "14",
-                "--poll-interval",
-                "0",
             ],
             environ=ENV.copy(),
         )
@@ -385,14 +389,11 @@ def test_a_result_that_is_not_the_requested_table_is_refused(
     "options",
     [
         [],
-        ["--resume", "42"],
         ["--refresh"],
         ["--check", "--fetch"],
         ["--fetch", "--verify"],
-        ["--verify", "--resume", "42"],
-        ["--columns", "--refresh"],
+        ["--verify", "--refresh"],
         ["--verify", "--patch", "99"],
-        ["--fetch", "--resume", "42"],
     ],
 )
 def test_the_command_rejects_invalid_combinations_of_options(
@@ -483,35 +484,6 @@ def test_verify_defaults_to_all_patches_in_settings_order(
     assert calls == [(14, raw / "patch_14"), (13, raw / "patch_13")]
 
 
-@pytest.mark.parametrize("missing", [False, True])
-@responses.activate
-def test_columns_compares_the_request_with_the_catalogue_metadata(
-    tmp_path: Path,
-    missing: bool,
-) -> None:
-    """The columns action writes metadata only when it contains every requested column.
-
-    Arguments
-    ---------
-    missing : bool
-        Whether to omit the first configured column from the fabricated catalogue metadata.
-    """
-    columns = load().flagship.columns
-    requested = columns[1:] if missing else columns
-    _user_reply()
-    metadata = {"id": 353, "columns": [{"name": name} for name in requested]}
-    responses.get(f"{API}/catalogs/353", json=metadata)
-    args = ["--columns", "--data-root", str(tmp_path), "--patch", "14"]
-    if missing:
-        with pytest.raises(SystemExit) as error:
-            main(args, environ=ENV.copy())
-        assert error.value.code == 1
-    else:
-        main(args, environ=ENV.copy())
-        raw = tmp_path / "raw" / "flagship2" / "patch_14"
-        assert json.loads((raw / "catalog_metadata.json").read_text()) == metadata
-
-
 def _acquire(
     tmp_path: Path,
     data: Path,
@@ -540,8 +512,7 @@ def _acquire(
         Project settings used for later checks against the stored results.
     """
     config = load()
-    cuts = count_cuts(config.cuts.preselection_i)
-    labels = [count_label(cut) for cut in cuts]
+    labels = [count_label(cut) for cut in COUNT_CUTS]
     counts = {
         name: [0]
         for name in [
@@ -566,8 +537,6 @@ def _acquire(
                 step,
                 "--patch",
                 str(patch),
-                "--poll-interval",
-                "0",
             ],
             environ=ENV.copy(),
         )
@@ -614,8 +583,6 @@ def test_a_stored_result_is_not_queried_again(
             "--patch",
             "14",
             "--refresh",
-            "--poll-interval",
-            "0",
         ],
         environ=ENV.copy(),
     )
@@ -653,9 +620,16 @@ def test_query_is_current_follows_the_settings_and_the_order_of_the_records(
         assert fetch_flagship._stored(config, folder, 14, count)
     assert fetch_flagship.query_is_current(config, folder, 14)
     
-    # Another acquisition limit gives another query of both kinds.
+    # Another acquisition limit gives another data query, and the count query measures the same fixed limits.
     changed = deepcopy(config)
     changed.cuts.preselection_i = 26.0
+    assert not fetch_flagship.query_is_current(changed, folder, 14)
+    assert not fetch_flagship._stored(changed, folder, 14, False)
+    assert fetch_flagship.query_is_current(changed, folder, 14, count=True)
+    
+    # Another table gives another query of both kinds.
+    changed = deepcopy(config)
+    changed.flagship.table = "another_table"
     for count in (False, True):
         assert not fetch_flagship.query_is_current(changed, folder, 14, count)
         assert not fetch_flagship._stored(changed, folder, 14, count)
@@ -674,24 +648,6 @@ def test_query_is_current_follows_the_settings_and_the_order_of_the_records(
     assert not fetch_flagship.query_is_current(config, tmp_path / "absent", 14)
 
 
-def test_count_query_includes_the_configured_acquisition_limit() -> None:
-    """The count request and its required columns include a non-default limit."""
-    config = load()
-    config.cuts.preselection_i = 26.0
-    assert count_cuts(26.0) == (26.5, 26.0, 25.5, 25.3, 24.5, 24.1)
-    columns = fetch_flagship._required_columns(config, count=True)
-    assert len(columns) == 14
-    assert "n_i260_kind_01" in columns
-    
-    # Check that the generated request counts both populations at the new limit.
-    sql = fetch_flagship._query(config, 14, count=True)
-    assert sql == build_count_query(
-        config.flagship.table, [flagship_box(config, 14)], 26.0
-    )
-    assert "< 26.0 THEN 1 ELSE 0 END) AS n_i260," in sql
-    assert "AS n_i260_kind_01" in sql
-
-
 @responses.activate
 def test_check_signs_in_once_for_both_patches_and_reuses_stored_counts(
     tmp_path: Path,
@@ -705,7 +661,7 @@ def test_check_signs_in_once_for_both_patches_and_reuses_stored_counts(
     _serve_query(reply)
     data = tmp_path / "data"
     data.mkdir()
-    args = ["--check", "--data-root", str(data), "--poll-interval", "0"]
+    args = ["--check", "--data-root", str(data)]
     main(args, environ=ENV.copy())
     requests_made = [
         (call.request.method, urlsplit(call.request.url).path)
@@ -785,74 +741,6 @@ def test_counts_and_verify_use_the_selected_patch_area(
     ):
         fetch_flagship.verify(config, folder, 13)
     assert not responses.calls
-
-
-@responses.activate
-def test_a_limit_brighter_than_the_reference_cut_leaves_the_density_out_of_verify(
-    tmp_path: Path,
-    flagship_parquet: tuple[Path, pd.DataFrame],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """At an acquisition limit of 25.0 the count check still compares the density of the count query with the reference, and the verification of the stored rows compares none, says so and passes.
-
-    Arguments
-    ---------
-    flagship_parquet : tuple[Path, pandas.DataFrame]
-        Fabricated Flagship result with the galaxy row used to build the catalogue.
-    """
-    config = load()
-    config.cuts.preselection_i = 25.0
-    monkeypatch.setattr(fetch_flagship, "load", lambda: config)
-    _, row = flagship_parquet
-    row["kind"] = 0
-    data = tmp_path / "data"
-    data.mkdir()
-    
-    # The count query measures i < 25.3 on the whole box, here just above the reference density.
-    area = box_area_deg2(flagship_box(config, 14))
-    bright = int(fetch_flagship.REFERENCE_DENSITY * area) + 1
-    counts = {"n_i250": 1, "n_i250_kind_01": 1, "n_i253_kind_01": bright}
-    _acquire(tmp_path, data, row, counts)
-    compared = (
-        "Density at i < 25.3: 192,700 per deg^2 (+0.0% against the reference 192,700)"
-    )
-    left_out = (
-        "Density at i < 25.3: not compared, because the acquisition limit i < 25.0 "
-        "is brighter."
-    )
-    text = capsys.readouterr().out
-    assert text.count(compared) == 1 and "The data query will return 1 rows." in text
-    assert left_out not in text and "This differs by more than" not in text
-    
-    # The stored count check says the same without a reply.
-    responses.reset()
-    args = ["--data-root", str(data), "--patch", "14"]
-    main([*args, "--check"], environ={})
-    text = capsys.readouterr().out
-    assert text.count(compared) == 1 and left_out not in text
-    
-    # The verification counts the stored rows, which end at 25.0, and compares no density.
-    main([*args, "--verify"])
-    text = capsys.readouterr().out
-    assert text.count(left_out) == 1 and "against the reference" not in text
-    assert text.endswith("Flagship acquisition verified.\n")
-    folder = fetch_flagship.flagship_folder(data, config, 14)
-    result = fetch_flagship.verify(config, folder, 14)
-    assert result["density_ratio"] is None
-    assert result["rows"] == result["bright_rows"] == 1
-    assert result["density"] == pytest.approx(1 / area)
-    assert 1 / area < 0.1 * fetch_flagship.REFERENCE_DENSITY
-    assert not responses.calls
-    
-    # A count far from the reference is still reported by the count check at this limit.
-    capsys.readouterr()
-    far = tmp_path / "far_counts.parquet"
-    pd.read_parquet(folder / "counts.parquet").assign(n_i253_kind_01=1).to_parquet(far)
-    fetch_flagship.report_counts(config, far, 14)
-    text = capsys.readouterr().out
-    assert left_out not in text and "(-100.0% against the reference 192,700)" in text
-    assert "This differs by more than 10%" in text
 
 
 @pytest.mark.parametrize(

@@ -16,9 +16,9 @@ Read the notebooks in the order shown. All five use patches 14 and 13, which spa
 
 Check that the raw catalogues for both patches are present with `python scripts/acquisition/status.py` before running the dataset, harmonisation and noise notebooks. The dataset and harmonisation notebooks read the raw files in the configured patch order, patch 14 before patch 13. Run `python scripts/catalogue/build.py` to prepare one combined file per catalogue for harmonisation, noise, selection and validation. Each file contains both patches in the same order. [Raw folders and fetch commands](../documents/reproduce_data.md)
 
-## The sample files
+## A fixed 1% of the rows
 
-For lessons and quick tests, `python scripts/acquisition/sample.py --make` writes `flagship_sample.parquet` and `diffsky_sample.parquet` from the full catalogues to `outputs/data/sample/`.
+For lessons and quick tests, keep the rows of a combined catalogue whose `random_index` is below 0.01. They are the same galaxies on every machine, each with its observed photometry and its `gold` flag. [Reading the combined files](../documents/reproduce_data.md)
 
 ## Open a notebook
 

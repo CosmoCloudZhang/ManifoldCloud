@@ -104,8 +104,8 @@ def _resource(location: Path | str, name: str) -> Path | str:
 
 def shell_locations(
     location: Path | str,
-    step: int | str,
-    patch: int | str,
+    step: int,
+    patch: int,
 ) -> tuple[Path | str, Path | str]:
     """Return the paths or URLs of the two files of a shell in a catalogue directory.
 
@@ -113,10 +113,10 @@ def shell_locations(
     ---------
     location : Path | str
         Local catalogue directory or HTTPS base URL.
-    step : int | str
-        Simulation step number or its integer spelling.
-    patch : int | str
-        Sky patch number or its integer spelling.
+    step : int
+        Simulation step number.
+    patch : int
+        Sky patch number.
 
     Returns
     -------
@@ -124,7 +124,7 @@ def shell_locations(
         Local paths or HTTPS URLs of the file of the resolved haloes and of the file of the synthetic haloes, in the order of KINDS.
     """
     first, second = (
-        _resource(location, f"lc_cores-{int(step)}.{int(patch)}.diffsky_gals{suffix}.hdf5")
+        _resource(location, f"lc_cores-{step}.{patch}.diffsky_gals{suffix}.hdf5")
         for _, suffix, _ in KINDS
     )
     return first, second
@@ -251,7 +251,7 @@ def resource_sizes(locations: Iterable[Path | str]) -> list[int]:
     Arguments
     ---------
     locations : Iterable[Path | str]
-        Local paths or absolute HTTPS URLs to check.
+        Local paths or absolute HTTPS URLs to check, all of one kind.
 
     Returns
     -------
@@ -262,12 +262,7 @@ def resource_sizes(locations: Iterable[Path | str]) -> list[int]:
     if all(isinstance(path, Path) for path in locations):
         return [path.stat().st_size for path in locations]
     with _filesystem() as (fs, session):
-        return [
-            path.stat().st_size
-            if isinstance(path, Path)
-            else sync(fs.loop, _head, session, path)
-            for path in locations
-        ]
+        return [sync(fs.loop, _head, session, path) for path in locations]
 
 
 async def _download(

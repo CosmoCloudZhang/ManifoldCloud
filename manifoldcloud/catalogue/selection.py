@@ -16,7 +16,6 @@ BULGE_RADIUS_FACTOR = 4.66
 # The coefficients a, b and c of equation 13 of Chang et al. (2013), and the intrinsic shape noise σ_ε of their equation 9.
 SHAPE_COEFFICIENTS = (1.58, 5.03, 0.39)
 INTRINSIC_SHAPE_NOISE = 0.26
-LENSING_BANDS = ("r", "i")
 LENSING_COLUMNS = ("snr", "resolution", "shape_noise")
 
 
@@ -81,7 +80,7 @@ def seeing(model: LsstErrorModel | SimpleNamespace) -> dict[str, float]:
     dict[str, float]
         Seeing full width at half maximum in arcseconds, keyed by band.
     """
-    return {band: model.params.theta[f"mag_{band}"] for band in LENSING_BANDS}
+    return {band: model.params.theta[f"mag_{band}"] for band in ("r", "i")}
 
 
 def lensing_quantities(

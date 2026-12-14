@@ -1,16 +1,16 @@
 """Build Flagship extraction and count SQL in the CosmoHub Expert Mode syntax."""
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from math import isfinite, pi, radians, sin
 from types import SimpleNamespace
 
 I_FLUX = "lsst_i_el_model3_ext"
 I_MAG = f"-2.5 * log10({I_FLUX}) - 48.6"
 KINDS = "kind IN (0, 1)"
-# The two columns that identify a galaxy together. The build and the sample put the rows of a patch in their ascending order, halo_id first.
+# The two columns that identify a galaxy together. The build puts the rows of a patch in their ascending order, halo_id first.
 IDENTIFIERS = ("halo_id", "galaxy_id")
-# Every count query measures these limits and adds the acquisition limit if absent.
+# Every count query measures these limits.
 COUNT_CUTS = (26.5, 25.5, 25.3, 24.5, 24.1)
 
 
@@ -60,12 +60,12 @@ def _number(value: float) -> str:
     return str(value)
 
 
-def _footprint(boxes: Iterable[Mapping[str, float] | SimpleNamespace]) -> str:
+def _footprint(boxes: Iterable[SimpleNamespace]) -> str:
     """Combine the sky boxes into a SQL footprint.
 
     Arguments
     ---------
-    boxes : Iterable[Mapping[str, float] | SimpleNamespace]
+    boxes : Iterable[SimpleNamespace]
         Boxes with `ra_min`, `ra_max`, `dec_min` and `dec_max` in degrees.
 
     Returns
@@ -80,10 +80,8 @@ def _footprint(boxes: Iterable[Mapping[str, float] | SimpleNamespace]) -> str:
     """
     clauses = []
     for box in boxes:
-        fields = box if isinstance(box, Mapping) else vars(box)
-        ra_min, ra_max, dec_min, dec_max = (
-            fields[key] for key in ("ra_min", "ra_max", "dec_min", "dec_max")
-        )
+        ra_min, ra_max = box.ra_min, box.ra_max
+        dec_min, dec_max = box.dec_min, box.dec_max
         if not 0 <= ra_min < ra_max <= 360 or not -90 <= dec_min < dec_max <= 90:
             raise ValueError(
                 "Flagship box bounds must be ordered and within the sky coordinate ranges"
@@ -97,12 +95,12 @@ def _footprint(boxes: Iterable[Mapping[str, float] | SimpleNamespace]) -> str:
     return clauses[0] if len(clauses) == 1 else "(" + "\n  OR ".join(clauses) + ")"
 
 
-def box_area_deg2(box: Mapping[str, float] | SimpleNamespace) -> float:
+def box_area_deg2(box: SimpleNamespace) -> float:
     """Return the area of a sky box in square degrees.
 
     Arguments
     ---------
-    box : Mapping[str, float] | SimpleNamespace
+    box : SimpleNamespace
         Box with `ra_min`, `ra_max`, `dec_min` and `dec_max` in degrees.
 
     Returns
@@ -110,9 +108,8 @@ def box_area_deg2(box: Mapping[str, float] | SimpleNamespace) -> float:
     float
         Solid angle between the two right ascensions and the two declinations, in square degrees.
     """
-    fields = box if isinstance(box, Mapping) else vars(box)
-    width = radians(fields["ra_max"] - fields["ra_min"])
-    height = sin(radians(fields["dec_max"])) - sin(radians(fields["dec_min"]))
+    width = radians(box.ra_max - box.ra_min)
+    height = sin(radians(box.dec_max)) - sin(radians(box.dec_min))
     return width * height * (180 / pi) ** 2
 
 
@@ -148,9 +145,9 @@ def flagship_box(config: SimpleNamespace, patch: int) -> SimpleNamespace:
 def build_data_query(
     table: str,
     columns: Iterable[str],
-    boxes: Iterable[Mapping[str, float] | SimpleNamespace],
+    boxes: Iterable[SimpleNamespace],
     *,
-    i_limit: float = 26.5,
+    i_limit: float,
 ) -> str:
     """Select the requested intrinsic-photometry columns and the galaxy sample.
 
@@ -160,9 +157,9 @@ def build_data_query(
         Name of the Flagship table in CosmoHub.
     columns : Iterable[str]
         Distinct column names in the desired result order.
-    boxes : Iterable[Mapping[str, float] | SimpleNamespace]
+    boxes : Iterable[SimpleNamespace]
         Footprint boxes with right ascension and declination bounds in degrees.
-    i_limit : float, default 26.5
+    i_limit : float
         Exclusive upper limit on original i-band magnitude, in mag.
 
     Returns
@@ -186,22 +183,6 @@ def build_data_query(
     )
 
 
-def count_cuts(i_limit: float) -> tuple[float, ...]:
-    """Return the count limits including the acquisition limit, faintest first.
-
-    Arguments
-    ---------
-    i_limit : float
-        Exclusive upper limit on original i-band magnitude, in mag.
-
-    Returns
-    -------
-    tuple[float, ...]
-        Distinct count limits in descending magnitude order.
-    """
-    return tuple(sorted({*COUNT_CUTS, i_limit}, reverse=True))
-
-
 def count_label(cut: float) -> str:
     """Return the count column name for an i-band magnitude limit.
 
@@ -223,37 +204,31 @@ def count_label(cut: float) -> str:
     return "n_i" + _number(cut).replace(".", "")
 
 
-def build_count_query(
-    table: str,
-    boxes: Iterable[Mapping[str, float] | SimpleNamespace],
-    i_limit: float,
-) -> str:
+def build_count_query(table: str, boxes: Iterable[SimpleNamespace]) -> str:
     """Count all objects and galaxies, with and without each depth cut.
 
     Arguments
     ---------
     table : str
         Name of the Flagship table in CosmoHub.
-    boxes : Iterable[Mapping[str, float] | SimpleNamespace]
+    boxes : Iterable[SimpleNamespace]
         Footprint boxes with right ascension and declination bounds in degrees.
-    i_limit : float
-        Exclusive upper limit on original i-band magnitude, in mag.
 
     Returns
     -------
     str
-        SQL returning one aggregate row with total counts and counts at each original i-band magnitude limit.
+        SQL returning one aggregate row with total counts and counts at each original i-band magnitude limit of COUNT_CUTS.
 
     Raises
     ------
     ValueError
-        The table identifier, footprint or magnitude cut is invalid.
+        The table identifier or the footprint is invalid.
     """
     expressions = [
         "COUNT(*) AS n_all",
         f"SUM(CASE WHEN {KINDS} THEN 1 ELSE 0 END) AS n_kind_01",
     ]
-    for cut in count_cuts(i_limit):
+    for cut in COUNT_CUTS:
         label = count_label(cut)
         bright = f"{I_FLUX} > 0 AND {I_MAG} < {_number(cut)}"
         expressions.append(f"SUM(CASE WHEN {bright} THEN 1 ELSE 0 END) AS {label}")

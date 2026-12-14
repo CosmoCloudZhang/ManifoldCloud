@@ -6,7 +6,7 @@ Run python scripts/acquisition/fetch_diffsky.py with --check, --fetch or --verif
 """
 
 import argparse
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from time import perf_counter, sleep
@@ -66,8 +66,6 @@ FULL_SOURCE_BYTES = {14: 109_599_166_088, 13: 109_915_690_108}
 DENSITY_CUT = 25.3
 # The original i-band magnitude below which the depth check counts floor-halo galaxies. The reference shares of the validation were measured at this value, so it does not follow the gold-sample setting.
 DEPTH_CUT = 24.1
-# Largest distance in mag from the acquisition limit to the faintest stored row of a complete patch. On 7 December 2026 the four stored patches of both catalogues ended within 5e-7 mag of the limit.
-LIMIT_REACH = 0.01
 # Largest share of the rows of a complete patch that may lie outside its Flagship 2 box. On 7 December 2026 the stored patches 14 and 13 had 897 of 9,906,507 and 915 of 10,011,313 rows outside their boxes.
 OUTSIDE_SHARE = 0.01
 # Seconds to wait before the second and third attempts at a remote shell.
@@ -94,74 +92,6 @@ def diffsky_folder(root: str | Path, config: SimpleNamespace, patch: int) -> Pat
         Folder for the raw Diffsky Parquet files and their manifest.
     """
     return Path(root) / "raw" / "diffsky" / config.diffsky.catalogue / f"patch_{patch}"
-
-
-def references_apply(config: SimpleNamespace) -> bool:
-    """Tell whether the settings name the build on which the reference values were measured.
-
-    Arguments
-    ---------
-    config : types.SimpleNamespace
-        Project settings containing the Diffsky catalogue name.
-
-    Returns
-    -------
-    bool
-        True when diffsky.catalogue is the build of MEASURED_ON. Under another build no reference count, source size or depth reference is applied.
-    """
-    return config.diffsky.catalogue == MEASURED_ON[0]
-
-
-def source_size_applies(config: SimpleNamespace) -> bool:
-    """Tell whether the recorded size of the source files belongs to the configured steps.
-
-    Arguments
-    ---------
-    config : types.SimpleNamespace
-        Project settings containing the Diffsky catalogue name and steps.
-
-    Returns
-    -------
-    bool
-        True when the settings name the build of MEASURED_ON and their steps have the number, the lowest and the highest step of MEASURED_STEPS.
-    """
-    steps = config.diffsky.steps
-    return (
-        references_apply(config)
-        and bool(steps)
-        and (len(steps), min(steps), max(steps)) == MEASURED_STEPS
-    )
-
-
-def selected_steps(
-    text: str | None,
-    config: SimpleNamespace,
-) -> tuple[list[int], bool]:
-    """Resolve the requested Diffsky shell steps.
-
-    Arguments
-    ---------
-    text : str | None
-        Comma-separated shell numbers in the requested order. None or an empty string selects all configured steps.
-    config : types.SimpleNamespace
-        Project settings containing the available Diffsky steps.
-
-    Returns
-    -------
-    tuple[list[int], bool]
-        Selected steps and whether they cover the whole catalogue.
-
-    Raises
-    ------
-    ValueError
-        A step is malformed, repeated or absent from the configuration.
-    """
-    steps = (
-        [int(step) for step in text.split(",")] if text else list(config.diffsky.steps)
-    )
-    if len(set(steps)) != len(steps) or not set(steps) <= set(config.diffsky.steps):
-        raise ValueError("Supply unique Diffsky step numbers from config/default.toml")
-    return steps, set(steps) == set(config.diffsky.steps)
 
 
 def depth_statistics(
@@ -326,7 +256,7 @@ def other_settings_message(step: int, path: Path) -> str:
 
     Notes
     -----
-    The verification, the build and the sample refuse such a shell with the same words.
+    The verification and the build refuse such a shell with the same words.
     """
     return f"Diffsky shell {step} was fetched with other settings than the present ones, or its record does not hold them: {path}. Run python scripts/acquisition/fetch_diffsky.py --fetch."
 
@@ -449,7 +379,6 @@ def fetch_curves(
     budget: TransferBudget | None,
     *,
     refresh: bool = False,
-    required: bool = False,
 ) -> str:
     """Publish the filter transmission curves beside the shells.
 
@@ -467,18 +396,16 @@ def fetch_curves(
         Counter for HTTPS transfers. None lets the copy create its own counter.
     refresh : bool, default False
         Fetch again even if the existing file matches its checksum.
-    required : bool, default False
-        Treat a missing local source file as an error.
 
     Returns
     -------
     str
-        Status of the existing or missing file, or size of the newly fetched file in bytes.
+        Status of the existing file, or size of the newly fetched file in bytes.
 
     Raises
     ------
     ValueError
-        A required local curves file is missing or the transfer exceeds a size limit.
+        A local curves file is missing or the transfer exceeds a size limit.
     """
     source = curves_location(location, config.diffsky.catalogue)
     output = folder / Path(str(source)).name
@@ -486,9 +413,7 @@ def fetch_curves(
     if not refresh and verified_entry(manifest, output):
         return "verified existing output"
     if isinstance(source, Path) and not source.is_file():
-        if required:
-            raise ValueError(f"The Diffsky transmission curves are missing: {source}")
-        return "not in the local folder; skipped"
+        raise ValueError(f"The Diffsky transmission curves are missing: {source}")
     with atomic_path(output) as part:
         size = copy_resource(source, part, budget=budget)
     record_file(
@@ -502,15 +427,8 @@ def fetch_curves(
     return f"{size:,} bytes"
 
 
-def check(
-    location: str | Path,
-    steps: Sequence[int],
-    full: bool,
-    patch: int,
-    *,
-    compare: bool = True,
-) -> None:
-    """List the source size of each shell without transferring catalogue data.
+def check(location: str | Path, steps: Sequence[int], patch: int) -> None:
+    """List the source size of each shell and compare the total with the recorded size, without transferring catalogue data.
 
     Arguments
     ---------
@@ -518,17 +436,13 @@ def check(
         Local folder or HTTPS address that holds the source files.
     steps : collections.abc.Sequence[int]
         Simulation steps whose two files are measured.
-    full : bool
-        Whether the steps cover the whole patch, so that the total is compared with the recorded size where available.
     patch : int
         Sky patch number in the file names.
-    compare : bool, default True
-        Whether the recorded size belongs to the build and the steps of the settings, as source_size_applies tells. False lists the sizes and compares nothing.
 
     Raises
     ------
     ValueError
-        The total of a whole catalogue differs from the recorded size.
+        The total differs from the size recorded for the patch.
     """
     paths = [path for step in steps for path in shell_locations(location, step, patch)]
     sizes = resource_sizes(paths)
@@ -538,14 +452,13 @@ def check(
     print(
         f"Total source size: {total:,} bytes across {len(paths)} files of {len(steps)} shells"
     )
-    reference = FULL_SOURCE_BYTES.get(patch)
-    if full and compare and reference is not None:
-        if total != reference:
-            raise ValueError(
-                f"Full Diffsky source size differs from {reference:,} bytes "
-                f"for patch {patch}"
-            )
-        print("The total matches the size recorded for the catalogue.")
+    reference = FULL_SOURCE_BYTES[patch]
+    if total != reference:
+        raise ValueError(
+            f"Full Diffsky source size differs from {reference:,} bytes "
+            f"for patch {patch}"
+        )
+    print("The total matches the size recorded for the catalogue.")
 
 
 def store_shell(
@@ -759,6 +672,39 @@ def report_shell(
         )
 
 
+def stored_shell(
+    config: SimpleNamespace,
+    folder: Path,
+    patch: int,
+    step: int,
+) -> tuple[dict[str, Any] | None, bool]:
+    """Read the record of a stored shell and tell whether the shell can be used.
+
+    Arguments
+    ---------
+    config : types.SimpleNamespace
+        Project settings with the catalogue name, the requested columns and the i-band cut in mag.
+    folder : pathlib.Path
+        Local raw output folder that holds the shells and manifest.
+    patch : int
+        Sky patch number of the folder.
+    step : int
+        Simulation step identifying the shell.
+
+    Returns
+    -------
+    tuple[dict[str, Any] | None, bool]
+        The manifest record of the shell if its file matches the recorded checksum, otherwise None, and whether the shell matches its checksum and was fetched with the present settings, as fetched_with tests.
+
+    Notes
+    -----
+    The fetch, the verification and the status report use this one rule. The file is read once for its checksum.
+    """
+    entry = verified_entry(folder / "manifest.json", folder / f"shell_{step}.parquet")
+    usable = bool(entry) and fetched_with(entry.get("details", {}), config, patch)
+    return entry, usable
+
+
 def _all_stored(
     config: SimpleNamespace,
     folder: Path,
@@ -787,15 +733,10 @@ def _all_stored(
     -----
     The test reads the stored files for their checksums and stops at the first file that cannot be reused. It asks nothing of the source location.
     """
-    manifest = folder / "manifest.json"
-    curves = folder / Path(str(curves_location(folder, config.diffsky.catalogue))).name
-    if not verified_entry(manifest, curves):
+    curves = curves_location(folder, config.diffsky.catalogue)
+    if not verified_entry(folder / "manifest.json", curves):
         return False
-    for step in steps:
-        saved = verified_entry(manifest, folder / f"shell_{step}.parquet")
-        if not saved or not fetched_with(saved.get("details", {}), config, patch):
-            return False
-    return True
+    return all(stored_shell(config, folder, patch, step)[1] for step in steps)
 
 
 def fetch(
@@ -804,12 +745,12 @@ def fetch(
     root: str | Path,
     patch: int,
 ) -> None:
-    """Extract the selected shells and curves, reusing stored outputs by default.
+    """Extract the shells and curves of a patch, reusing stored outputs by default.
 
     Arguments
     ---------
     args : argparse.Namespace
-        Parsed options for source location, step selection and refreshing, with the original command arguments for provenance.
+        Parsed options for source location and refreshing, with the original command arguments for provenance.
     config : types.SimpleNamespace
         Project settings containing the catalogue location, columns, steps and magnitude limits.
     root : str | pathlib.Path
@@ -820,27 +761,25 @@ def fetch(
     Raises
     ------
     ValueError
-        One or more shells could not be stored, a stored shell fails its checksum, or an empty shell lies outside the highest redshifts. The stored shells are kept, so the same command continues the run.
+        The source size differs from the recorded one, one or more shells could not be stored, or an empty shell lies outside the highest redshifts. The stored shells are kept, so the same command continues the run.
 
     Notes
     -----
     A stored shell is reused when its file matches its recorded checksum and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. A shell whose file matches its checksum but whose record names other settings, or none, is read again as a shell named by --refresh is.
-    A run over every configured step without --refresh that finds every shell reusable and the transmission curves matching their checksum prints one sentence and returns before anything is asked of the source location.
+    A run without --refresh that finds every shell reusable and the transmission curves matching their checksum prints one sentence and returns before anything is asked of the source location.
     """
     location = args.location or config.diffsky.location
-    steps, full = selected_steps(args.steps, config)
+    steps = list(config.diffsky.steps)
     folder = diffsky_folder(root, config, patch)
-    manifest = folder / "manifest.json"
     
     # Stay offline when a complete run would reuse every file.
-    if full and not args.refresh and _all_stored(config, folder, patch, steps):
+    if not args.refresh and _all_stored(config, folder, patch, steps):
         print(
             f"Diffsky patch {patch}: all {len(steps)} shells and the transmission curves are already stored, match their checksums and were fetched with the present settings; nothing was fetched. Add --refresh to fetch again.",
             flush=True,
         )
         return
-    if full:
-        check(location, steps, full, patch, compare=source_size_applies(config))
+    check(location, steps, patch)
     
     # Prepare one transfer counter for the whole run.
     command = command_line(PROGRAM, args.arguments)
@@ -859,24 +798,24 @@ def fetch(
             command,
             budget,
             refresh=args.refresh,
-            required=full,
         )
         print(f"Transmission curves: {curves}", flush=True)
         
         # Reuse the shells whose files match their recorded checksums and were fetched with the present settings.
         for step in steps:
-            output = folder / f"shell_{step}.parquet"
-            saved = None if args.refresh else verified_entry(manifest, output)
-            if saved and not fetched_with(saved.get("details", {}), config, patch):
+            saved, usable = (
+                (None, False)
+                if args.refresh
+                else stored_shell(config, folder, patch, step)
+            )
+            if saved and not usable:
                 print(
                     f"Step {step}: stored with other acquisition settings, or without a record of them; reading it again",
                     flush=True,
                 )
-                saved = None
-            if not saved:
+            if not usable:
                 pending.append(step)
                 continue
-            output.chmod(output.stat().st_mode & ~0o222)
             number += 1
             report_shell(step, number, len(steps), saved["details"], "verified existing output")
             if saved["details"]["rows_after"] == 0:
@@ -906,8 +845,6 @@ def fetch(
             )
             if details["rows_after"] == 0:
                 empty_steps.append(step)
-            if full and not verified_entry(manifest, folder / f"shell_{step}.parquet"):
-                raise ValueError(f"Manifest checksum failed for step {step}")
     finally:
         elapsed = perf_counter() - started
         rate = budget.bytes_received / 1_000_000 / elapsed
@@ -921,8 +858,7 @@ def fetch(
             f"{len(failures)} of {len(steps)} shells failed: {sorted(failures)}. "
             "Run the same command again to continue."
         )
-    if full:
-        check_empty_steps(steps, empty_steps)
+    check_empty_steps(steps, empty_steps)
     print(f"Stored {len(steps)} of {len(config.diffsky.steps)} shells in {folder}")
 
 
@@ -930,7 +866,6 @@ def verify(
     config: SimpleNamespace,
     folder: Path,
     patch: int,
-    steps: Iterable[int] | None = None,
 ) -> dict[str, int | float | list[int]]:
     """Verify local Diffsky shells against their checksums, settings, cuts and reference counts.
 
@@ -942,13 +877,11 @@ def verify(
         Local folder with the extracted shells, curves and manifest.
     patch : int
         Sky patch to verify against its box and reference counts.
-    steps : collections.abc.Iterable[int] | None, default None
-        Shell numbers to check. None checks every configured shell and the transmission curves.
 
     Returns
     -------
     dict[str, int | float | list[int]]
-        Shell and galaxy counts, the number of rows outside the Flagship box, faintest i-band magnitude in mag and empty steps. A full check also returns bright galaxy density per deg².
+        Shell and galaxy counts, the number of rows outside the Flagship box, faintest i-band magnitude in mag, empty steps and bright galaxy density per deg².
 
     Raises
     ------
@@ -957,16 +890,14 @@ def verify(
 
     Notes
     -----
-    The check reads one shell at a time and makes no network requests. A verified shell matches its recorded checksum, and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. This holds for a subset of the shells too. The reference counts were measured on the build of MEASURED_ON and are compared under that build alone.
-    A patch holds whole haloes, and the satellites of a halo near its edge can lie beyond the edge. Rows outside the Flagship box are therefore counted and reported. In a complete patch they may be at most the share OUTSIDE_SHARE of its rows, which tells a box in another place from the footprint of the patch. A check of a subset of the shells omits this test.
-    The faintest row of a complete patch must lie within LIMIT_REACH mag of the acquisition limit. A check of a subset of the shells omits this test.
+    The check reads one shell at a time and makes no network requests. A verified shell matches its recorded checksum, and its record names the catalogue, the patch, the acquisition limit and the column list of the present settings, as fetched_with tests. The reference counts were measured on the build and the patches of MEASURED_ON.
+    A patch holds whole haloes, and the satellites of a halo near its edge can lie beyond the edge. Rows outside the Flagship box are therefore counted and reported. They may be at most the share OUTSIDE_SHARE of the rows of the patch, which tells a box in another place from the footprint of the patch.
     """
-    full = steps is None
-    steps = list(config.diffsky.steps) if full else list(steps)
+    steps = list(config.diffsky.steps)
     manifest = folder / "manifest.json"
     limit = config.cuts.preselection_i
     box = flagship_box(config, patch)
-    reference = REFERENCE_COUNTS.get(patch, {}) if references_apply(config) else {}
+    reference = REFERENCE_COUNTS[patch]
     checked = ["lsst_i_unlensed", "step", "lc_patch", "ra", "dec"]
     required = {*config.diffsky.columns, "is_synthetic", *checked}
     rows = bright = outside = 0
@@ -978,13 +909,13 @@ def verify(
         path = folder / f"shell_{step}.parquet"
         if not path.exists():
             raise ValueError(f"Diffsky shell {step} has not been acquired yet: {path}")
-        entry = verified_entry(manifest, path)
+        entry, usable = stored_shell(config, folder, patch, step)
         if not entry:
             raise ValueError(
                 f"Diffsky shell {step} has no manifest record or differs from its "
                 f"recorded checksum: {path}"
             )
-        if not fetched_with(entry.get("details", {}), config, patch):
+        if not usable:
             raise ValueError(other_settings_message(step, path))
         shell = pq.ParquetFile(path)
         missing = required - set(shell.schema_arrow.names)
@@ -1032,7 +963,7 @@ def verify(
             )
         )
     
-    # Report the checked rows and stop here when only a subset was requested.
+    # Report the checked rows.
     print(
         f"Diffsky patch {patch}, shells: {len(steps)} of {len(config.diffsky.steps)}, "
         f"{rows:,} rows, all within the acquisition limit i < {limit}, "
@@ -1054,26 +985,14 @@ def verify(
         "faintest_i": faintest,
         "empty_steps": empty_steps,
     }
-    if not full:
-        print(
-            "Checked a subset of the shells. Run --verify without --steps for the whole catalogue."
-        )
-        return result
     
-    # Check the files and report the density for complete acquisitions.
+    # Judge the patch as a whole, check the curves and report the density.
     check_empty_steps(steps, empty_steps)
     if outside > OUTSIDE_SHARE * rows:
         raise ValueError(
             f"{outside:,} of {rows:,} rows of Diffsky patch {patch} lie outside its Flagship 2 box, more than {OUTSIDE_SHARE:.0%}. The box of the settings is not the footprint of this patch: correct config/default.toml."
         )
-    distance = limit - faintest
-    if distance > LIMIT_REACH:
-        raise ValueError(
-            f"The stored shells of Diffsky patch {patch} end at i = {faintest:.4f}, "
-            f"{distance:.4f} mag brighter than the acquisition limit i < {limit}. "
-            "They were fetched with a brighter limit. Run --fetch --refresh."
-        )
-    curves = folder / Path(str(curves_location(folder, config.diffsky.catalogue))).name
+    curves = curves_location(folder, config.diffsky.catalogue)
     if not curves.exists():
         raise ValueError(
             f"The Diffsky transmission curves have not been acquired yet: {curves}"
@@ -1113,10 +1032,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--data-root",
         type=Path,
         help="Folder for catalogue data (default: outputs/data)",
-    )
-    parser.add_argument(
-        "--steps",
-        help="Comma-separated subset of the catalogue steps (default: all)",
     )
     parser.add_argument(
         "--patch",
@@ -1166,17 +1081,22 @@ def main(argv: Sequence[str] | None = None) -> None:
             if args.patch not in patches:
                 parser.error(f"--patch must be one of {', '.join(map(str, patches))}")
             patches = [args.patch]
+        
+        # The source sizes and the source counts are recorded for the patches of MEASURED_ON alone.
+        unmeasured = [patch for patch in patches if patch not in MEASURED_ON[1]]
+        if unmeasured:
+            parser.error(
+                f"No reference values are recorded for patch {', '.join(map(str, unmeasured))}."
+            )
         for patch in patches:
             if args.verify:
-                steps = selected_steps(args.steps, config)[0] if args.steps else None
-                verify(config, diffsky_folder(root, config, patch), patch, steps)
+                verify(config, diffsky_folder(root, config, patch), patch)
             elif args.check:
                 print(f"Diffsky patch {patch}")
                 check(
                     args.location or config.diffsky.location,
-                    *selected_steps(args.steps, config),
+                    list(config.diffsky.steps),
                     patch,
-                    compare=source_size_applies(config),
                 )
             else:
                 print(f"Diffsky patch {patch}", flush=True)

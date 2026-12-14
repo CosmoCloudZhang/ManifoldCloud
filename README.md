@@ -72,13 +72,6 @@ Both fetch steps skip what is already stored, intact and fetched with the presen
 
 Under `outputs/data/raw/`, Flagship 2 uses `flagship2/patch_14/` and `flagship2/patch_13/`. Diffsky uses `diffsky/lsst_dp2_10_22_2026/patch_14/` and `diffsky/lsst_dp2_10_22_2026/patch_13/`, each with 67 shells and a copy of the filter curves. Every stored file is listed in a `manifest.json` beside it, with its SHA-256, its source, the command that made it and the package versions.
 
-A 1% sample of both raw catalogues is available for lessons and quick tests. It writes 283,817 Flagship 2 rows and 199,087 Diffsky rows to `outputs/data/sample/` and takes about 75 MB in total.
-
-```bash
-python scripts/acquisition/sample.py --make
-python scripts/acquisition/sample.py --verify
-```
-
 The reference build took about three minutes and wrote two combined HDF5 catalogues totalling about 5 GB under `outputs/data/catalogue/`.
 
 The [dataset notebook](notebooks/acquisition/dataset.ipynb) describes the rows of the full raw catalogues and compares redshift, magnitude and colour after the same cuts. The following notebooks measure what changes during [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb) and [gold-sample selection](notebooks/catalogue/selection.ipynb), then [compare the stages and check the gold galaxies below the shear-noise limit against Rubin Year 1](notebooks/catalogue/validation.ipynb).
@@ -88,16 +81,16 @@ The [dataset notebook](notebooks/acquisition/dataset.ipynb) describes the rows o
 ```
 manifoldcloud/        the Python package
   core/               settings, logging, provenance, sampling, figure style and catalogue comparisons
-  acquisition/        Diffsky reader and fetch, Flagship queries, CosmoHub client, status, a sample of the raw rows
+  acquisition/        Diffsky reader and fetch, Flagship queries, CosmoHub client and status
   catalogue/          mentor's reference preparation, run on the full two-patch catalogues
                       students check their own conversion against this version
 scripts/              command-line entry points
-  acquisition/        fetch the raw data, check acquisition and make a sample
+  acquisition/        fetch the raw data and check acquisition
   catalogue/          build and validate the combined catalogues
   check_environment.py check the installed environment
 tests/                run offline with fabricated data
-  core/               settings, logging, provenance, figure style and comparisons
-  acquisition/        readers, fetch commands, status and sampling
+  core/               settings, logging, provenance, sampling, figure style and comparisons
+  acquisition/        readers, fetch commands and status
   catalogue/          preparation, selection and validation
 notebooks/            tutorial notebooks, stored without outputs
   acquisition/        comparison of the two full raw catalogues
@@ -106,7 +99,7 @@ config/default.toml   catalogue names, columns, patches, sky boxes, cuts and see
 config/figures.toml   shared settings for figures
 documents/            guides and the decisions log
 outputs/              generated data, figures and tables (ignored by git)
-  data/               raw and combined catalogues, manifests and samples
+  data/               raw and combined catalogues and their manifests
   figures/            figures from production runs of the scripts
   tables/             summary tables from production runs of the scripts
 report/               LaTeX sources of the written reports, none yet

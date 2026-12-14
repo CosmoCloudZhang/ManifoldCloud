@@ -4,7 +4,7 @@ The check is offline. It reads every stored file once to recompute its SHA-256, 
 
 Run python scripts/acquisition/status.py to compare the stored raw files with their manifests and print the verified and missing files for each patch of each catalogue.
 
-The module also holds check_raw_settings, with which the build and the sample refuse raw files that were fetched with other settings than the present ones.
+The module also holds check_raw_settings, with which the build refuses raw files that were fetched with other settings than the present ones.
 """
 
 import argparse
@@ -17,6 +17,7 @@ from manifoldcloud.acquisition.fetch_diffsky import (
     diffsky_folder,
     fetched_with,
     other_settings_message,
+    stored_shell,
 )
 from manifoldcloud.acquisition.fetch_flagship import flagship_folder, query_is_current
 from manifoldcloud.core.config import load, resolve_data_root
@@ -52,22 +53,21 @@ def diffsky_status(
         Raw folder, verified and missing shell steps, verified galaxy count, whether the transmission curves verify and, as other_settings, the steps whose file matches its checksum and whose record names other acquisition settings than the present ones or none.
     """
     folder = diffsky_folder(root, config, patch)
-    manifest = folder / "manifest.json"
     verified, other, rows = [], [], 0
     for step in config.diffsky.steps:
-        entry = verified_entry(manifest, folder / f"shell_{step}.parquet")
+        entry, usable = stored_shell(config, folder, patch, step)
         if entry:
             verified.append(step)
             rows += entry["row_count"]
-            if not fetched_with(entry.get("details", {}), config, patch):
+            if not usable:
                 other.append(step)
-    curves = folder / Path(str(curves_location(folder, config.diffsky.catalogue))).name
+    curves = curves_location(folder, config.diffsky.catalogue)
     return {
         "folder": folder,
         "verified": verified,
         "missing": [step for step in config.diffsky.steps if step not in verified],
         "rows": rows,
-        "curves": verified_entry(manifest, curves) is not None,
+        "curves": verified_entry(folder / "manifest.json", curves) is not None,
         "other_settings": other,
     }
 
@@ -128,7 +128,7 @@ def check_raw_settings(name: str, root: str | Path, config: SimpleNamespace) -> 
 
     Notes
     -----
-    The check reads only manifests and SQL files, so it costs the same for raw files of any size. The build and the sample call it before they read a raw file. For Flagship 2 each configured patch must satisfy query_is_current for the data query. For Diffsky the record of every configured shell must satisfy fetched_with, with the patches in settings order and the shells of a patch in ascending step order, and the first that does not is named.
+    The check reads only manifests and SQL files, so it costs the same for raw files of any size. The build calls it before it reads a raw file. For Flagship 2 each configured patch must satisfy query_is_current for the data query. For Diffsky the record of every configured shell must satisfy fetched_with, with the patches in settings order and the shells of a patch in ascending step order, and the first that does not is named.
     """
     if name == "flagship":
         for patch in config.diffsky.patches:

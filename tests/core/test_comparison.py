@@ -14,13 +14,16 @@ from scipy.ndimage import gaussian_filter
 from manifoldcloud.core.comparison import (
     COLOURS,
     LABELS,
+    MISMATCH_LABELS,
     PHOTOMETRY,
     STRUCTURE,
+    binned_percentiles,
     blend_counts,
     change_table,
     comparison_table,
     contour_layers,
     cuts_label,
+    cuts_text,
     enclosing_levels,
     mismatch,
     outside_ranges,
@@ -31,6 +34,7 @@ from manifoldcloud.core.comparison import (
     plot_mismatch,
     plot_numbers,
     quantities,
+    stage_summary,
 )
 from manifoldcloud.core.plotting import CATALOGUE_COLOURS, figure_size
 
@@ -54,7 +58,7 @@ def corner_tables(comparison_config: SimpleNamespace) -> dict[str, pd.DataFrame]
     comparison_config : SimpleNamespace
         Settings for the ranges of the comparison quantities.
     """
-    ranges = quantities(comparison_config)
+    ranges = quantities(comparison_config, (*PHOTOMETRY, *STRUCTURE))
     generator = np.random.default_rng(42)
     tables = {}
     for name, centre in (("flagship", 0.4), ("diffsky", 0.55)):
@@ -117,6 +121,7 @@ def test_redshift_labels_name_the_true_redshift(
     assert "$z$" not in LABELS.values()
     title = cuts_label(comparison_config)
     assert title == r"$16 < i < 24.1$, $0 < z_\mathrm{true} < 3$"
+    assert cuts_text(comparison_config) == "16 < i < 24.1, 0 < z_true < 3"
 
 
 def test_lensing_labels_use_the_symbols_of_the_paper() -> None:
@@ -135,12 +140,60 @@ def test_mismatch_compares_medians_and_cumulative_distributions() -> None:
     )
     measured = mismatch({"flagship": flagship, "diffsky": diffsky})
     
+    assert tuple(measured.columns) == tuple(MISMATCH_LABELS)
+    assert list(measured.rename(columns=MISMATCH_LABELS).columns) == [
+        "Flagship 2 median",
+        "Diffsky median",
+        "Median difference",
+        "KS distance",
+    ]
     np.testing.assert_allclose(measured["flagship_median"], [0.5, 0.5, 0.5])
     np.testing.assert_allclose(measured["diffsky_median"], [0.5, 2.5, 1.0])
     np.testing.assert_allclose(measured["median_difference"], [0.0, -2.0, -0.5])
     assert measured.loc["z_true", "ks_distance"] == 0.0
     assert measured.loc["i", "ks_distance"] == 1.0
     assert measured.loc["g-r", "ks_distance"] == pytest.approx(0.5, abs=0.02)
+
+
+def test_stage_summary_gives_rows_density_and_mean_redshift(
+    comparison_config: SimpleNamespace,
+) -> None:
+    """The summary has one labelled row for each catalogue, with whole row counts.
+
+    Arguments
+    ---------
+    comparison_config : SimpleNamespace
+        Settings with a shared area of two square degrees.
+    """
+    tables = {
+        "flagship": pd.DataFrame({"z_true": [0.25, 0.5, 0.75]}),
+        "diffsky": pd.DataFrame({"z_true": [1.0]}),
+    }
+    summary = stage_summary(tables, comparison_config)
+    
+    assert list(summary.index) == ["Flagship 2", "Diffsky"]
+    assert list(summary.columns) == ["Rows", "Per square arcminute", "Mean redshift"]
+    assert summary["Rows"].dtype == np.dtype("int64")
+    assert summary["Rows"].tolist() == [3, 1]
+    assert summary["Per square arcminute"].tolist() == [3 / 7200, 1 / 7200]
+    assert summary["Mean redshift"].tolist() == [0.5, 1.0]
+    printed = summary.to_string(float_format="{:.6f}".format).splitlines()
+    assert printed[1].split() == ["Flagship", "2", "3", "0.000417", "0.500000"]
+
+
+def test_binned_percentiles_use_half_open_bins_and_leave_empty_bins_missing() -> None:
+    """A value on an upper edge belongs to the next bin, and a bin without values gives NaN."""
+    x = np.array([0.0, 0.5, 1.0, 1.5, 3.0])
+    values = np.array([1.0, 3.0, 10.0, 20.0, 7.0])
+    edges = np.array([0.0, 1.0, 2.0, 3.0])
+    profiles = binned_percentiles(x, values, edges, (0, 50, 100))
+    
+    assert profiles.shape == (3, 3)
+    np.testing.assert_array_equal(profiles[:, 0], [1.0, 2.0, 3.0])
+    np.testing.assert_array_equal(profiles[:, 1], [10.0, 15.0, 20.0])
+    assert np.isnan(profiles[:, 2]).all()
+    median = binned_percentiles(x, values, edges, (50,))
+    np.testing.assert_array_equal(median[0, :2], [2.0, 15.0])
 
 
 def test_comparison_tables_report_changes_and_rows_outside_ranges(

@@ -21,7 +21,12 @@ from manifoldcloud.acquisition.flagship import (
 )
 from manifoldcloud.acquisition.status import check_raw_settings
 from manifoldcloud.catalogue import build
-from manifoldcloud.catalogue.harmonise import harmonise, raw_paths, read_raw
+from manifoldcloud.catalogue.harmonise import (
+    check_raw_files,
+    harmonise,
+    raw_paths,
+    read_raw,
+)
 from manifoldcloud.catalogue.noise import observe
 from manifoldcloud.core.config import load
 from manifoldcloud.core.provenance import (
@@ -218,6 +223,46 @@ def test_raw_paths_and_rows_follow_patch_then_shell_order(tmp_path: Path) -> Non
     assert read_raw("diffsky", tmp_path, config, patch=13)["row"].tolist() == [
         13097, 13487,
     ]
+
+
+def test_check_of_raw_files_names_the_first_missing_file_and_its_command(
+    tmp_path: Path,
+    two_patch_files: SimpleNamespace,
+) -> None:
+    """With every raw file in place the check returns the raw paths, and it names the first missing file with the fetch command of its catalogue.
+
+    Arguments
+    ---------
+    two_patch_files : SimpleNamespace
+        Settings for two patches of fabricated raw files.
+    """
+    config = two_patch_files
+    for name in ("flagship", "diffsky"):
+        assert check_raw_files(name, tmp_path, config) == raw_paths(
+            name, tmp_path, config
+        )
+    
+    # Remove a shell of each patch: the first in the order of the paths is named.
+    shells = raw_paths("diffsky", tmp_path, config)
+    for shell in (shells[3], shells[1]):
+        shell.unlink()
+    with pytest.raises(FileNotFoundError) as error:
+        check_raw_files("diffsky", tmp_path, config)
+    assert str(error.value) == (
+        f"Missing raw catalogue file {shells[1]}. "
+        "Run python scripts/acquisition/fetch_diffsky.py --fetch."
+    )
+    assert check_raw_files("flagship", tmp_path, config) == raw_paths(
+        "flagship", tmp_path, config
+    )
+    flagship = raw_paths("flagship", tmp_path, config, patch=13)[0]
+    flagship.unlink()
+    with pytest.raises(FileNotFoundError) as error:
+        check_raw_files("flagship", tmp_path, config)
+    assert str(error.value) == (
+        f"Missing raw catalogue file {flagship}. "
+        "Run python scripts/acquisition/fetch_flagship.py --fetch."
+    )
 
 
 def test_flagship_rows_are_read_and_built_in_identifier_order(

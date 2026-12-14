@@ -2,7 +2,7 @@
 
 The script signs in to CosmoHub's web API, submits the SQL, waits for the query and downloads its Parquet result. It leaves counts.parquet, flagship.parquet, the SQL and manifest.json under raw/flagship2/patch_<number>/ in the data root, named after the Diffsky patch whose footprint the box shares. A result that is already stored and matches its checksum is not queried again. The e-mail and password are asked for at a prompt and are never stored.
 
-Run python scripts/acquisition/fetch_flagship.py with --check, --fetch, --verify or --columns. Add --patch N to act on one patch, or omit it to act on all patches in settings order. A run over several patches signs in once if it needs CosmoHub and keeps the session for those patches. The catalogue settings supply the table, columns, boxes and magnitude cut.
+Run python scripts/acquisition/fetch_flagship.py with --check, --fetch or --verify. Add --patch N to act on one patch, or omit it to act on all patches in settings order. A run over several patches signs in once if it needs CosmoHub and keeps the session for those patches. The catalogue settings supply the table, columns, boxes and magnitude cut.
 """
 
 import argparse
@@ -20,11 +20,11 @@ import pyarrow.parquet as pq
 
 from manifoldcloud.acquisition.cosmohub import CosmoHubClient, CosmoHubError
 from manifoldcloud.acquisition.flagship import (
+    COUNT_CUTS,
     I_FLUX,
     box_area_deg2,
     build_count_query,
     build_data_query,
-    count_cuts,
     count_label,
     flagship_box,
 )
@@ -37,25 +37,11 @@ from manifoldcloud.core.provenance import (
     portable_source,
     record_file,
     verified_entry,
-    write_json,
     write_text,
 )
 
 PROGRAM = "scripts/acquisition/fetch_flagship.py"
 SOURCE = "CosmoHub catalogue 353 (Euclid Flagship 2)"
-PRIVATE_KEYS = {
-    "authorization",
-    "cookie",
-    "e_mail",
-    "email",
-    "password",
-    "token",
-    "x_token",
-    "access_token",
-    "refresh_token",
-    "user_email",
-    "username",
-}
 # Galaxies per square degree at i < 25.3, from the Flagship counts in the pipeline plan.
 REFERENCE_CUT = 25.3
 REFERENCE_DENSITY = 192_700
@@ -155,66 +141,6 @@ def check_footprint(config: SimpleNamespace) -> float:
     return total
 
 
-def _public_metadata(value: Any) -> Any:
-    """Remove private fields recursively from a CosmoHub JSON response.
-
-    Arguments
-    ---------
-    value : Any
-        JSON object, array or scalar from the service.
-
-    Returns
-    -------
-    Any
-        Metadata with private keys removed from every object.
-    """
-    if isinstance(value, dict):
-        return {
-            key: _public_metadata(item)
-            for key, item in value.items()
-            if key.casefold().replace("-", "_") not in PRIVATE_KEYS
-        }
-    if isinstance(value, list):
-        return [_public_metadata(item) for item in value]
-    return value
-
-
-def _column_names(metadata: Any) -> set[str]:
-    """Extract names from the column information in CosmoHub metadata.
-
-    Arguments
-    ---------
-    metadata : Any
-        Decoded CosmoHub JSON, which may contain a columns or fields entry at the top level or inside a nested object.
-
-    Returns
-    -------
-    set[str]
-        Names reported by CosmoHub, or an empty set if no column information is present.
-    """
-    if not isinstance(metadata, dict):
-        return set()
-    for key in ("columns", "fields"):
-        columns = metadata.get(key)
-        if isinstance(columns, dict):
-            return set(columns)
-        if isinstance(columns, list):
-            return {
-                item
-                if isinstance(item, str)
-                else item.get("name", item.get("column_name"))
-                for item in columns
-                if isinstance(item, (str, dict))
-            } - {None}
-    
-    # Look for the column information in a nested catalogue object.
-    for key in ("catalog", "catalogue", "data", "schema"):
-        names = _column_names(metadata.get(key))
-        if names:
-            return names
-    return set()
-
-
 def _required_columns(config: SimpleNamespace, count: bool) -> list[str]:
     """List the columns required in a Flagship query result.
 
@@ -236,7 +162,7 @@ def _required_columns(config: SimpleNamespace, count: bool) -> list[str]:
             "n_kind_01",
             *(
                 f"{count_label(cut)}{suffix}"
-                for cut in count_cuts(config.cuts.preselection_i)
+                for cut in COUNT_CUTS
                 for suffix in ("", "_kind_01")
             ),
         ]
@@ -302,7 +228,7 @@ def _query(config: SimpleNamespace, patch: int, count: bool) -> str:
     catalogue = config.flagship
     box = flagship_box(config, patch)
     if count:
-        return build_count_query(catalogue.table, [box], config.cuts.preselection_i)
+        return build_count_query(catalogue.table, [box])
     return build_data_query(
         catalogue.table,
         catalogue.columns,
@@ -497,10 +423,6 @@ def report_counts(config: SimpleNamespace, path: Path, patch: int) -> None:
         Parquet file containing the single aggregate row from the count query.
     patch : int
         Diffsky patch number of the box that was queried.
-
-    Notes
-    -----
-    The count at i < REFERENCE_CUT comes from the count query, which measures that limit whatever the acquisition limit. The density is therefore compared with the reference at every acquisition limit.
     """
     (row,) = pq.read_table(path).to_pylist()
     for name, value in row.items():
@@ -549,52 +471,6 @@ def _sign_in(client: CosmoHubClient, environ: Mapping[str, str]) -> None:
         del email, password
 
 
-def _save_columns(
-    config: SimpleNamespace,
-    folder: Path,
-    command: str,
-    client: CosmoHubClient,
-) -> None:
-    """Save the catalogue metadata and confirm that it lists every requested column.
-
-    Arguments
-    ---------
-    config : SimpleNamespace
-        Loaded catalogue ID and requested columns.
-    folder : Path
-        Directory for the catalogue metadata and manifest.
-    command : str
-        Repository-relative command invocation to record in the manifest.
-    client : CosmoHubClient
-        Signed-in client for reading catalogue metadata.
-
-    Raises
-    ------
-    ValueError
-        At least one requested column is absent from the returned metadata.
-    """
-    metadata = _public_metadata(client.catalog_metadata(config.flagship.catalogue))
-    columns = _column_names(metadata)
-    missing = set(config.flagship.columns) - columns
-    if missing:
-        raise ValueError(
-            f"CosmoHub metadata is missing columns: {', '.join(sorted(missing))}"
-        )
-    
-    # Publish the checked metadata and record its checksum.
-    output = folder / "catalog_metadata.json"
-    write_json(output, metadata)
-    record_file(
-        folder / "manifest.json",
-        output,
-        source=SOURCE,
-        command=command,
-        row_count=len(columns),
-        raw=True,
-    )
-    print(f"Verified all {len(config.flagship.columns)} requested columns in {output}")
-
-
 def _acquire(
     config: SimpleNamespace,
     folder: Path,
@@ -603,8 +479,6 @@ def _acquire(
     client: CosmoHubClient,
     *,
     count: bool,
-    resume: int | None,
-    poll_interval: float,
 ) -> None:
     """Run the count query or the data query and store its result.
 
@@ -622,20 +496,14 @@ def _acquire(
         Signed-in client that submits queries and downloads results.
     count : bool
         Acquire the count query result when true and the data query result otherwise.
-    resume : int | None
-        ID of an existing query to wait for, or None to submit a new one.
-    poll_interval : float
-        Time in seconds between status requests.
     """
     _, sql = _save_query(config, folder, patch, command, count)
-    query_id = resume
-    if query_id is None:
-        client.check_syntax(sql)
-        query_id = client.submit(sql)
-        print(f"Submitted CosmoHub query {query_id}", flush=True)
+    client.check_syntax(sql)
+    query_id = client.submit(sql)
+    print(f"Submitted CosmoHub query {query_id}", flush=True)
     
     # Wait for the query to finish before publishing its result.
-    url = client.poll(query_id, interval=poll_interval)
+    url = client.poll(query_id)
     _save_result(
         config, folder, patch, command, count, lambda part: client.download(url, part)
     )
@@ -645,7 +513,7 @@ def verify(
     config: SimpleNamespace,
     folder: Path,
     patch: int,
-) -> dict[str, int | float | dict[str, Any] | None]:
+) -> dict[str, int | float | dict[str, Any]]:
     """Check the stored catalogue against its checksum, the selection and the count query.
 
     Arguments
@@ -659,8 +527,8 @@ def verify(
 
     Returns
     -------
-    dict[str, int | float | dict[str, Any] | None]
-        Total and bright row counts, faintest i-band magnitude in mag, bright density per square degree, ratio to the reference density and the aggregate row. The ratio is None when the acquisition limit is brighter than REFERENCE_CUT.
+    dict[str, int | float | dict[str, Any]]
+        Total and bright row counts, faintest i-band magnitude in mag, bright density per square degree, ratio to the reference density and the aggregate row.
 
     Raises
     ------
@@ -670,7 +538,6 @@ def verify(
     Notes
     -----
     The catalogue is read in batches to limit memory use.
-    The reference density was measured at i < REFERENCE_CUT. When the acquisition limit is brighter, the stored rows do not reach that limit, so the density is not compared and one line says so. The count check compares it at every limit, because its count comes from the count query.
     """
     manifest = folder / "manifest.json"
     counts, data = folder / "counts.parquet", folder / "flagship.parquet"
@@ -687,6 +554,8 @@ def verify(
         (True, "count query", "--check"),
         (False, "data query", "--fetch"),
     ):
+        if query_is_current(config, folder, patch, count):
+            continue
         query, _ = _files(folder, count)
         if (
             not verified_entry(manifest, query)
@@ -695,11 +564,10 @@ def verify(
             raise ValueError(
                 f"The stored Flagship {label} is missing or differs from the query that the settings describe now: {query}. Run {step} again."
             )
-        if not _stored(config, folder, patch, count):
-            raise ValueError(
-                f"The stored Flagship {label} is newer than its result, so the result "
-                f"answers an earlier query: {query}. Run {step} again."
-            )
+        raise ValueError(
+            f"The stored Flagship {label} is newer than its result, so the result "
+            f"answers an earlier query: {query}. Run {step} again."
+        )
     (count_row,) = pq.read_table(counts).to_pylist()
     box, limit = flagship_box(config, patch), config.cuts.preselection_i
     expected = count_row.get(f"{count_label(limit)}_kind_01")
@@ -747,30 +615,24 @@ def verify(
     
     # Compare the bright counts per square degree with the reference density.
     density = bright / box_area_deg2(box)
-    compared = not limit < REFERENCE_CUT
     result = {
         "rows": rows,
         "faintest_i": faintest,
         "bright_rows": bright,
         "density": density,
-        "density_ratio": density / REFERENCE_DENSITY if compared else None,
+        "density_ratio": density / REFERENCE_DENSITY,
         "counts": count_row,
     }
     print(f"Count query: {count_row}")
     print(
         f"Catalogue: {rows:,} rows, all inside the box, all galaxies, faintest i = {faintest:.4f}"
     )
-    if compared:
-        print(
-            f"Density at i < {REFERENCE_CUT}: {density:,.0f} per deg^2 ({result['density_ratio'] - 1:+.1%} against the reference {REFERENCE_DENSITY:,})"
-        )
-        if abs(result["density_ratio"] - 1) > DENSITY_TOLERANCE:
-            raise ValueError(
-                f"The density differs from the reference by more than {DENSITY_TOLERANCE:.0%}."
-            )
-    else:
-        print(
-            f"Density at i < {REFERENCE_CUT}: not compared, because the acquisition limit i < {limit} is brighter."
+    print(
+        f"Density at i < {REFERENCE_CUT}: {density:,.0f} per deg^2 ({result['density_ratio'] - 1:+.1%} against the reference {REFERENCE_DENSITY:,})"
+    )
+    if abs(result["density_ratio"] - 1) > DENSITY_TOLERANCE:
+        raise ValueError(
+            f"The density differs from the reference by more than {DENSITY_TOLERANCE:.0%}."
         )
     print("Flagship acquisition verified.")
     return result
@@ -811,20 +673,10 @@ def main(
         help="Act on patch N (default: all configured patches in order)",
     )
     parser.add_argument(
-        "--resume",
-        type=int,
-        metavar="ID",
-        help=(
-            "With --check or --fetch on one patch: wait for a query submitted earlier "
-            "instead of submitting a new one"
-        ),
-    )
-    parser.add_argument(
         "--refresh",
         action="store_true",
         help="With --check or --fetch: query again even if the stored result matches its checksum",
     )
-    parser.add_argument("--poll-interval", type=float, default=10.0, metavar="SECONDS")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument(
         "--check",
@@ -841,16 +693,9 @@ def main(
         action="store_true",
         help="Check the stored results offline",
     )
-    action.add_argument(
-        "--columns",
-        action="store_true",
-        help="Optional: compare the requested columns with the catalogue metadata",
-    )
     args = parser.parse_args(argv)
-    if not (args.check or args.fetch) and (args.resume is not None or args.refresh):
-        parser.error("--resume and --refresh apply only to --check and --fetch")
-    if not isfinite(args.poll_interval) or args.poll_interval < 0:
-        parser.error("--poll-interval must be finite and nonnegative")
+    if args.verify and args.refresh:
+        parser.error("--refresh applies only to --check and --fetch")
     
     # Check local results before opening a CosmoHub session.
     client = None
@@ -861,10 +706,6 @@ def main(
             if args.patch not in patches:
                 parser.error(f"Patch {args.patch} is not in the settings.")
             patches = [args.patch]
-        if args.resume is not None and len(patches) > 1:
-            parser.error(
-                "--resume requires --patch when several patches are configured"
-            )
         check_footprint(config)
         root = resolve_data_root(args.data_root, config)
         command = command_line(PROGRAM, argv)
@@ -874,12 +715,7 @@ def main(
             folder = flagship_folder(root, config, patch)
             if args.verify:
                 verify(config, folder, patch)
-            elif (
-                not args.columns
-                and args.resume is None
-                and not args.refresh
-                and _stored(config, folder, patch, args.check)
-            ):
+            elif not args.refresh and _stored(config, folder, patch, args.check):
                 result = "count result" if args.check else "catalogue"
                 print(
                     f"The Flagship {result} is already stored and matches its "
@@ -892,19 +728,7 @@ def main(
                 if client is None:
                     client = CosmoHubClient()
                     _sign_in(client, os.environ if environ is None else environ)
-                if args.columns:
-                    _save_columns(config, folder, command, client)
-                else:
-                    _acquire(
-                        config,
-                        folder,
-                        patch,
-                        command,
-                        client,
-                        count=args.check,
-                        resume=args.resume,
-                        poll_interval=args.poll_interval,
-                    )
+                _acquire(config, folder, patch, command, client, count=args.check)
     except (CosmoHubError, OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     finally:

@@ -17,7 +17,6 @@ columns = [
 
 # Flagship 2 is the application catalogue: the learned relation is transferred to it.
 [flagship]
-catalogue = 353
 table = "euclid_fs2_mock_dr_v1_1_phz"
 h = 0.67
 columns = [

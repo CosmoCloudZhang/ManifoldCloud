@@ -71,7 +71,7 @@ def test_shell_locations_name_the_two_files(tmp_path: Path) -> None:
     """A shell resolves to the file of the resolved haloes and the file of the synthetic haloes."""
     paths = tuple(tmp_path / name for name in NAMES)
     assert shell_locations(tmp_path, 487, 14) == paths
-    assert shell_locations(str(tmp_path), "487", "14") == paths
+    assert shell_locations(str(tmp_path), 487, 14) == paths
     
     urls = tuple(f"{BASE_URL}{name}" for name in NAMES)
     assert shell_locations(BASE_URL, 487, 14) == urls

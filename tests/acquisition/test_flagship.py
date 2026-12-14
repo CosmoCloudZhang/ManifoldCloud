@@ -13,22 +13,20 @@ import pytest
 
 from manifoldcloud.acquisition.fetch_flagship import AREA_TOLERANCE
 from manifoldcloud.acquisition.flagship import (
-    COUNT_CUTS,
     box_area_deg2,
     build_count_query,
     build_data_query,
-    count_cuts,
     count_label,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = "euclid_fs2_mock_dr_v1_1_phz"
-BOX = {
-    "ra_min": 180.0,
-    "ra_max": 210.0,
-    "dec_min": 75.6385,
-    "dec_max": 80.9313,
-}
+BOX = SimpleNamespace(
+    ra_min=180.0,
+    ra_max=210.0,
+    dec_min=75.6385,
+    dec_max=80.9313,
+)
 COLUMNS = [
     "galaxy_id",
     "halo_id",
@@ -102,8 +100,8 @@ def _connection(
 
 
 def test_box_area_is_the_solid_angle_between_the_bounds() -> None:
-    """The area of a box follows from its bounds, for a mapping and for a namespace."""
-    whole_sky = {"ra_min": 0.0, "ra_max": 360.0, "dec_min": -90.0, "dec_max": 90.0}
+    """The area of a box follows from its bounds."""
+    whole_sky = SimpleNamespace(ra_min=0.0, ra_max=360.0, dec_min=-90.0, dec_max=90.0)
     assert box_area_deg2(whole_sky) == pytest.approx(4 * pi * (180 / pi) ** 2)
     northern_cap = SimpleNamespace(ra_min=0.0, ra_max=360.0, dec_min=30.0, dec_max=90.0)
     assert box_area_deg2(northern_cap) == pytest.approx(pi * (180 / pi) ** 2)
@@ -116,9 +114,9 @@ def test_default_boxes_cover_the_area_of_the_settings() -> None:
         config = tomllib.load(source)
     assert config["diffsky"]["patches"] == [14, 13]
     boxes = config["flagship"]["boxes"]
-    assert boxes["patch_14"] == BOX
-    assert boxes["patch_13"] == {**BOX, "ra_min": 150.0, "ra_max": 180.0}
-    areas = [box_area_deg2(box) for box in boxes.values()]
+    assert boxes["patch_14"] == vars(BOX)
+    assert boxes["patch_13"] == {**vars(BOX), "ra_min": 150.0, "ra_max": 180.0}
+    areas = [box_area_deg2(SimpleNamespace(**box)) for box in boxes.values()]
     area = config["diffsky"]["area_deg2"]
     assert areas == pytest.approx([area / 2, area / 2], abs=AREA_TOLERANCE)
     assert sum(areas) == pytest.approx(area, abs=AREA_TOLERANCE)
@@ -134,7 +132,7 @@ def test_box_data_query_selects_the_approved_columns() -> None:
     data_query = build_data_query(
         flagship["table"],
         flagship["columns"],
-        [flagship["boxes"]["patch_14"]],
+        [SimpleNamespace(**flagship["boxes"]["patch_14"])],
         i_limit=config["cuts"]["preselection_i"],
     )
     selected = re.search(r"\bSELECT\s+(.*?)\s+FROM\b", data_query, re.I | re.S)[1]
@@ -151,11 +149,11 @@ def test_box_data_query_selects_the_approved_columns() -> None:
 def test_data_query_filters_both_boxes_with_half_open_bounds() -> None:
     """The data query applies half-open box bounds and the galaxy and flux cuts."""
     second = SimpleNamespace(ra_min=210, ra_max=215, dec_min=23, dec_max=29)
-    data_query = build_data_query(TABLE, COLUMNS, [BOX, second])
+    data_query = build_data_query(TABLE, COLUMNS, [BOX, second], i_limit=26.5)
     rows = [
-        (1, BOX["ra_min"], BOX["dec_min"], 0, _flux(24.0)),
-        (2, BOX["ra_max"], 78, 0, _flux(24.0)),
-        (3, 195, BOX["dec_max"], 0, _flux(24.0)),
+        (1, BOX.ra_min, BOX.dec_min, 0, _flux(24.0)),
+        (2, BOX.ra_max, 78, 0, _flux(24.0)),
+        (3, 195, BOX.dec_max, 0, _flux(24.0)),
         (4, 196, 78, 2, _flux(24.0)),
         (5, 196, 78, 1, _flux(26.6)),
         (6, 196, 78, 1, 0.0),
@@ -172,8 +170,7 @@ def test_data_query_filters_both_boxes_with_half_open_bounds() -> None:
 
 def test_count_query_reports_all_and_galaxy_counts_at_every_cut() -> None:
     """The count query reports total and galaxy-only counts at each magnitude cut."""
-    assert count_cuts(26.5) == COUNT_CUTS
-    sql = build_count_query(TABLE, [BOX], 26.5)
+    sql = build_count_query(TABLE, [BOX])
     assert sql.count(" AS n_i") == 10
     assert count_label(26.45) == "n_i2645"
     
@@ -188,7 +185,7 @@ def test_count_query_reports_all_and_galaxy_counts_at_every_cut() -> None:
         (
             (100, 195, 78, 1, 0.0),
             (101, 195, 78, 3, -1.0),
-            (102, BOX["ra_max"], 78, 0, _flux(23.8)),
+            (102, BOX.ra_max, 78, 0, _flux(23.8)),
         )
     )
     with closing(_connection(rows)) as connection:

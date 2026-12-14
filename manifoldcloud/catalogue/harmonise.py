@@ -23,6 +23,11 @@ CATALOGUES = ("flagship", "diffsky")
 BANDS = tuple("ugrizy")
 MAG_COLUMNS = [f"mag_{band}" for band in BANDS]
 PROVIDER_IDS = {"flagship": IDENTIFIERS, "diffsky": ("gal_id",)}
+# The command that fetches the raw files of each catalogue.
+_FETCH_COMMANDS = {
+    "flagship": "python scripts/acquisition/fetch_flagship.py --fetch",
+    "diffsky": "python scripts/acquisition/fetch_diffsky.py --fetch",
+}
 _COMMON_COLUMNS = {
     "ra": np.float64,
     "dec": np.float64,
@@ -117,6 +122,68 @@ def raw_paths(
     return [folder / f"shell_{step}.parquet" for folder in folders for step in steps]
 
 
+def check_raw_files(
+    name: str,
+    root: str | Path,
+    config: SimpleNamespace,
+) -> list[Path]:
+    """Return the raw Parquet paths of every patch after checking that each file is in place.
+
+    Arguments
+    ---------
+    name : str
+        Catalogue key, flagship or diffsky.
+    root : str | Path
+        Data root containing the raw acquisition files.
+    config : types.SimpleNamespace
+        Configuration identifying the Diffsky release, patches and shell steps.
+
+    Returns
+    -------
+    list[Path]
+        The paths of raw_paths for every configured patch, in the same order.
+
+    Raises
+    ------
+    FileNotFoundError
+        A raw file is missing. The message names the first one and the command that fetches it.
+    ValueError
+        The catalogue name is unknown.
+
+    Notes
+    -----
+    The check looks for the files and reads none of them. read_raw compares each file that it reads with the checksum of its manifest.
+    """
+    paths = raw_paths(name, root, config)
+    for path in paths:
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"Missing raw catalogue file {path}. Run {_FETCH_COMMANDS[name]}."
+            )
+    return paths
+
+
+def sort_flagship_rows(table: pd.DataFrame) -> pd.DataFrame:
+    """Put the Flagship 2 rows of one patch in the order of their identifiers.
+
+    Arguments
+    ---------
+    table : pandas.DataFrame
+        Raw Flagship 2 rows of one patch, with the identifier columns of PROVIDER_IDS among their columns.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The same rows in ascending order of halo_id and then galaxy_id. Each row keeps its index label.
+
+    Notes
+    -----
+    The sort is stable. The last key of a lexical sort is the first identifier.
+    """
+    keys = [table[column].to_numpy() for column in reversed(IDENTIFIERS)]
+    return table.iloc[np.lexsort(keys)]
+
+
 def read_raw(
     name: str,
     root: str | Path,
@@ -148,7 +215,7 @@ def read_raw(
 
     Notes
     -----
-    The Flagship 2 data query names no order, and the noise of a patch is drawn in row order with one generator, so the photometry would depend on the order in which CosmoHub returned the rows. Each patch is therefore sorted within itself by its identifiers, with a stable sort, before anything is drawn. Diffsky is read in the order of its files, which no service decides.
+    The Flagship 2 data query names no order, and the noise of a patch is drawn in row order with one generator, so the photometry would depend on the order in which CosmoHub returned the rows. Each patch is therefore sorted within itself by its identifiers, with sort_flagship_rows, before anything is drawn. Diffsky is read in the order of its files, which no service decides.
     """
     paths = raw_paths(name, root, config, patch)
     for path in paths:
@@ -159,12 +226,8 @@ def read_raw(
     if name != "flagship":
         return pd.concat([pd.read_parquet(path) for path in paths], ignore_index=True)
     
-    # Sort each patch within itself. The last key of a lexical sort is the first identifier.
-    tables = []
-    for path in paths:
-        table = pd.read_parquet(path)
-        keys = [table[column].to_numpy() for column in reversed(PROVIDER_IDS[name])]
-        tables.append(table.iloc[np.lexsort(keys)])
+    # Sort each patch within itself.
+    tables = [sort_flagship_rows(pd.read_parquet(path)) for path in paths]
     if len(tables) == 1:
         return tables[0].reset_index(drop=True)
     return pd.concat(tables, ignore_index=True)
@@ -213,15 +276,15 @@ def _ab_magnitude(flux: ArrayLike) -> NDArray[np.float64] | np.float64:
         return -2.5 * np.log10(np.asarray(flux, dtype=np.float64)) - 48.6
 
 
-def harmonise_flagship(raw: pd.DataFrame, h: float = 0.67) -> pd.DataFrame:
+def harmonise_flagship(raw: pd.DataFrame, h: float) -> pd.DataFrame:
     """Convert cgs Flagship fluxes, radii and h-scaled stellar masses.
 
     Arguments
     ---------
     raw : pandas.DataFrame
         Flagship galaxy rows with coordinates in degrees, half-light radii in arcseconds and cgs flux densities.
-    h : float, default 0.67
-        Dimensionless Hubble parameter used to convert the stored stellar masses to solar masses.
+    h : float
+        Dimensionless Hubble parameter used to convert the stored stellar masses to solar masses, flagship.h in the settings.
 
     Returns
     -------
