@@ -2,7 +2,7 @@
 
 Short tutorial notebooks for anyone who has the `ManifoldConda` environment.
 
-Read the notebooks in the order shown. All five use patches 14 and 13, which span right ascension 150° to 210° over 64.4578 deg². Have about 8 GB of free memory before you run them.
+Read the notebooks in the order shown. They use patches 14 and 13, which span right ascension 150° to 210° over 64.4578 deg². Have about 8 GB of free memory for the catalogue tutorials. Larger map experiments need a separate memory estimate.
 
 | Notebook | Inputs | What it shows and measures | Measured run time |
 |---|---|---|---:|
@@ -11,6 +11,7 @@ Read the notebooks in the order shown. All five use patches 14 and 13, which spa
 | [catalogue/noise.ipynb](catalogue/noise.ipynb) | Full raw Parquet and combined HDF5 catalogues | Replays the measurements with each patch's seed and checks them against the combined files. Compares magnitude errors and detection limits. Counts which galaxies enter or leave the window and measures how their colours change. | 121 s |
 | [catalogue/selection.ipynb](catalogue/selection.ipynb) | Combined HDF5 catalogues | Explains the cuts on the signal-to-noise ratio and the squared size ratio. Measures how many galaxies each cut removes, compares the gold samples and counts the gold galaxies below the shear-noise limit. | 48 s |
 | [catalogue/validation.ipynb](catalogue/validation.ipynb) | Combined HDF5 catalogues | Measures the differences at each stage and gives the gold sample patch by patch. Compares the gold galaxies below the shear-noise limit with Rubin Year 1 and shows how the squared size-ratio limit and synthetic galaxies affect the gold samples. | 44 s |
+| [analysis/experiments.ipynb](analysis/experiments.ipynb) | Saved laptop UMAPs or combined Diffsky HDF5 | Explore a 300,000-galaxy embedding, compare predictions on fixed validation galaxies and change resolution without refitting. [Experiment guide](../documents/experiments.md#laptop-umap) | About 7 s with two saved laptop maps. New fits run on demand. |
 
 ## The full catalogue files
 

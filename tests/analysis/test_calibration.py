@@ -58,7 +58,9 @@ def _predict(
     cells: int,
 ) -> Prediction:
     """Return the weighted redshift sum, the steps and cumulative weights, and the uncovered mass."""
-    weights, _, _, uncovered = calibration_weights(reference_labels, target_labels, cells)
+    weights, _, _, uncovered = calibration_weights(
+        reference_labels, target_labels, cells
+    )
     steps, cumulative = predicted_cdf(redshifts, weights)
     return predicted_mean(redshifts, weights), steps, cumulative, uncovered
 
@@ -83,7 +85,7 @@ def test_weights_sum_to_covered_mass_and_cdf_combines_ties() -> None:
     assert weights.dtype == np.float64
     assert uncovered == 0.15
     assert weights.sum() == pytest.approx(0.85, rel=0, abs=TOLERANCE)
-
+    
     steps, cumulative = predicted_cdf(redshifts, weights)
     assert np.all(np.diff(steps) > 0)
     assert np.all(np.diff(cumulative) > 0)
@@ -118,12 +120,14 @@ def test_one_cell_returns_the_reference_distribution() -> None:
     assert predicted_mean(redshifts, weights) == pytest.approx(
         redshifts.mean(), rel=0, abs=TOLERANCE
     )
-
+    
     steps, cumulative = predicted_cdf(redshifts, weights)
     values, counts = np.unique(redshifts, return_counts=True)
     assert values.size < redshifts.size
     np.testing.assert_array_equal(steps, values)
-    np.testing.assert_allclose(cumulative, np.cumsum(counts) / 50, rtol=0, atol=TOLERANCE)
+    np.testing.assert_allclose(
+        cumulative, np.cumsum(counts) / 50, rtol=0, atol=TOLERANCE
+    )
 
 
 def test_matching_cell_shares_return_the_reference_distribution() -> None:
@@ -139,7 +143,9 @@ def test_matching_cell_shares_return_the_reference_distribution() -> None:
     )
     steps, cumulative = predicted_cdf(redshifts, weights)
     np.testing.assert_array_equal(steps, redshifts)
-    np.testing.assert_allclose(cumulative, np.arange(1, 11) / 10, rtol=0, atol=TOLERANCE)
+    np.testing.assert_allclose(
+        cumulative, np.arange(1, 11) / 10, rtol=0, atol=TOLERANCE
+    )
 
 
 def test_unequal_counts_give_the_hand_example() -> None:
@@ -147,7 +153,7 @@ def test_unequal_counts_give_the_hand_example() -> None:
     reference_labels = np.repeat([0, 1], [90, 10])
     redshifts = np.repeat([0.4, 1.0], [90, 10])
     assert redshifts.mean() == pytest.approx(0.46, rel=0, abs=TOLERANCE)
-
+    
     weights, _, _, uncovered = calibration_weights(
         reference_labels, np.repeat([0, 1], [25, 75]), 2
     )
@@ -156,16 +162,22 @@ def test_unequal_counts_give_the_hand_example() -> None:
     assert uncovered == 0.0
     assert weights[:90].sum() == pytest.approx(0.25, rel=0, abs=TOLERANCE)
     assert weights[90:].sum() == pytest.approx(0.75, rel=0, abs=TOLERANCE)
-    assert predicted_mean(redshifts, weights) == pytest.approx(0.85, rel=0, abs=TOLERANCE)
+    assert predicted_mean(redshifts, weights) == pytest.approx(
+        0.85, rel=0, abs=TOLERANCE
+    )
     steps, cumulative = predicted_cdf(redshifts, weights)
     np.testing.assert_array_equal(steps, [0.4, 1.0])
     np.testing.assert_allclose(cumulative, [0.25, 1.0], rtol=0, atol=TOLERANCE)
-
+    
     # Equal target counts give each cell one half, although one cell has nine times the reference galaxies.
-    weights, _, _, _ = calibration_weights(reference_labels, np.repeat([0, 1], [50, 50]), 2)
+    weights, _, _, _ = calibration_weights(
+        reference_labels, np.repeat([0, 1], [50, 50]), 2
+    )
     assert weights[:90].sum() == pytest.approx(0.5, rel=0, abs=TOLERANCE)
     assert weights[90:].sum() == pytest.approx(0.5, rel=0, abs=TOLERANCE)
-    assert predicted_mean(redshifts, weights) == pytest.approx(0.7, rel=0, abs=TOLERANCE)
+    assert predicted_mean(redshifts, weights) == pytest.approx(
+        0.7, rel=0, abs=TOLERANCE
+    )
 
 
 def test_prediction_survives_reordering_renaming_and_duplication() -> None:
@@ -173,19 +185,19 @@ def test_prediction_survives_reordering_renaming_and_duplication() -> None:
     reference_labels, redshifts, target_labels, cells = _sample()
     expected = _predict(reference_labels, redshifts, target_labels, cells)
     generator = np.random.default_rng(13)
-
+    
     # Reference rows reordered together with their redshifts.
     order = generator.permutation(reference_labels.size)
     _assert_same(
         _predict(reference_labels[order], redshifts[order], target_labels, cells),
         expected,
     )
-
+    
     # Target labels shuffled among the target galaxies, which leaves every cell count as it was.
     shuffled = generator.permutation(target_labels)
     assert np.any(shuffled != target_labels)
     _assert_same(_predict(reference_labels, redshifts, shuffled, cells), expected)
-
+    
     # Cells renamed in both samples at once.
     names = generator.permutation(cells)
     assert np.any(names != np.arange(cells))
@@ -193,13 +205,13 @@ def test_prediction_survives_reordering_renaming_and_duplication() -> None:
         _predict(names[reference_labels], redshifts, names[target_labels], cells),
         expected,
     )
-
+    
     # Every target galaxy entered twice.
     _assert_same(
         _predict(reference_labels, redshifts, np.tile(target_labels, 2), cells),
         expected,
     )
-
+    
     # All reference galaxies of one cell entered twice.
     cell = reference_labels == 0
     _assert_same(
@@ -211,7 +223,7 @@ def test_prediction_survives_reordering_renaming_and_duplication() -> None:
         ),
         expected,
     )
-
+    
     # A change of the cell counts does change the prediction: move the target galaxies of cell 1 to cell 0.
     moved = np.where(target_labels == 1, 0, target_labels)
     changed = _predict(reference_labels, redshifts, moved, cells)
@@ -230,7 +242,9 @@ def test_single_reference_galaxy_carries_the_share_of_its_cell() -> None:
     steps, cumulative = predicted_cdf(redshifts, weights)
     np.testing.assert_array_equal(steps, redshifts)
     np.testing.assert_allclose(cumulative, [0.1, 0.2, 0.3, 1.0], rtol=0, atol=TOLERANCE)
-    assert predicted_mean(redshifts, weights) == pytest.approx(1.69, rel=0, abs=TOLERANCE)
+    assert predicted_mean(redshifts, weights) == pytest.approx(
+        1.69, rel=0, abs=TOLERANCE
+    )
 
 
 def test_uncovered_mass_is_reported_and_bounds_the_mean() -> None:
@@ -254,10 +268,12 @@ def test_uncovered_mass_is_reported_and_bounds_the_mean() -> None:
     assert cumulative[-1] == pytest.approx(0.75, rel=0, abs=TOLERANCE)
     mass = predicted_histogram(redshifts, weights, np.linspace(0, 3, 61))
     assert mass.sum() == pytest.approx(0.75, rel=0, abs=TOLERANCE)
-
+    
     # Every target galaxy uncovered: no weight at all, and the mean can be anywhere in the redshift range.
     for labels in (reference_labels, np.array([], dtype=np.int64)):
-        weights, _, _, uncovered = calibration_weights(labels, np.ones(4, dtype=np.int64), 2)
+        weights, _, _, uncovered = calibration_weights(
+            labels, np.ones(4, dtype=np.int64), 2
+        )
         assert uncovered == 1.0
         assert weights.shape == labels.shape
         assert not weights.any()
@@ -266,6 +282,7 @@ def test_uncovered_mass_is_reported_and_bounds_the_mean() -> None:
         assert mean_bounds(covered_mean, uncovered, 0.0, 3.0) == (0.0, 3.0)
         steps, cumulative = predicted_cdf(redshifts[:labels.size], weights)
         assert steps.size == cumulative.size == 0
+        assert steps.dtype == cumulative.dtype == np.float64
 
 
 def test_cell_without_target_galaxies_contributes_nothing() -> None:
@@ -281,10 +298,12 @@ def test_cell_without_target_galaxies_contributes_nothing() -> None:
     np.testing.assert_array_equal(expected[1], [0.4, 0.8])
     np.testing.assert_array_equal(expected[2], [0.5, 1.0])
     assert expected[3] == 0.0
-
+    
     # The redshifts of the unoccupied cell can take any value without effect.
     redshifts[2:] = [0.1, 2.9]
-    _assert_same(_predict([0, 0, 1, 1], redshifts, np.zeros(6, dtype=np.int64), 2), expected)
+    _assert_same(
+        _predict([0, 0, 1, 1], redshifts, np.zeros(6, dtype=np.int64), 2), expected
+    )
 
 
 def _write_columns(path: Path, columns: dict[str, NDArray]) -> None:
@@ -294,7 +313,9 @@ def _write_columns(path: Path, columns: dict[str, NDArray]) -> None:
             file[name] = values
 
 
-def _photometry(generator: np.random.Generator, rows: int) -> dict[str, NDArray[np.float32]]:
+def _photometry(
+    generator: np.random.Generator, rows: int
+) -> dict[str, NDArray[np.float32]]:
     """Draw fabricated observed magnitudes and errors under their catalogue names."""
     return {
         **{
@@ -313,13 +334,15 @@ def _predict_from_files(reference_path: Path, target_path: Path) -> Prediction:
     reference = read_catalogue(reference_path, columns=REFERENCE_COLUMNS)
     target = read_catalogue(target_path, columns=TARGET_COLUMNS)
     assert list(target) == TARGET_COLUMNS
-
+    
     reference_features, _ = build_features(
         reference[MAGNITUDE_COLUMNS], reference[ERROR_COLUMNS]
     )
-    target_features, _ = build_features(target[MAGNITUDE_COLUMNS], target[ERROR_COLUMNS])
+    target_features, _ = build_features(
+        target[MAGNITUDE_COLUMNS], target[ERROR_COLUMNS]
+    )
     mean, std = fit_scaler(reference_features)
-
+    
     # Four cells supplied by hand: the signs of the scaled i magnitude and of the scaled g-r colour.
     brightness, colour = FEATURE_NAMES.index("mag_i_obs"), FEATURE_NAMES.index("g-r")
     labels = []
@@ -335,11 +358,13 @@ def test_prediction_never_reads_target_redshifts(tmp_path: Path) -> None:
         "reference_labels", "target_labels", "cells",
     ]
     assert not {"z_true", "z_obs"} & set(TARGET_COLUMNS)
-
+    
     generator = np.random.default_rng(17)
     reference = _photometry(generator, rows=300)
     slope = 0.1 * (reference["mag_i_obs"] - 18)
-    reference["z_true"] = (slope + generator.uniform(0.05, 2.0, size=300)).astype(np.float32)
+    reference["z_true"] = (slope + generator.uniform(0.05, 2.0, size=300)).astype(
+        np.float32
+    )
     target = _photometry(generator, rows=200)
     truth = {
         "z_true": generator.uniform(0.05, 2.95, size=200).astype(np.float32),
@@ -347,15 +372,17 @@ def test_prediction_never_reads_target_redshifts(tmp_path: Path) -> None:
     }
     order = generator.permutation(200)
     shuffled_truth = {name: values[order] for name, values in truth.items()}
-
+    
     _write_columns(tmp_path / "reference.hdf5", reference)
     _write_columns(tmp_path / "with_truth.hdf5", {**target, **truth})
     _write_columns(tmp_path / "shuffled_truth.hdf5", {**target, **shuffled_truth})
     _write_columns(tmp_path / "without_truth.hdf5", target)
-
+    
     # The loader's default reads every column, redshifts included, which is why the column list is explicit.
     assert {"z_true", "z_obs"} <= set(read_catalogue(tmp_path / "with_truth.hdf5"))
-    expected = _predict_from_files(tmp_path / "reference.hdf5", tmp_path / "with_truth.hdf5")
+    expected = _predict_from_files(
+        tmp_path / "reference.hdf5", tmp_path / "with_truth.hdf5"
+    )
     assert expected[3] == 0.0
     assert expected[1].size > 100
     for name in ("shuffled_truth", "without_truth"):
@@ -371,7 +398,9 @@ def test_prediction_never_reads_target_redshifts(tmp_path: Path) -> None:
 def test_histogram_holds_the_mass_of_each_interval() -> None:
     """The plotting histogram sums the weights between its edges and drops galaxies outside them."""
     reference_labels, redshifts, target_labels, cells = _sample()
-    weights, _, _, uncovered = calibration_weights(reference_labels, target_labels, cells)
+    weights, _, _, uncovered = calibration_weights(
+        reference_labels, target_labels, cells
+    )
     edges = np.linspace(0, 3, 61)
     mass = predicted_histogram(redshifts, weights, edges)
     assert mass.shape == (60,)
@@ -379,10 +408,12 @@ def test_histogram_holds_the_mass_of_each_interval() -> None:
     for lower, upper, value in zip(edges[:-1], edges[1:], mass):
         inside = (redshifts >= lower) & (redshifts < upper)
         assert value == pytest.approx(weights[inside].sum(), rel=0, abs=TOLERANCE)
-
+    
     low = predicted_histogram(redshifts, weights, [0.0, 1.5])
     assert low.shape == (1,)
-    assert low[0] == pytest.approx(weights[redshifts <= 1.5].sum(), rel=0, abs=TOLERANCE)
+    assert low[0] == pytest.approx(
+        weights[redshifts <= 1.5].sum(), rel=0, abs=TOLERANCE
+    )
     assert low[0] < 1 - uncovered
 
 
@@ -446,3 +477,21 @@ def test_bounds_and_edges_reject_bad_input() -> None:
     for edges in ([0.0], [0.0, 1.0, 1.0], [[0.0, 1.0]]):
         with pytest.raises(ValueError, match="at least two increasing redshifts"):
             predicted_histogram([0.5], [1.0], edges)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        (np.nan, 0.25, 0.0, 3.0),
+        (0.3, np.nan, 0.0, 3.0),
+        (0.3, 0.25, -np.inf, 3.0),
+        (0.3, 0.0, 0.0, np.inf),
+        (1e308, 1.0, 0.0, 1e308),
+    ],
+)
+def test_mean_bounds_reject_nonfinite_inputs_and_outputs(
+    values: tuple[float, float, float, float],
+) -> None:
+    """Reject non-finite arguments and bounds that overflow during addition."""
+    with pytest.raises(ValueError, match="finite"):
+        mean_bounds(*values)

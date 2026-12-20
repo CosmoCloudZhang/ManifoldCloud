@@ -83,10 +83,14 @@ def calibration_weights(
     if cells < 1:
         raise ValueError(f"There must be at least one cell, not {cells}.")
     if np.size(target_labels) == 0:
-        raise ValueError("The target sample is empty, so its cell shares are undefined.")
-    reference_labels, reference_counts = _cell_counts(reference_labels, cells, "reference")
+        raise ValueError(
+            "The target sample is empty, so its cell shares are undefined."
+        )
+    reference_labels, reference_counts = _cell_counts(
+        reference_labels, cells, "reference"
+    )
     _, target_counts = _cell_counts(target_labels, cells, "target")
-
+    
     # The product of two counts is exact in integers, which leaves one rounding in the division.
     total = target_counts.sum()
     covered = reference_counts > 0
@@ -188,17 +192,27 @@ def mean_bounds(
     Raises
     ------
     ValueError
-        The uncovered mass lies outside 0 to 1, or the lower limit exceeds the upper limit.
+        An input or bound is non-finite, the uncovered mass lies outside 0 to 1,
+        or the lower limit exceeds the upper limit.
 
     Notes
     -----
     The uncovered galaxies can lie anywhere between the two limits, so they add between lower times uncovered and upper times uncovered to the weighted sum. With the gold limits 0 and 3 the bounds are the sum itself and the sum plus three times the uncovered mass. The two bounds coincide when nothing is uncovered.
     """
+    if not np.isfinite([covered_mean, uncovered, lower, upper]).all():
+        raise ValueError(
+            "The covered contribution, uncovered mass and limits must be finite."
+        )
     if not 0 <= uncovered <= 1:
-        raise ValueError(f"The uncovered mass must lie between 0 and 1, not {uncovered}.")
+        raise ValueError(
+            f"The uncovered mass must lie between 0 and 1, not {uncovered}."
+        )
     if not lower <= upper:
         raise ValueError(f"The lower limit {lower} exceeds the upper limit {upper}.")
-    return covered_mean + lower * uncovered, covered_mean + upper * uncovered
+    bounds = covered_mean + lower * uncovered, covered_mean + upper * uncovered
+    if not np.isfinite(bounds).all():
+        raise ValueError("The mean bounds must be finite.")
+    return bounds
 
 
 def predicted_cdf(
@@ -232,7 +246,8 @@ def predicted_cdf(
     carries = weights > 0
     steps, step_of_galaxy = np.unique(redshifts[carries], return_inverse=True)
     mass = np.bincount(step_of_galaxy, weights=weights[carries], minlength=steps.size)
-    return steps, np.cumsum(mass)
+    # Empty weighted bincounts may be integer arrays when no mass is covered.
+    return steps, np.cumsum(mass, dtype=np.float64)
 
 
 def predicted_histogram(

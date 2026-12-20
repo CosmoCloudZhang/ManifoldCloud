@@ -80,7 +80,7 @@ def test_colours_obey_identities_and_rank_is_twelve() -> None:
             rtol=0,
             atol=1e-12,
         )
-
+    
     # Singular values of the centred matrix, with those below 1e-10 of the largest counted as zero.
     singular = np.linalg.svd(features - features.mean(axis=0), compute_uv=False)
     assert np.count_nonzero(singular > 1e-10 * singular[0]) == 12
@@ -103,7 +103,11 @@ def test_float32_inputs_give_exact_float64_colours() -> None:
     [
         (np.zeros((2, 5)), np.zeros((2, 6)), "magnitudes need shape"),
         (np.zeros((2, 6)), np.zeros(6), "errors need shape"),
-        (np.zeros((2, 6)), np.zeros((3, 6)), "2 rows of magnitudes and 3 rows of errors"),
+        (
+            np.zeros((2, 6)),
+            np.zeros((3, 6)),
+            "2 rows of magnitudes and 3 rows of errors",
+        ),
         (np.full((2, 6), np.nan), np.zeros((2, 6)), "magnitudes hold values"),
         (np.zeros((2, 6)), np.full((2, 6), np.inf), "errors hold values"),
     ],
@@ -160,12 +164,17 @@ def test_scaler_statistics_are_summed_in_float64() -> None:
     ("fit", "message"),
     [
         (np.array([[1.0, 5.0], [2.0, 5.0]]), r"columns \[1\]"),
+        (np.full((3, 1), 0.1), r"columns \[0\]"),
+        (np.array([[1e308], [-1e308]]), r"columns \[0\]"),
         (np.empty((0, 3)), "at least one row"),
+        (np.empty((3, 0)), "at least one row"),
         (np.array([1.0, 2.0, 3.0]), "at least one row"),
         (np.array([[1.0, np.nan], [2.0, 3.0]]), r"columns \[1\]"),
     ],
 )
-def test_fit_scaler_rejects_unusable_samples(fit: NDArray[np.float64], message: str) -> None:
+def test_fit_scaler_rejects_unusable_samples(
+    fit: NDArray[np.float64], message: str
+) -> None:
     """A constant or non-finite column, an empty sample and a vector cannot be fitted."""
     with pytest.raises(ValueError, match=message):
         fit_scaler(fit)
@@ -180,3 +189,23 @@ def test_apply_scaler_rejects_mismatched_constants() -> None:
         apply_scaler(features, np.zeros(4), np.ones(3))
     with pytest.raises(ValueError, match="for each column"):
         apply_scaler(np.ones(4), np.zeros(4), np.ones(4))
+
+
+@pytest.mark.parametrize(
+    ("value", "mean", "std", "message"),
+    [
+        (np.nan, 0, 1, "features must be finite"),
+        (1, np.inf, 1, "means must be finite"),
+        (1, 0, np.inf, "finite and positive"),
+        (1, 0, np.nan, "finite and positive"),
+        (1, 0, 0, "finite and positive"),
+        (1, 0, -1, "finite and positive"),
+        (1e308, 0, 0.1, "scaled features must be finite"),
+    ],
+)
+def test_apply_scaler_rejects_invalid_values(
+    value: float, mean: float, std: float, message: str
+) -> None:
+    """Reject unusable inputs and arithmetic overflow before fitting or projection."""
+    with pytest.raises(ValueError, match=message):
+        apply_scaler([[value]], [mean], [std])

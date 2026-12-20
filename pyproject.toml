@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "manifoldcloud"
 version = "0.2.0"
-description = "Acquire and prepare the two simulated galaxy catalogues of the ManifoldCloud photometric-redshift project"
+description = "Prepare two simulated galaxy catalogues and rehearse photometric-redshift calibration on Diffsky"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
@@ -17,12 +17,17 @@ dependencies = [
     "h5py",
     "matplotlib",
     "numpy",
+    "openTSNE",
     "pandas",
     "photerr",
     "pyarrow",
     "requests",
+    "scikit-learn",
     "scipy",
+    "somoclu",
     "speclite",
+    "threadpoolctl",
+    "umap-learn",
 ]
 
 [tool.setuptools.packages.find]

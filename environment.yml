@@ -33,6 +33,7 @@ dependencies:
   - speclite=0.20        # Rubin filter curves
   # --- manifold learning -----------------------------------------------------
   - scikit-learn=1.9     # PCA, k-means, scaling, splits
+  - threadpoolctl=3.8   # bound BLAS and OpenMP threads during fits and placement
   - umap-learn=0.6       # UMAP
   - numba=0.68           # compiled by umap-learn; pinned because it affects results
   - opentsne=1.0         # t-SNE that can place new points on a frozen map

@@ -44,7 +44,7 @@ def build_features(
 
     Notes
     -----
-    Columns 0 to 5 are the magnitudes, 6 to 11 the errors and 12 to 26 the colours, each the earlier band minus the later band. The inputs enter unchanged, so a magnitude stored at its detection limit keeps that value and its error. The colours are differences of float64 values, which makes a sum such as (u-g) + (g-r) agree with u-r to rounding. Every colour is a combination of magnitude columns, so the matrix has rank 12.
+    Columns 0 to 5 are the magnitudes, 6 to 11 the errors and 12 to 26 the colours, each the earlier band minus the later band. The inputs enter unchanged, so a magnitude stored at its detection limit keeps that value and its error. The colours are differences of float64 values, which makes a sum such as (u-g) + (g-r) agree with u-r to rounding. Every colour is a combination of magnitude columns, so the matrix has rank at most 12.
     """
     magnitudes = np.asarray(magnitudes, dtype=np.float64)
     errors = np.asarray(errors, dtype=np.float64)
@@ -62,7 +62,7 @@ def build_features(
             f"There are {len(magnitudes)} rows of magnitudes and "
             f"{len(errors)} rows of errors."
         )
-
+    
     features = np.empty((len(magnitudes), len(FEATURE_NAMES)), dtype=np.float64)
     features[:, :bands] = magnitudes
     features[:, bands:2 * bands] = errors
@@ -89,24 +89,29 @@ def fit_scaler(features: ArrayLike) -> tuple[NDArray[np.float64], NDArray[np.flo
     Raises
     ------
     ValueError
-        The input is not a matrix with at least one row, or a column has a standard deviation that is zero or not finite.
+        The input is not a nonempty matrix, a column is constant, or the fitted statistics are non-finite or have a zero scale.
 
     Notes
     -----
     The standard deviation divides by the number of rows, not by one less. Both statistics are summed in float64 whatever the type of the input. Fit once, on the Diffsky fit sample, and pass the same two arrays to apply_scaler for every other sample of either catalogue.
     """
-    features = np.asarray(features)
-    if features.ndim != 2 or len(features) == 0:
+    features = np.asarray(features, dtype=np.float64)
+    if features.ndim != 2 or features.size == 0:
         raise ValueError(
-            "The fit sample needs shape (rows, columns) with at least one row, "
+            "The fit sample needs shape (rows, columns) with at least one row "
+            "and column, "
             f"not {features.shape}."
         )
-    mean = features.mean(axis=0, dtype=np.float64)
-    std = features.std(axis=0, dtype=np.float64)
-    unusable = np.where(~(np.isfinite(std) & (std > 0)))[0]
+    # Even a constant column can have a tiny positive std if its mean rounds.
+    constant = features.min(axis=0) == features.max(axis=0)
+    with np.errstate(over="ignore", invalid="ignore"):
+        mean = features.mean(axis=0)
+        std = features.std(axis=0)
+    usable = ~constant & np.isfinite(mean) & np.isfinite(std) & (std > 0)
+    unusable = np.flatnonzero(~usable)
     if unusable.size:
         raise ValueError(
-            "The standard deviation is zero or not finite in columns "
+            "Constant values, zero scale or non-finite statistics in columns "
             f"{unusable.tolist()} of the fit sample."
         )
     return mean, std
@@ -136,7 +141,8 @@ def apply_scaler(
     Raises
     ------
     ValueError
-        The features are not a matrix, or the constants do not have one value for each column.
+        The feature matrix and constants have incompatible shapes, a scale is
+        non-positive, or a feature, constant or scaled result is non-finite.
 
     Notes
     -----
@@ -145,9 +151,23 @@ def apply_scaler(
     features = np.asarray(features, dtype=np.float64)
     mean = np.asarray(mean, dtype=np.float64)
     std = np.asarray(std, dtype=np.float64)
-    if features.ndim != 2 or mean.shape != features.shape[1:] or std.shape != mean.shape:
+    if (
+        features.ndim != 2
+        or mean.shape != features.shape[1:]
+        or std.shape != mean.shape
+    ):
         raise ValueError(
             f"Features of shape {features.shape} need a mean and a standard "
             f"deviation for each column, not shapes {mean.shape} and {std.shape}."
         )
-    return (features - mean) / std
+    if not np.isfinite(features).all():
+        raise ValueError("The features must be finite.")
+    if not np.isfinite(mean).all():
+        raise ValueError("The fitted means must be finite.")
+    if not (np.isfinite(std).all() and (std > 0).all()):
+        raise ValueError("The fitted standard deviations must be finite and positive.")
+    with np.errstate(over="ignore"):
+        scaled = (features - mean) / std
+    if not np.isfinite(scaled).all():
+        raise ValueError("The scaled features must be finite.")
+    return scaled

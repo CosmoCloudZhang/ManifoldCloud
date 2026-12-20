@@ -2,7 +2,7 @@
 
 ManifoldCloud supports a mentored student research project on photometric-redshift calibration for the Rubin Observatory Legacy Survey of Space and Time. The project asks how a map of galaxy colours learned on one simulated sky behaves on a different simulation. Diffsky is the reference catalogue, on which the relation between colour and redshift is learned. Euclid Flagship 2 is the application catalogue, to which the learned relation is transferred and on which the transfer is tested. The mentor's reference preparation ran on both catalogues across patches 14 and 13. Students write their own conversion and check it against this reference.
 
-This repository holds the shared conda environment, the code that acquires the two simulated catalogues and the reference preparation. The students develop the analysis that follows.
+This repository holds the shared conda environment, catalogue acquisition and preparation code, and a Diffsky rehearsal for testing the calibration methods.
 
 The word "reference" has three uses here. The reference catalogue is always Diffsky. The mentor's reference preparation is the mentor's version of the catalogue code, which runs on both catalogues. The Rubin Year 1 reference is the source sample that the survey expects after one year. The validation compares it with the gold galaxies below the shear-noise limit in each catalogue.
 
@@ -13,7 +13,7 @@ The word "reference" has three uses here. The reference catalogue is always Diff
 | `manifoldcloud.core` | Settings, logging, provenance | Complete |
 | `manifoldcloud.acquisition` | Retrieve Flagship 2 and Diffsky | Both patches acquired and verified |
 | `manifoldcloud.catalogue` | Harmonisation, Rubin Year 1 noise, gold-sample selection and validation | Mentor's reference version, run on the full two-patch catalogues. Students write their own conversion and check it against this version. |
-| Map training, redshift calibration, evaluation | | Not started; developed by the students |
+| `manifoldcloud.analysis` | Photometric features, calibration, map training and placement checks | Diffsky development pilots. Flagship 2 scoring is deferred. |
 
 ## Install
 
@@ -78,6 +78,12 @@ The reference build took about three minutes and wrote two combined HDF5 catalog
 
 The [dataset notebook](notebooks/acquisition/dataset.ipynb) describes the rows of the full raw catalogues and compares redshift, magnitude and colour after the same cuts. The following notebooks measure what changes during [harmonisation](notebooks/catalogue/harmonisation.ipynb), [Rubin Year 1 noise](notebooks/catalogue/noise.ipynb) and [gold-sample selection](notebooks/catalogue/selection.ipynb), then [compare the stages and check the gold galaxies below the shear-noise limit against Rubin Year 1](notebooks/catalogue/validation.ipynb).
 
+## Rehearse on Diffsky
+
+The [rehearsal guide](documents/rehearsal.md) covers the input checks, the one-cell and direct k-means controls, and paired UMAP, openTSNE and Somoclu pilots. These commands use existing catalogues and write to fresh private directories. They leave the acquisition and validation products in place.
+
+Open the [interactive experiment notebook](notebooks/analysis/experiments.ipynb) to compare SOM training budgets, 2D and 3D embeddings, k-means resolution and direct neighbours on the same Diffsky galaxies. The [experiment guide](documents/experiments.md) explains the selection and diagnostics. The [SOM literature review](documents/som_literature.md) gives starting configurations.
+
 ## Layout
 
 ```
@@ -86,17 +92,21 @@ manifoldcloud/        the Python package
   acquisition/        Diffsky reader and fetch, Flagship queries, CosmoHub client and status
   catalogue/          mentor's reference preparation, run on the full two-patch catalogues
                       students check their own conversion against this version
+  analysis/           sample selection, features, cell calibration, scoring and map replay
 scripts/              command-line entry points
   acquisition/        fetch the raw data and check acquisition
   catalogue/          build and validate the combined catalogues
+  analysis/           rehearse on Diffsky and compare projection batches
   check_environment.py check the installed environment
 tests/                run offline with fabricated data
   core/               settings, logging, provenance, sampling, figure style and comparisons
   acquisition/        readers, fetch commands and status
   catalogue/          preparation, selection and validation
+  analysis/           calibration, sampling, map and placement checks
 notebooks/            tutorial notebooks, stored without outputs
   acquisition/        comparison of the two full raw catalogues
   catalogue/          harmonisation, noise, selection and validation
+  analysis/           interactive Diffsky map and calibration experiments
 config/default.toml   catalogue names, columns, patches, sky boxes, cuts and seeds
 config/figures.toml   shared settings for figures
 documents/            guides and the decisions log
