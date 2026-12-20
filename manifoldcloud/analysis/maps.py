@@ -77,6 +77,8 @@ class UMAPConfig:
     """Set the graph neighbourhood, embedding geometry and UMAP optimisation.
 
     With anchor=True each transform appends the first fit row to stabilise the maximum graph weight. Only the requested rows are returned.
+
+    With a label_weight the fit is supervised: galaxies of similar redshift are also drawn together. The weight runs from 0, which follows the photometry alone, to 1, which follows the redshifts alone.
     """
     
     n_components: int = 2
@@ -88,9 +90,10 @@ class UMAPConfig:
     random_state: int = 3
     transform_seed: int = 42
     anchor: bool = False
+    label_weight: float | None = None
     
     def __post_init__(self) -> None:
-        """Check the spectral layout, distance and placement options."""
+        """Check the layout, distance, placement and supervision options."""
         _integer("n_components", self.n_components)
         _integer("n_neighbors", self.n_neighbors, 2)
         _integer("n_epochs", self.n_epochs, 3)
@@ -104,6 +107,8 @@ class UMAPConfig:
         _seed("transform_seed", self.transform_seed)
         if not isinstance(self.anchor, bool):
             raise ValueError("anchor must be True or False.")
+        if self.label_weight is not None and not 0 <= self.label_weight <= 1:
+            raise ValueError("label_weight must lie between 0 and 1.")
 
 
 @dataclass(frozen=True)
@@ -258,7 +263,11 @@ class FittedMap:
         return coordinates[:rows]
 
 
-def _fit_umap(data: NDArray[np.float32], config: UMAPConfig) -> FittedMap:
+def _fit_umap(
+    data: NDArray[np.float32],
+    config: UMAPConfig,
+    redshifts: NDArray[np.float64] | None,
+) -> FittedMap:
     """Fit the compatibility layout with explicit fit and placement seeds.
 
     Arguments
@@ -266,17 +275,25 @@ def _fit_umap(data: NDArray[np.float32], config: UMAPConfig) -> FittedMap:
     data : numpy.ndarray
         Scaled float32 features of the Diffsky fit sample.
     config : UMAPConfig
-        Graph, layout and placement settings.
+        Graph, layout, placement and supervision settings.
+    redshifts : numpy.ndarray or None
+        Redshifts of the same galaxies for a supervised fit, otherwise None.
 
     Returns
     -------
     FittedMap
         Fitted UMAP model, its neighbour search method and the settings used for placement.
+
+    Notes
+    -----
+    The layout starts from the first principal components. UMAP's own default, the spectral start, needs a workspace of about √N × N numbers: an estimated 8 GiB for a quarter of the Diffsky gold galaxies.
     """
     if len(data) <= config.n_neighbors:
         raise ValueError(f"UMAP needs more than {config.n_neighbors} fit rows.")
-    if len(data) <= config.n_components + 1:
-        raise ValueError("Spectral UMAP needs more than n_components + 1 fit rows.")
+    if len(data) <= config.n_components:
+        raise ValueError("UMAP needs more fit rows than components.")
+    if (redshifts is None) != (config.label_weight is None):
+        raise ValueError("Supervised UMAP needs both redshifts and a label_weight.")
     
     from umap import UMAP
     
@@ -284,11 +301,13 @@ def _fit_umap(data: NDArray[np.float32], config: UMAPConfig) -> FittedMap:
         n_components=config.n_components, metric=config.metric,
         n_neighbors=config.n_neighbors, min_dist=config.min_dist, spread=1.0,
         n_epochs=config.n_epochs, learning_rate=config.learning_rate,
-        compatibility_layout=True, n_jobs=1, init="spectral",
+        compatibility_layout=True, n_jobs=1, init="pca",
         random_state=config.random_state, transform_seed=config.transform_seed,
     )
+    if config.label_weight is not None:
+        fit.update(target_metric="l2", target_weight=config.label_weight)
     with threadpool_limits(limits=1):
-        model = UMAP(**fit).fit(data)
+        model = UMAP(**fit).fit(data, y=redshifts)
     if not np.isfinite(model.embedding_).all():
         raise ValueError("UMAP produced non-finite fit coordinates.")
     index = getattr(model, "_knn_search_index", None)
@@ -430,6 +449,7 @@ def fit_map(
     features: ArrayLike,
     *,
     config: SOMConfig | UMAPConfig | TSNEConfig | None = None,
+    redshifts: NDArray[np.float64] | None = None,
 ) -> FittedMap:
     """Fit a map on the supplied photometry, using the default settings of its method if none are given.
 
@@ -441,6 +461,8 @@ def fit_map(
         Photometry of the selected Diffsky fit sample, with 5, 6 or 27 columns.
     config : SOMConfig, UMAPConfig, TSNEConfig or None, default None
         Settings for the selected method. Use the same feature order and preprocessing at placement.
+    redshifts : numpy.ndarray or None, default None
+        Redshifts of the fit sample, for a UMAPConfig with a label_weight only.
 
     Returns
     -------
@@ -453,10 +475,12 @@ def fit_map(
         The method is unknown, the features are invalid or the sample is too small for the method.
     """
     data = _features(features)
+    if method != "umap" and redshifts is not None:
+        raise ValueError("Only UMAP can learn from redshifts.")
     if method == "umap":
         if config is not None and not isinstance(config, UMAPConfig):
             raise ValueError("umap requires UMAPConfig.")
-        fitted = _fit_umap(data, config or UMAPConfig())
+        fitted = _fit_umap(data, config or UMAPConfig(), redshifts)
     elif method == "opentsne":
         if config is not None and not isinstance(config, TSNEConfig):
             raise ValueError("opentsne requires TSNEConfig.")

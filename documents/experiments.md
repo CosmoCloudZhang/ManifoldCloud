@@ -29,7 +29,7 @@ Check representativeness against the **eligible training pool**, excluding calib
 
 ### Training outside Jupyter
 
-Use one command at a time in ManifoldConda. A separate process releases the graph and optimisation workspace when it exits. These settings use 30 Euclidean graph neighbours, minimum distance 0.1, a spectral start, 200 epochs, seed 3 and the anchored placement convention in 50,000-row batches. For a first check of another setting, use `--n-neighbors`, `--min-dist`, `--metric` or `--seed`. Larger neighbourhoods can need considerably more memory.
+Use one command at a time in ManifoldConda. A separate process releases the graph and optimisation workspace when it exits. These settings use 30 Euclidean graph neighbours, minimum distance 0.1, a start from the first principal components, 200 epochs, seed 3 and the anchored placement convention in 50,000-row batches. For a first check of another setting, use `--n-neighbors`, `--min-dist`, `--metric` or `--seed`. Larger neighbourhoods can need considerably more memory.
 
 ```bash
 python scripts/analysis/train_umap.py --block 0 --dimensions 3

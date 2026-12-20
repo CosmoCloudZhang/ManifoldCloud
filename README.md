@@ -80,6 +80,12 @@ The [dataset notebook](notebooks/acquisition/dataset.ipynb) describes the rows o
 
 ## Compare methods on Diffsky
 
+The [comparison guide](documents/comparison.md) defines the split of Diffsky into training, validation and held-out galaxies, the prediction of a redshift and every metric. One command runs an algorithm and adds a row to a trial sheet:
+
+```bash
+python scripts/analysis/trial.py umap --dimensions 2 --min-dist 0.1
+```
+
 Open the [interactive experiment notebook](notebooks/analysis/experiments.ipynb) to compare SOM training budgets, 2D and 3D embeddings, k-means resolution and direct neighbours on the same Diffsky galaxies. The [experiment guide](documents/experiments.md) explains the selection and diagnostics. The [SOM literature review](documents/som_literature.md) gives starting configurations.
 
 ## Layout
@@ -90,11 +96,11 @@ manifoldcloud/        the Python package
   acquisition/        Diffsky reader and fetch, Flagship queries, CosmoHub client and status
   catalogue/          mentor's reference preparation, run on the full two-patch catalogues
                       students check their own conversion against this version
-  analysis/           sample selection, features, cell calibration, scoring and map replay
+  analysis/           split of Diffsky, features, fits, scoring and trials
 scripts/              command-line entry points
   acquisition/        fetch the raw data and check acquisition
   catalogue/          build and validate the combined catalogues
-  analysis/           save a UMAP of Diffsky for the experiment notebook
+  analysis/           run one trial of an algorithm, save a UMAP for the experiment notebook
   check_environment.py check the installed environment
 tests/                run offline with fabricated data
   core/               settings, logging, provenance, sampling, figure style and comparisons
