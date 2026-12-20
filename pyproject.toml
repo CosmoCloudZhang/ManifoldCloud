@@ -21,6 +21,7 @@ dependencies = [
     "pandas",
     "photerr",
     "pyarrow",
+    "qp-prob",
     "requests",
     "scikit-learn",
     "scipy",
