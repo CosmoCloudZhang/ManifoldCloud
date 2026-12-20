@@ -194,7 +194,7 @@ def evaluate(
     cells : int
         Total number of cells, including any with no assignments.
     truth : numpy.typing.ArrayLike or None, default None
-        Optional validation redshifts for the Diffsky rehearsal.
+        Optional validation redshifts of a Diffsky holdout.
 
     Returns
     -------

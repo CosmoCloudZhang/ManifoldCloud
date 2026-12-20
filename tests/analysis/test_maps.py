@@ -1,4 +1,4 @@
-"""Fit, save and replay pilot maps on fabricated scaled feature matrices."""
+"""Fit, save and replay maps on fabricated scaled feature matrices."""
 
 import hashlib
 import json
@@ -21,7 +21,7 @@ from manifoldcloud.analysis.maps import (
 
 @pytest.mark.parametrize(
     ("method", "rows"),
-    # At 4,096 rows UMAP builds the same kind of search index as in the pilots.
+    # At 4,096 rows UMAP builds the same kind of search index as at full size.
     [("umap", 4096), ("opentsne", 192), ("somoclu", 192)],
 )
 def test_frozen_map_replays_queries(method: str, rows: int, tmp_path: Path) -> None:

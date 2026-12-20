@@ -15,8 +15,8 @@ from manifoldcloud.analysis.features import (
     build_features,
     fit_scaler,
 )
-from manifoldcloud.analysis.samples import ORDER_SEEDS
 
+ORDER_SEEDS = {"calibration": 2026121501, "validation": 2026121502}
 _ADJACENT = ("u-g", "g-r", "r-i", "i-z", "z-y")
 _FEATURES = {
     "all": FEATURE_NAMES,
@@ -180,7 +180,7 @@ def _select(
         size: int,
         extra: NDArray[np.int64],
     ) -> NDArray[np.int64]:
-        """Preserve the pilot permutation at every size and append only unused rows."""
+        """Preserve the seeded permutation at every size and append only unused rows."""
         rng = np.random.default_rng(ORDER_SEEDS[name])
         base = rng.permutation(ordered(mask))
         if size <= len(base):
@@ -223,7 +223,7 @@ def load_development(
     validation_size : int
         Number of rows for evaluating predictions, default 8,698.
     features : str
-        Choose "all" for the 27 pilot features, "adjacent" for five adjacent colours, "i+adjacent" to prepend the observed i magnitude or "i+relative" for i followed by u-i, g-i, r-i, z-i and y-i.
+        Choose "all" for the 27 features, "adjacent" for five adjacent colours, "i+adjacent" to prepend the observed i magnitude or "i+relative" for i followed by u-i, g-i, r-i, z-i and y-i.
     standardize : bool
         By default, subtract the fit means and divide by the fit population standard deviations. False returns raw features and identity scaling constants.
     fit_offset : int
@@ -241,7 +241,7 @@ def load_development(
 
     Notes
     -----
-    Sort gold galaxies by (random_index, gal_id) within each selection. Fit rows start at 0.01 and stop before 0.80. Leave random_index >= 0.80 for a later test. The pilot calibration and validation samples below 0.008 and in [0.008, 0.01) retain their separate seeded permutations. Take a prefix for smaller requests. For larger requests append alternating rows from the high end of the unused fit pool, starting with calibration.
+    Sort gold galaxies by (random_index, gal_id) within each selection. Fit rows start at 0.01 and stop before 0.80. Leave random_index >= 0.80 for a later test. The original calibration and validation samples below 0.008 and in [0.008, 0.01) retain their separate seeded permutations. Take a prefix for smaller requests. For larger requests append alternating rows from the high end of the unused fit pool, starting with calibration.
     """
     fit_size = _count("fit_size", fit_size, 2)
     fit_offset = _count("fit_offset", fit_offset, 0)

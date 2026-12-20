@@ -74,7 +74,7 @@ Use these sizes as starting points. Large examples require the original two-patc
 | Use | Fit | Calibration | Validation |
 |---|---:|---:|---:|
 | Notebook controls | 20,000 | 34,639 | 8,698 |
-| Revisit pilot | 50,000 | 34,639 | 8,698 |
+| First comparison of December | 50,000 | 34,639 | 8,698 |
 | Compare map capacity | 50,000 or 200,000 | 277,112 | 50,000 |
 | Laptop UMAP, per block | 300,000 | 277,112 | 50,000 |
 | Half of Diffsky gold | 2,167,386 | 277,112 | 50,000 |
@@ -116,7 +116,7 @@ For a rectangular map, `distance, disconnected = som_geometry(projection)` gives
 
 ### UMAP
 
-Keep the original control at `n_neighbors=30`, `min_dist=0.1`, Euclidean, 200 epochs, spread one, learning rate one, fit seed 3 and transform seed 42. For a dimension test use the same graph settings, input IDs and batch protocol in 2D and 3D. Set `anchor=True` to append the first fit row to each transform, then discard its output. This stabilises the maximum weight in the transform graph. Approximate neighbour searches can still vary. Use `anchor=False` for the [original pilot](rehearsal.md).
+Keep the original control at `n_neighbors=30`, `min_dist=0.1`, Euclidean, 200 epochs, spread one, learning rate one, fit seed 3 and transform seed 42. For a dimension test use the same graph settings, input IDs and batch protocol in 2D and 3D. Set `anchor=True` to append the first fit row to each transform, then discard its output. This stabilises the maximum weight in the transform graph. Approximate neighbour searches can still vary. Use `anchor=False` to reproduce the first fits of December.
 
 Try (30, 0) and (70, 0) in that order to separate packing from neighbourhood size. Change the metric in its own comparison. [Ashmead et al., Appendix A](https://arxiv.org/html/2512.09032v2) motivate a 3D Manhattan experiment with 70 neighbours and zero minimum distance. Their inputs include infrared bands, their embedding used all photometric sources and they predict a point redshift from 15 nearby labels. Our six-band transfer problem uses a distribution and places new galaxies. The literature result supplies a hypothesis to test.
 
@@ -131,5 +131,5 @@ The original 2D openTSNE control uses PCA, perplexity 30, early exaggeration 12 
 - **Conditional loss** averages squared CDF errors within each validation galaxy across 59 interior thresholds, then averages over galaxies. Smaller values are better. The baseline difference and standard error use matched rows. They describe only validation-row variation conditional on the trained map, labels and partition. Independent fit blocks, partition seeds, calibration resamples and new skies test different sources of uncertainty.
 - **Population error** uses all reference redshifts with their predicted weights. Inspect the signed mean bias and the maximum and integrated CDF gaps in `trial.summary`. These can be small even when errors for individual galaxies are large.
 - **Resolution** has several meanings. Compare equal nominal cell counts for a control. Also examine a freely chosen range of K, the effective number of occupied cells (reciprocal sum of squared occupancy fractions), support quantiles and the fraction of targets with zero or one label. If any target lacks support, full scores stay unavailable. Fixed k lookup provides a second control over label count.
-- **Fast k-means** uses one seeded random start and exact tree assignment at each Lloyd step. Empty centres remain at their last location. Both samples are reassigned to the final centres. A positive `last_changed_fraction` means assignments were still moving at the iteration cap. Recheck with a higher cap and different seeds. For small K the pilot's `algorithm="lloyd"` uses three k-means++ starts and seed 42.
+- **Fast k-means** uses one seeded random start and exact tree assignment at each Lloyd step. Empty centres remain at their last location. Both samples are reassigned to the final centres. A positive `last_changed_fraction` means assignments were still moving at the iteration cap. Recheck with a higher cap and different seeds. For small K `algorithm="lloyd"` uses three k-means++ starts and seed 42.
 - **Tails** use the largest tenth-neighbour distances in the original chosen photometry among a fixed 10,000 calibration galaxies. Define the mask once and reuse it across methods. Also examine magnitude, detection patterns, redshift tails on validation only and each sky patch. Sparse photometry is an imperfect indicator of rare spectral types.

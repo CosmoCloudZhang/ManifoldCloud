@@ -6,7 +6,6 @@ import h5py
 import numpy as np
 import pytest
 
-from manifoldcloud.analysis import samples
 from manifoldcloud.analysis.development import load_development
 from manifoldcloud.analysis.features import FEATURE_NAMES, apply_scaler, fit_scaler
 
@@ -37,37 +36,9 @@ def catalogue(tmp_path: Path) -> Path:
     return path
 
 
-def test_pilot_membership_and_scaling(
-    catalogue: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The notebook reproduces pilot order, features and fitted constants exactly."""
-    counts = samples._Counts(
-        gold=18, calibration=4, validation=3, first_fit=2, fit=4, reserve=6, query=4
-    )
-    monkeypatch.setattr(samples, "_COUNTS", counts)
-    pilot = samples.select_samples(catalogue)
-    sample = load_development(catalogue, **SIZES)
-    assert sample.feature_names == FEATURE_NAMES
-    mean, std = fit_scaler(pilot["fit_x"])
-    np.testing.assert_array_equal(sample.mean, mean)
-    np.testing.assert_array_equal(sample.std, std)
-    for role in ("fit", "calibration", "validation"):
-        ids = getattr(sample, f"{role}_id")
-        x = getattr(sample, f"{role}_x")
-        assert x.flags.c_contiguous and x.dtype == np.float64
-        np.testing.assert_array_equal(ids, pilot[f"{role}_id"])
-        expected = apply_scaler(pilot[f"{role}_x"], mean, std)
-        np.testing.assert_array_equal(x, expected)
-        if role != "fit":
-            np.testing.assert_array_equal(
-                getattr(sample, f"{role}_z"), pilot[f"{role}_z"]
-            )
-
-
 def test_default_order(tmp_path: Path) -> None:
-    """The full default counts preserve both seeded pilot permutations on scrambled rows."""
-    path = tmp_path / "pilot.hdf5"
+    """The full default counts preserve both seeded permutations on scrambled rows."""
+    path = tmp_path / "diffsky.hdf5"
     r = np.concatenate((
         np.linspace(0, 0.008, 34_639, endpoint=False),
         np.linspace(0.008, 0.01, 8_698, endpoint=False),

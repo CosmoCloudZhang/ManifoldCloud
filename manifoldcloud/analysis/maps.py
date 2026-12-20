@@ -431,12 +431,12 @@ def fit_map(
     *,
     config: SOMConfig | UMAPConfig | TSNEConfig | None = None,
 ) -> FittedMap:
-    """Fit a map on the supplied photometry, using the pilot settings by default.
+    """Fit a map on the supplied photometry, using the default settings of its method if none are given.
 
     Arguments
     ---------
     method : str
-        Pilot method, one of umap, opentsne or somoclu.
+        One of umap, opentsne or somoclu.
     features : numpy.typing.ArrayLike
         Photometry of the selected Diffsky fit sample, with 5, 6 or 27 columns.
     config : SOMConfig, UMAPConfig, TSNEConfig or None, default None

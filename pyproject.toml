@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "manifoldcloud"
 version = "0.2.0"
-description = "Prepare two simulated galaxy catalogues and rehearse photometric-redshift calibration on Diffsky"
+description = "Prepare two simulated galaxy catalogues and compare photometric-redshift calibration methods on Diffsky"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
