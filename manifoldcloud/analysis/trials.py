@@ -14,17 +14,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
-from sklearn.cluster import KMeans
 
 from manifoldcloud.analysis.experiments import _tree_cells
-from manifoldcloud.analysis.maps import SOMConfig, TSNEConfig, UMAPConfig, fit_map
+from manifoldcloud.analysis.fits import Config, Fit, KMeansConfig, fit_algorithm
+from manifoldcloud.analysis.maps import SOMConfig, TSNEConfig, UMAPConfig
 from manifoldcloud.analysis.scoring import Prediction, cross_predict, score
 from manifoldcloud.analysis.split import Split, load_split
 from manifoldcloud.core.config import REPOSITORY, resolve_data_root
 
 GROUP_COUNTS = (1024, 2048, 4096, 8192, 16384)
 TRIAL_SHEET = REPOSITORY / "scratch" / "trials" / "trial_sheet.csv"
-_BATCH = 50_000
 _METRICS = {
     "bias_median": "median bias",
     "bias_mean": "mean bias",
@@ -38,17 +37,6 @@ _METRICS = {
     "nz_gap": "n(z) gap",
     "labels": "labels per galaxy",
 }
-
-
-@dataclass(frozen=True)
-class KMeansConfig:
-    """Divide the 27 scaled features into groups with k-means, from one k-means++ start."""
-    
-    groups: int = 1024
-    random_state: int = 42
-
-
-type Config = KMeansConfig | SOMConfig | UMAPConfig | TSNEConfig
 
 
 @dataclass(frozen=True)
@@ -101,44 +89,11 @@ def describe(config: Config) -> tuple[str, str, int]:
     return f"{name} {config.n_components}D", settings, config.random_state
 
 
-def _place(split: Split, config: Config) -> NDArray:
-    """Fit on the training galaxies and return the group or coordinates of each validation galaxy.
-
-    Arguments
-    ---------
-    split : Split
-        Training and validation galaxies.
-    config : KMeansConfig, SOMConfig, UMAPConfig or TSNEConfig
-        Algorithm and settings.
-
-    Returns
-    -------
-    numpy.ndarray
-        Group numbers for k-means and the SOM, coordinates for UMAP and t-SNE, in validation order.
-
-    Notes
-    -----
-    Only a UMAPConfig with a label_weight receives redshifts, and only those of the training galaxies.
-    """
-    if isinstance(config, KMeansConfig):
-        model = KMeans(
-            config.groups, n_init=1, max_iter=100, random_state=config.random_state
-        ).fit(split.training_x)
-        return model.predict(split.validation_x).astype(np.int64)
-    method = {SOMConfig: "somoclu", UMAPConfig: "umap", TSNEConfig: "opentsne"}
-    supervised = isinstance(config, UMAPConfig) and config.label_weight is not None
-    fitted = fit_map(
-        method[type(config)], split.training_x, config=config,
-        redshifts=split.training_z if supervised else None,
-    )
-    x = split.validation_x
-    return np.concatenate(
-        [fitted.transform(x[i:i + _BATCH]) for i in range(0, len(x), _BATCH)]
-    )
-
-
 def run_trial(
-    split: Split, config: Config, group_counts: Sequence[int] = GROUP_COUNTS
+    split: Split,
+    config: Config,
+    group_counts: Sequence[int] = GROUP_COUNTS,
+    fit: Fit | None = None,
 ) -> Trial:
     """Fit one configuration, group the validation galaxies and score the groups.
 
@@ -150,19 +105,30 @@ def run_trial(
         Algorithm and settings.
     group_counts : Sequence[int], default GROUP_COUNTS
         Numbers of groups to try on the coordinates of UMAP or t-SNE. k-means and the SOM set their own.
+    fit : Fit or None, default None
+        Finished fit of this configuration on the same training galaxies, to score it without fitting again.
 
     Returns
     -------
     Trial
         Metrics of every group count, with the groups and predictions of the best one.
 
+    Raises
+    ------
+    ValueError
+        The given fit has another configuration or another feature scaling.
+
     Notes
     -----
     The groups of a UMAP or t-SNE are k-means cells on the coordinates of the validation galaxies. Redshifts play no part in forming them.
     """
+    if fit is None:
+        fit = fit_algorithm(split, config)
+    elif fit.config != config or not np.array_equal(fit.mean, split.mean):
+        raise ValueError("The fit belongs to another configuration or training sample.")
     start = time.perf_counter()
-    positions = _place(split, config)
-    seconds = time.perf_counter() - start
+    positions = fit.place(split.validation_x)
+    seconds = fit.seconds + time.perf_counter() - start
     if positions.ndim == 1:
         own = config.groups if isinstance(config, KMeansConfig) else config.side**2
         groupings = {own: positions}

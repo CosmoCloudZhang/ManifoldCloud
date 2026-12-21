@@ -3,6 +3,7 @@
 features.py builds the 27 photometric features and scales them with one set of constants.
 split.py divides Diffsky into training, validation and held-out galaxies.
 scoring.py predicts redshifts from groups and computes the metrics of the comparison.
+fits.py fits an algorithm, places new galaxies and saves the fit with its feature scaling.
 trials.py runs one configuration of an algorithm and records it in a trial sheet.
 calibration.py turns cell assignments into the predicted redshift distribution of a target sample.
 metrics.py evaluates a prediction against a Diffsky holdout when available.

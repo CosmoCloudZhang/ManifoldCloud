@@ -72,6 +72,20 @@ print(trial.table)
 record(trial, expected="Tighter clumps, less scatter", learned="")
 ```
 
+## Keep a fit
+
+A large fit can take more than an hour, so save it. The file holds the fitted algorithm together with its settings and the scaling of its features:
+
+```python
+from manifoldcloud.analysis.fits import fit_algorithm, load_fit, save_fit
+
+fit = fit_algorithm(split, UMAPConfig(min_dist=0))
+save_fit(fit, "umap.pkl")
+trial = run_trial(split, UMAPConfig(min_dist=0), fit=load_fit("umap.pkl"))
+```
+
+New galaxies from any catalogue are placed with `fit.place(fit.scale(features))`, where `features` come from `build_features`. The scaling is that of the training galaxies. Open only files that you saved yourself, with the same package versions.
+
 ## Older samples
 
 The [experiment notebook](../notebooks/analysis/experiments.ipynb) and its [guide](experiments.md) use the samples of December 2026, which were chosen before this split. Use them to explore a saved UMAP, and the trial command for any number that enters the comparison.
