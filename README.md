@@ -86,7 +86,7 @@ The [comparison guide](documents/comparison.md) defines the split of Diffsky int
 python scripts/analysis/trial.py umap --dimensions 2 --min-dist 0.1
 ```
 
-The [groups notebook](notebooks/analysis/groups.ipynb) introduces the methods and the metrics step by step, with exercises.
+The [groups notebook](notebooks/analysis/groups.ipynb) introduces the methods and the metrics step by step, with exercises. The [settings notebook](notebooks/analysis/settings.ipynb) follows it and asks which changes of a setting are real.
 
 Open the [interactive experiment notebook](notebooks/analysis/experiments.ipynb) to compare SOM training budgets, 2D and 3D embeddings, k-means resolution and direct neighbours on the same Diffsky galaxies. The [experiment guide](documents/experiments.md) explains the selection and diagnostics. The [SOM literature review](documents/som_literature.md) gives starting configurations.
 
@@ -112,7 +112,7 @@ tests/                run offline with fabricated data
 notebooks/            tutorial notebooks, stored without outputs
   acquisition/        comparison of the two full raw catalogues
   catalogue/          harmonisation, noise, selection and validation
-  analysis/           groups of similar galaxies with exercises, interactive Diffsky map and calibration experiments
+  analysis/           groups of similar galaxies and settings, both with exercises, interactive Diffsky map and calibration experiments
 config/default.toml   catalogue names, columns, patches, sky boxes, cuts and seeds
 config/figures.toml   shared settings for figures
 documents/            guides and the decisions log

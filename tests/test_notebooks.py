@@ -17,6 +17,7 @@ NOTEBOOK_ROOT = Path(__file__).resolve().parents[1] / "notebooks"
 NOTEBOOKS = (
     "acquisition/dataset.ipynb",
     "analysis/groups.ipynb",
+    "analysis/settings.ipynb",
     "catalogue/harmonisation.ipynb",
     "catalogue/noise.ipynb",
     "catalogue/selection.ipynb",
