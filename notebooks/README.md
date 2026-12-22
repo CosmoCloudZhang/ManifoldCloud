@@ -11,6 +11,7 @@ Read the notebooks in the order shown. They use patches 14 and 13, which span ri
 | [catalogue/noise.ipynb](catalogue/noise.ipynb) | Full raw Parquet and combined HDF5 catalogues | Replays the measurements with each patch's seed and checks them against the combined files. Compares magnitude errors and detection limits. Counts which galaxies enter or leave the window and measures how their colours change. | 121 s |
 | [catalogue/selection.ipynb](catalogue/selection.ipynb) | Combined HDF5 catalogues | Explains the cuts on the signal-to-noise ratio and the squared size ratio. Measures how many galaxies each cut removes, compares the gold samples and counts the gold galaxies below the shear-noise limit. | 48 s |
 | [catalogue/validation.ipynb](catalogue/validation.ipynb) | Combined HDF5 catalogues | Measures the differences at each stage and gives the gold sample patch by patch. Compares the gold galaxies below the shear-noise limit with Rubin Year 1 and shows how the squared size-ratio limit and synthetic galaxies affect the gold samples. | 44 s |
+| [analysis/groups.ipynb](analysis/groups.ipynb) | Combined Diffsky HDF5 | Predicts redshifts from groups of similar galaxies, with k-means, a self-organising map and one UMAP. Holds three exercises and starts the trial sheet. | 178 s |
 | [analysis/experiments.ipynb](analysis/experiments.ipynb) | Saved laptop UMAPs or combined Diffsky HDF5 | Explore a 300,000-galaxy embedding, compare predictions on fixed validation galaxies and change resolution without refitting. [Experiment guide](../documents/experiments.md#laptop-umap) | About 7 s with two saved laptop maps. New fits run on demand. |
 
 ## The full catalogue files
@@ -31,6 +32,14 @@ jupyter lab notebooks/acquisition/dataset.ipynb
 ```
 
 Then run the cells from top to bottom with Shift + Enter.
+
+The notebook `analysis/groups.ipynb` holds exercises. Work in a copy in `scratch/`, which Git ignores, so that a later `git pull` does not meet your answers:
+
+```bash
+mkdir -p scratch
+cp notebooks/analysis/groups.ipynb scratch/my_groups.ipynb
+jupyter lab scratch/my_groups.ipynb
+```
 
 ## Stored without outputs
 
